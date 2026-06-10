@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "Nova Operator",
+    "slug": "nova-operator",
+    "scheme": "novaoperator",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "plugins": ["expo-router"],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

@@ -1,0 +1,14 @@
+.DS_Store
+.expo
+.turbo
+dist
+node_modules
+coverage
+*.log
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+__pycache__
+.pytest_cache
+.venv
