@@ -2,18 +2,18 @@
 
 ## Project Vision
 
-This app is a voice-first AI operator with a minimal animated face interface.
+This project is a backend-first voice/text AI operator with a future minimal animated face interface.
 
 The user should feel like they are talking to one capable personality, not using a dashboard, chatbot, or workflow builder.
 
-The default app has only two permanent views:
+Future visual clients should have only two permanent views:
 
 1. Login
 2. Main face view
 
 Everything else appears only when needed as temporary components inside the main face view.
 
-The face is the app.
+The backend is the product brain. The face is the primary client rendering.
 
 ## Product Concept
 
@@ -23,7 +23,7 @@ The assistant has:
 * a moving mouth
 * emotional states
 * a name/wake word
-* tap-to-talk activation
+* future tap-to-talk activation
 * optional text input for accessibility and private/noisy situations
 * dynamic components that appear only when needed
 * approval gates for sensitive or irreversible actions
@@ -69,7 +69,7 @@ Authentication is email-only.
 Flow:
 
 1. User enters their email.
-2. Nova sends a one-time passcode to that email.
+2. The backend sends a one-time passcode to that email.
 3. User enters the passcode.
 4. If the email is new, this creates the account.
 5. If the email already exists, this signs the user in.
@@ -80,14 +80,14 @@ Every new account gets 24 hours of free full-feature access starting after first
 
 After the 24-hour trial ends:
 
-* Nova sends an email telling the user they need to subscribe to continue.
+* The backend sends an email telling the user they need to subscribe to continue.
 * The subscription is USD 20 per month.
 * Subscription checkout and billing management happen on the website.
 * The app should show account status and subscription-required states when needed.
 
 Do not describe this internally as bypassing Apple or Google requirements. Treat website billing as a compliance-sensitive web subscription flow. Before app store release, review Apple App Store and Google Play requirements for external links, calls to action, consumption-only access, eligible regions, and required entitlements or alternative billing programs.
 
-## Main Screen
+## Future Main Screen
 
 Default state:
 
@@ -95,7 +95,7 @@ Default state:
         eyes
         mouth
 
-       Nova
+     Assistant
 
    tap face to talk
 
@@ -215,12 +215,12 @@ Assistant: "Done."
 
 ## Architecture Direction
 
-Start as a modular monolith.
+Start as a Python modular monolith.
 
 Recommended stack:
 
-* Mobile: React Native + Expo
-* Backend: Python + FastAPI
+* Backend: Python
+* API: FastAPI when HTTP is needed
 * Database: Postgres
 * Realtime: WebSockets
 * Queue/workers: Celery, Dramatiq, or Temporal
@@ -230,6 +230,7 @@ Recommended stack:
 * Billing: Stripe
 * AI: OpenAI/LLM provider abstraction
 * Voice: realtime speech-to-text/text-to-speech provider abstraction
+* Mobile: future thin client, likely React Native + Expo
 
 Do not start with microservices unless there is a clear need.
 
@@ -237,27 +238,20 @@ Do not start with microservices unless there is a clear need.
 
 ```text
 /
-  apps/
-    mobile/
-  backend/
-    app/
-      auth/
-      users/
-      billing/
-      conversations/
-      voice/
-      face_state/
-      components/
-      agents/
-      tools/
-      integrations/
-      permissions/
-      jobs/
-      activity/
-  packages/
-    shared/
-      schemas/
-      types/
+  assistant_backend/
+    auth/
+    users/
+    billing/
+    conversations/
+    voice/
+    face_state/
+    components/
+    agents/
+    tools/
+    integrations/
+    permissions/
+    jobs/
+    activity/
   docs/
     product/
     architecture/
@@ -458,7 +452,7 @@ A feature is done when:
 
 The user should think:
 
-"I just ask Nova."
+"I just ask the assistant."
 
 Not:
 

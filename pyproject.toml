@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assistant-backend"
+version = "0.1.0"
+description = "Backend-first prototype for a face-state driven AI operator."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+assistant-backend = "assistant_backend.terminal:main"

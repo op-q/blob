@@ -1,11 +1,24 @@
 # Interaction Model
 
-Nova has two permanent views:
+The backend has one permanent interaction model: conversation controls state.
+
+Future clients may have two permanent views:
 
 1. Login
 2. Main face view
 
-The main face view is the app. It should not grow permanent tabs, sidebars, settings pages, or dashboards.
+The main face view is a client rendering of backend state. It should not grow permanent tabs, sidebars, settings pages, or dashboards.
+
+## Backend Response Contract
+
+Every response should include:
+
+- Face state
+- Short caption
+- Speech or display text
+- Optional temporary component invocation
+
+The UI decides how to draw the face, but the backend decides what state the face is in.
 
 ## Face Position
 

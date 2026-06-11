@@ -2,7 +2,7 @@
 
 ## Authentication
 
-Nova uses email-only authentication.
+The assistant uses email-only authentication.
 
 Flow:
 
@@ -24,13 +24,13 @@ The trial starts after the first successful passcode verification. During the tr
 
 After the 24-hour trial expires:
 
-- Nova sends the user an email explaining that a subscription is required to continue.
+- The backend sends the user an email explaining that a subscription is required to continue.
 - The subscription price is USD 20 per month.
 - Subscription checkout and account billing are handled on the website.
-- The mobile app should reflect account status, but should avoid unsupported in-app purchase bypass language or flows.
+- Future clients should reflect account status, but should avoid unsupported in-app purchase bypass language or flows.
 
 ## Store Compliance
 
 Website billing must be implemented with current Apple App Store and Google Play rules in mind.
 
-If the mobile apps are distributed through app stores, subscription prompts, external links, calls to action, and account-management flows must be reviewed for the current storefront, region, and entitlement requirements before release.
+If mobile apps are distributed through app stores later, subscription prompts, external links, calls to action, and account-management flows must be reviewed for the current storefront, region, and entitlement requirements before release.
