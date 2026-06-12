@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from .services import ServiceAction, ServiceConnector, ServiceRegistry
+from server.connectors.services import ServiceAction, ServiceConnector, ServiceRegistry
 
 
 class ComponentKind(StrEnum):

@@ -1,62 +1,99 @@
-# Assistant Backend
+# Assistant Server
 
-This is a backend-first AI operator prototype. The backend owns conversation state, wake/sleep behavior, face status, activity, approvals, service connections, and future tool execution. User interfaces should be thin clients that render backend responses.
+This is a server-first assistant operator prototype. It is not a wrapper around an AI agent. The server owns conversation state, wake/sleep behavior, face status, activity, approvals, service connections, and future tool execution. User interfaces should be thin clients that render server responses.
 
 The first runnable surface is a terminal chat:
 
 ```bash
-python3 -m assistant_backend
+python3 -m server.assistant_api
 ```
 
 The assistant starts asleep. Type `blob` to wake it.
 
 ## Why Python
 
-This project is starting in Python because the early product is mostly backend orchestration:
+This project is starting in Python because the early product is mostly server orchestration:
 
 - conversation state
 - face-state decisions
 - voice and text message handling
 - approvals and audit trails
-- LLM and tool routing
+- reasoning adapter and tool routing
 - future FastAPI endpoints
 - future workers for background jobs
 
-Rust or .NET can still be added later for narrow services if they earn their place, but the core backend starts as a Python modular monolith.
+Rust or .NET can still be added later for narrow services if they earn their place, but the core server starts as a Python modular monolith.
 
 ## Project Shape
 
 ```text
-assistant_backend/
-  assistant.py   Face states, terminal message parsing, session responses
-  runtime.py     Model/provider orchestration and backend response control
-  models.py      Provider-agnostic language model port
-  services.py    Connector registry for external services
-  components.py  Terminal-renderable component definitions
-  personality.py Deterministic voice profile and future model prompt
-  terminal.py    First local chat surface
+apps/
+  mobile/          Future React Native app
+  web/             Future Next.js app
+server/
+  assistant_api/   Session, runtime, terminal, future HTTP/websocket API boundary
+  reasoning/       Replaceable reasoning and speech adapter boundary
+  storage/         Minimal SQLite persistence boundary
+  ui/              Minimal client-renderable UI primitives
+  auth/            Future user/session/device auth
+  billing/         Future Stripe and entitlement logic
+  connectors/      External service integration boundary
+  realtime/        Future streaming and presence boundary
+  workers/         Future queue consumers and background jobs
+  workflows/       Future durable approval/tool workflows
 docs/
   product/       Product behavior and UX notes
-  architecture/  Backend architecture notes
+  architecture/  Server architecture notes
+infra/           Future deployment and observability definitions
+native/          Future Rust/native modules if they earn their place
 tests/
   test_*.py      Backend behavior tests
 ```
+
+`server/` contains the canonical server code. There is no legacy compatibility
+package.
 
 ## Development
 
 No external runtime dependencies are required for the current prototype.
 
 ```bash
-python3 -m assistant_backend
+python3 -m server.assistant_api
 python3 -m unittest discover -s tests
 ```
+
+Initialize the local SQLite database:
+
+```bash
+python3 -m server.storage
+```
+
+Supabase migrations live in `supabase/migrations/`; use `supabase db reset`
+when working with the Supabase CLI.
 
 For editable installs and the console command:
 
 ```bash
 python3 -m pip install -e .
-assistant-backend
+assistant-server
 ```
+
+## Reasoning Setup
+
+The terminal can discuss ideas in two modes:
+
+- Offline mode: no setup required. It uses a local deterministic discussion provider.
+- Hosted reasoning mode: set `OPENAI_API_KEY` and run the same command.
+
+```bash
+export OPENAI_API_KEY="..."
+export ASSISTANT_MODEL="gpt-5.4-mini"
+python3 -m server.assistant_api
+```
+
+If `OPENAI_API_KEY` is not set, the server automatically falls back to offline
+mode. The personality prompt is built from
+`server/assistant_api/personality.py`, with design notes in `docs/personality/`.
 
 ## Current Contract
 
@@ -66,7 +103,7 @@ Every assistant response includes:
 - `caption`: a short status label
 - `speech`: the assistant response text
 
-The terminal is only the first client. Future mobile, web, or voice clients should consume the same backend-owned response contract.
+The terminal is only the first client. Future mobile, web, or voice clients should consume the same server-owned response contract.
 
 ## Terminal Commands
 
@@ -80,11 +117,11 @@ connector files
 connector github
 ```
 
-Connector components are declarative backend definitions. They describe available connector actions in a way the terminal can print now and a future UI can render later.
+Connector components are declarative server definitions. They describe available connector actions in a way the terminal can print now and a future UI can render later.
 
 ## Personality Without An LLM
 
-The terminal currently uses a deterministic `VoiceProfile`. Backend logic decides the result first, then the voice profile shapes the speech line.
+The terminal currently uses a deterministic `VoiceProfile`. Server logic decides the result first, then the voice profile shapes the speech line.
 
 That means personality can change without letting a model invent behavior:
 
@@ -100,15 +137,15 @@ This is the right place for early personality: short wake lines, acknowledgement
 
 ## Not A Model Wrapper
 
-The language model is replaceable. It is a provider behind `LanguageModelProvider`, and the backend decides what it may influence.
+The assistant is the server-owned product system. A language model is only a replaceable reasoning adapter behind `ReasoningProvider`, and the server decides what it may influence.
 
-The backend owns:
+The server owns:
 
 - wake and sleep behavior
 - allowed face states
 - service connector registry
 - approval rules
 - activity and audit events
-- which provider is active
+- which reasoning adapter is active
 
-The model can suggest speech, mood, and possible service intent. It should not directly execute services or bypass backend policy.
+The model can suggest speech, analysis, and possible service intent. It does not own identity, memory, permissions, tool execution, billing, connectors, or policy.

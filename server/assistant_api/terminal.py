@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from .assistant import AssistantResponse, AssistantSession, FaceState, parse_terminal_message
+from .session import AssistantResponse, AssistantSession, FaceState, parse_terminal_message
+from .bootstrap import build_runtime_from_environment
 from .personality import DEFAULT_VOICE_PROFILE
-from .runtime import AssistantRuntime
 
 
 def main() -> None:
     session = AssistantSession(
-        runtime=AssistantRuntime(),
+        runtime=build_runtime_from_environment(),
         voice_profile=DEFAULT_VOICE_PROFILE,
     )
     print_response(session.opening_response())

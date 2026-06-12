@@ -1,7 +1,7 @@
 import unittest
 
-from assistant_backend.builtin_connectors import default_connectors
-from assistant_backend.components import ComponentKind, connector_component
+from server.assistant_api.components import ComponentKind, connector_component
+from server.connectors.builtin import default_connectors
 
 
 class ComponentTests(unittest.TestCase):

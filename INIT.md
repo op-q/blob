@@ -2,7 +2,7 @@
 
 ## Project Vision
 
-This project is a backend-first voice/text AI operator with a future minimal animated face interface.
+This project is a server-first voice/text assistant operator with a future minimal animated face interface.
 
 The user should feel like they are talking to one capable personality, not using a dashboard, chatbot, or workflow builder.
 
@@ -13,7 +13,7 @@ Future visual clients should have only two permanent views:
 
 Everything else appears only when needed as temporary components inside the main face view.
 
-The backend is the product brain. The face is the primary client rendering.
+The server is the product brain. The face is the primary client rendering.
 
 ## Product Concept
 
@@ -69,7 +69,7 @@ Authentication is email-only.
 Flow:
 
 1. User enters their email.
-2. The backend sends a one-time passcode to that email.
+2. The server sends a one-time passcode to that email.
 3. User enters the passcode.
 4. If the email is new, this creates the account.
 5. If the email already exists, this signs the user in.
@@ -80,7 +80,7 @@ Every new account gets 24 hours of free full-feature access starting after first
 
 After the 24-hour trial ends:
 
-* The backend sends an email telling the user they need to subscribe to continue.
+* The server sends an email telling the user they need to subscribe to continue.
 * The subscription is USD 20 per month.
 * Subscription checkout and billing management happen on the website.
 * The app should show account status and subscription-required states when needed.
@@ -219,7 +219,7 @@ Start as a Python modular monolith.
 
 Recommended stack:
 
-* Backend: Python
+* Server: Python
 * API: FastAPI when HTTP is needed
 * Database: Postgres
 * Realtime: WebSockets
@@ -238,7 +238,7 @@ Do not start with microservices unless there is a clear need.
 
 ```text
 /
-  assistant_backend/
+  server/
     auth/
     users/
     billing/
@@ -258,7 +258,7 @@ Do not start with microservices unless there is a clear need.
     prompts/
 ```
 
-## Backend Concepts
+## Server Concepts
 
 Important entities:
 
@@ -298,7 +298,7 @@ The model can suggest actions, but the system decides what is allowed.
 
 ## Component Invocation Contract
 
-The backend should be able to tell the app:
+The server should be able to tell the app:
 
 ```json
 {
@@ -327,7 +327,7 @@ The component returns structured user decisions.
 
 ## Face State Contract
 
-The backend or local voice session can emit:
+The server or local voice session can emit:
 
 ```json
 {
@@ -354,7 +354,7 @@ Build only:
 8. Activity card
 9. Approval card
 10. Mock assistant responses
-11. Basic backend API
+11. Basic server API
 
 Do not build every integration first.
 

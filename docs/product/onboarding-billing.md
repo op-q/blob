@@ -7,7 +7,7 @@ The assistant uses email-only authentication.
 Flow:
 
 1. User enters an email address.
-2. The backend sends a one-time passcode to that email.
+2. The server sends a one-time passcode to that email.
 3. User enters the passcode.
 4. If the email is new, the account is created.
 5. If the email already exists, the user is signed in.
@@ -24,7 +24,7 @@ The trial starts after the first successful passcode verification. During the tr
 
 After the 24-hour trial expires:
 
-- The backend sends the user an email explaining that a subscription is required to continue.
+- The server sends the user an email explaining that a subscription is required to continue.
 - The subscription price is USD 20 per month.
 - Subscription checkout and account billing are handled on the website.
 - Future clients should reflect account status, but should avoid unsupported in-app purchase bypass language or flows.

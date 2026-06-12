@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+
+SCHEMA_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        email TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS connector_definitions (
+        name TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        auth_type TEXT NOT NULL DEFAULT 'manual',
+        status TEXT NOT NULL DEFAULT 'available',
+        icon TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS connector_actions (
+        connector_name TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        requires_approval INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (connector_name, name),
+        FOREIGN KEY (connector_name)
+            REFERENCES connector_definitions (name)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS user_connector_connections (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        connector_name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'not_connected',
+        external_account_label TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (user_id, connector_name),
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE,
+        FOREIGN KEY (connector_name)
+            REFERENCES connector_definitions (name)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS worker_definitions (
+        name TEXT PRIMARY KEY,
+        connector_name TEXT,
+        description TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (connector_name)
+            REFERENCES connector_definitions (name)
+            ON DELETE SET NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS worker_jobs (
+        id TEXT PRIMARY KEY,
+        worker_name TEXT NOT NULL,
+        user_id TEXT,
+        status TEXT NOT NULL DEFAULT 'queued',
+        input_json TEXT NOT NULL DEFAULT '{}',
+        result_json TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (worker_name)
+            REFERENCES worker_definitions (name)
+            ON DELETE CASCADE,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE SET NULL
+    )
+    """,
+)
+
+
+def default_database_path() -> Path:
+    return Path(os.environ.get("ASSISTANT_DB_PATH", "data/assistant.sqlite3"))
+
+
+def connect(path: str | Path | None = None) -> sqlite3.Connection:
+    database_path = Path(path) if path is not None else default_database_path()
+    if str(database_path) != ":memory:":
+        database_path.parent.mkdir(parents=True, exist_ok=True)
+
+    connection = sqlite3.connect(database_path)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection
+
+
+def initialize_database(connection: sqlite3.Connection) -> None:
+    with connection:
+        for statement in SCHEMA_STATEMENTS:
+            connection.execute(statement)
+

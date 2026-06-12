@@ -29,7 +29,7 @@ class ServiceConnector(Protocol):
     actions: tuple[ServiceAction, ...]
 
     def run(self, request: ServiceRequest) -> ServiceResult:
-        """Run a service action after the backend has allowed it."""
+        """Run a service action after the server has allowed it."""
 
 
 @dataclass

@@ -1,7 +1,12 @@
 import unittest
 
-from assistant_backend.assistant import AssistantSession, FaceState, parse_terminal_message
-from assistant_backend.personality import VoiceProfile
+from server.assistant_api.personality import VoiceProfile
+from server.assistant_api.session import (
+    AssistantResponse,
+    AssistantSession,
+    FaceState,
+    parse_terminal_message,
+)
 
 
 class AssistantSessionTests(unittest.TestCase):
@@ -54,7 +59,7 @@ class AssistantSessionTests(unittest.TestCase):
         self.assertEqual(response.face_state, FaceState.SLEEPING)
 
     def test_awake_session_routes_connector_commands_to_runtime(self) -> None:
-        from assistant_backend.runtime import AssistantRuntime
+        from server.assistant_api.runtime import AssistantRuntime
 
         session = AssistantSession(runtime=AssistantRuntime())
         session.respond(parse_terminal_message("blob"))
@@ -64,6 +69,15 @@ class AssistantSessionTests(unittest.TestCase):
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertIn("connector.calendar", response.speech)
 
+    def test_awake_session_routes_open_discussion_to_runtime(self) -> None:
+        session = AssistantSession(runtime=FakeRuntime())
+        session.respond(parse_terminal_message("blob"))
+
+        response = session.respond(parse_terminal_message("why should we do this?"))
+
+        self.assertEqual(response.speech, "Runtime response.")
+        self.assertEqual(response.face_state, FaceState.SPEAKING)
+
     def test_session_can_shape_speech_with_voice_profile(self) -> None:
         session = AssistantSession(voice_profile=VoiceProfile(wake_line="Back with you."))
 
@@ -71,6 +85,14 @@ class AssistantSessionTests(unittest.TestCase):
 
         self.assertEqual(response.face_state, FaceState.WAKING)
         self.assertEqual(response.speech, "Back with you.")
+
+class FakeRuntime:
+    def respond(self, message):  # type: ignore[no-untyped-def]
+        return AssistantResponse(
+            face_state=FaceState.SPEAKING,
+            caption="Runtime",
+            speech="Runtime response.",
+        )
 
 
 if __name__ == "__main__":

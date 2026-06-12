@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from uuid import uuid4
+
+from server.connectors.services import ServiceAction, ServiceConnector, ServiceRegistry
+
+
+@dataclass(frozen=True)
+class UserRecord:
+    id: str
+    display_name: str
+    email: str | None = None
+
+
+@dataclass(frozen=True)
+class ConnectorDefinitionRecord:
+    name: str
+    display_name: str
+    description: str
+    auth_type: str = "manual"
+    status: str = "available"
+    icon: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkerDefinitionRecord:
+    name: str
+    description: str
+    connector_name: str | None = None
+    status: str = "draft"
+
+
+class UserRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def upsert(self, user: UserRecord) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO users (id, display_name, email)
+                VALUES (?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    email = excluded.email,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (user.id, user.display_name, user.email),
+            )
+
+    def get(self, user_id: str) -> UserRecord | None:
+        row = self.connection.execute(
+            "SELECT id, display_name, email FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        return UserRecord(
+            id=row["id"],
+            display_name=row["display_name"],
+            email=row["email"],
+        )
+
+
+class ConnectorRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def upsert_definition(
+        self,
+        connector: ConnectorDefinitionRecord,
+        actions: tuple[ServiceAction, ...] = (),
+    ) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO connector_definitions
+                    (name, display_name, description, auth_type, status, icon)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    description = excluded.description,
+                    auth_type = excluded.auth_type,
+                    status = excluded.status,
+                    icon = excluded.icon,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    connector.name,
+                    connector.display_name,
+                    connector.description,
+                    connector.auth_type,
+                    connector.status,
+                    connector.icon,
+                ),
+            )
+            self.connection.execute(
+                "DELETE FROM connector_actions WHERE connector_name = ?",
+                (connector.name,),
+            )
+            self.connection.executemany(
+                """
+                INSERT INTO connector_actions
+                    (connector_name, name, description, requires_approval)
+                VALUES (?, ?, ?, ?)
+                """,
+                [
+                    (
+                        connector.name,
+                        action.name,
+                        action.description,
+                        int(action.requires_approval),
+                    )
+                    for action in actions
+                ],
+            )
+
+    def seed_from_registry(self, registry: ServiceRegistry) -> None:
+        for connector in registry.all():
+            self.upsert_from_connector(connector)
+
+    def upsert_from_connector(self, connector: ServiceConnector) -> None:
+        self.upsert_definition(
+            ConnectorDefinitionRecord(
+                name=connector.name,
+                display_name=f"{connector.name.title()} Connector",
+                description=f"Connect and use {connector.name}.",
+                auth_type="oauth" if connector.name in {"github", "calendar"} else "manual",
+                icon=connector.name,
+            ),
+            connector.actions,
+        )
+
+    def list_definitions(self) -> list[ConnectorDefinitionRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT name, display_name, description, auth_type, status, icon
+            FROM connector_definitions
+            ORDER BY name
+            """
+        ).fetchall()
+        return [
+            ConnectorDefinitionRecord(
+                name=row["name"],
+                display_name=row["display_name"],
+                description=row["description"],
+                auth_type=row["auth_type"],
+                status=row["status"],
+                icon=row["icon"],
+            )
+            for row in rows
+        ]
+
+    def actions_for(self, connector_name: str) -> list[ServiceAction]:
+        rows = self.connection.execute(
+            """
+            SELECT name, description, requires_approval
+            FROM connector_actions
+            WHERE connector_name = ?
+            ORDER BY name
+            """,
+            (connector_name,),
+        ).fetchall()
+        return [
+            ServiceAction(
+                name=row["name"],
+                description=row["description"],
+                requires_approval=bool(row["requires_approval"]),
+            )
+            for row in rows
+        ]
+
+    def create_connection(
+        self,
+        user_id: str,
+        connector_name: str,
+        status: str = "not_connected",
+        external_account_label: str | None = None,
+    ) -> str:
+        connection_id = str(uuid4())
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO user_connector_connections
+                    (id, user_id, connector_name, status, external_account_label)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, connector_name) DO UPDATE SET
+                    status = excluded.status,
+                    external_account_label = excluded.external_account_label,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    connection_id,
+                    user_id,
+                    connector_name,
+                    status,
+                    external_account_label,
+                ),
+            )
+        return connection_id
+
+
+class WorkerRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def upsert_definition(self, worker: WorkerDefinitionRecord) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO worker_definitions
+                    (name, connector_name, description, status)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    connector_name = excluded.connector_name,
+                    description = excluded.description,
+                    status = excluded.status,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    worker.name,
+                    worker.connector_name,
+                    worker.description,
+                    worker.status,
+                ),
+            )
+
+    def list_definitions(self) -> list[WorkerDefinitionRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT name, connector_name, description, status
+            FROM worker_definitions
+            ORDER BY name
+            """
+        ).fetchall()
+        return [
+            WorkerDefinitionRecord(
+                name=row["name"],
+                connector_name=row["connector_name"],
+                description=row["description"],
+                status=row["status"],
+            )
+            for row in rows
+        ]

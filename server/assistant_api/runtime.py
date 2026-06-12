@@ -2,28 +2,30 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .assistant import AssistantResponse, FaceState, TerminalMessage
-from .builtin_connectors import default_connectors
+from server.reasoning.models import (
+    ConversationMessage,
+    MessageRole,
+    OfflineReasoningProvider,
+    ReasoningProvider,
+    ReasoningRequest,
+)
+from server.connectors.builtin import default_connectors
+from server.connectors.services import ServiceRegistry
+
 from .components import (
     ComponentDefinition,
     ComponentKind,
     ComponentRegistry,
     build_component_registry,
 )
-from .models import (
-    ConversationMessage,
-    LanguageModelProvider,
-    MessageRole,
-    ModelRequest,
-    OfflineModelProvider,
-)
+from .intent import analyze_intent
 from .personality import PERSONALITY_PROMPT
-from .services import ServiceRegistry
+from .session import AssistantResponse, FaceState, TerminalMessage
 
 
 @dataclass
 class AssistantRuntime:
-    model_provider: LanguageModelProvider = field(default_factory=OfflineModelProvider)
+    reasoning_provider: ReasoningProvider = field(default_factory=OfflineReasoningProvider)
     service_registry: ServiceRegistry = field(default_factory=ServiceRegistry)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -43,18 +45,28 @@ class AssistantRuntime:
         if component_response is not None:
             return component_response
 
+        intent = analyze_intent(text, self.service_registry.names())
         self.history.append(ConversationMessage(role=MessageRole.USER, content=text))
 
-        model_response = self.model_provider.generate(
-            ModelRequest(
+        model_response = self.reasoning_provider.generate(
+            ReasoningRequest(
                 messages=[
                     ConversationMessage(
                         role=MessageRole.SYSTEM,
-                        content=PERSONALITY_PROMPT,
+                        content="\n\n".join(
+                            [
+                                PERSONALITY_PROMPT,
+                                "Server intent analysis:",
+                                *intent.context_lines(),
+                                "The server owns connector execution and approval policy.",
+                            ]
+                        ),
                     ),
                     *self.history,
                 ],
                 available_services=self.service_registry.names(),
+                likely_services=list(intent.likely_services),
+                wants_personality_design=intent.wants_personality_design,
             )
         )
 

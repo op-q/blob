@@ -101,15 +101,6 @@ class AssistantSession:
                 )
             )
 
-        if includes_any(command, ["why", "how", "what", "think"]):
-            return self._remember(
-                AssistantResponse(
-                    face_state=FaceState.THINKING,
-                    caption="Thinking",
-                    speech="I am thinking about that. For now, this backend loop is the basic prototype.",
-                )
-            )
-
         if includes_any(command, ["thanks", "thank you", "nice", "cool"]):
             return self._remember(
                 AssistantResponse(
@@ -127,7 +118,11 @@ class AssistantSession:
             AssistantResponse(
                 face_state=FaceState.SPEAKING,
                 caption=caption,
-                speech=f"I heard: {text}",
+                speech=(
+                    "I do not have the full runtime attached, but I can still "
+                    "respond instead of echoing. My best next step would be to "
+                    f"clarify what outcome you want from: {text}"
+                ),
             )
         )
 
