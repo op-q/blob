@@ -31,7 +31,13 @@ Use it like this:
 
 - [ ] Work through `docs/personality/workshop.md`.
 - [x] Decide that Blob has one canonical personality shared by every user.
+- [x] Decide Blob is a character, not a tone preset.
 - [x] Add quiet-awkward, kind, curious, non-gimmicky personality rules.
+- [x] Add first server-owned Blob reflexes for greetings, boredom, routines, and project questions.
+- [x] Decide Blob should not self-reflect; cuteness comes from behavior.
+- [x] Add terse Blob reflexes for apologies, criticism, welp, laughter, and response praise.
+- [x] Convert chatty reflexes into directed situations instead of fixed scripts.
+- [x] Add generic-LLM fallback guards for directed Blob replies.
 - [ ] Decide Blob's warmth level in stressful moments.
 - [ ] Decide how direct Blob should be when disagreeing.
 - [x] Decide when Blob should ask questions versus make a recommendation.
@@ -49,11 +55,17 @@ Use it like this:
 - [ ] Add structured response metadata beyond `face_state`, `caption`, and `speech`.
 - [x] Add server-owned intent classification before connector/tool routing.
 - [x] Make every normal message produce a best-effort answer instead of echoing input.
+- [x] Add server-owned capability and work-intake replies for early user exploration.
+- [x] Add first-use guidance lanes for new users getting started.
+- [x] Add first project/code-help rescue replies for users who feel lost.
 - [ ] Add approval request objects for risky actions.
 - [ ] Add activity event objects for meaningful actions.
 - [ ] Add audit log objects for future security-sensitive behavior.
 - [ ] Add typed errors for reasoning, connectors, policy, and runtime failures.
 - [ ] Decide how much conversation history to keep in memory locally.
+- [x] Add server guard against fake connector/tool result claims.
+- [x] Add server guard against generic "cannot use external tools" connector denial.
+- [x] Add server guard against fake scheduled-routine creation claims.
 
 ## Reasoning
 
@@ -75,10 +87,13 @@ Use it like this:
 - [ ] Add connector execution result types.
 - [ ] Add a fake connector execution path for local development.
 - [ ] Add a policy gate before every connector action.
+  - First local action check exists for `web_search.search_pages`.
 - [ ] Add activity events for connector reads and writes.
 - [ ] Add approval flow for connector writes.
-- [ ] Decide the first real connector to build.
+- [x] Add a first read-only `web_search` connector, likely backed by Brave Search.
+- [x] Decide the first real connector to build.
 - [x] Add terminal connector admission checks for new app candidates.
+- [x] Add first GitHub/Codex/MCP connector setup guidance.
 - [ ] Push Supabase migrations to the hosted project.
 
 ## Product Interaction

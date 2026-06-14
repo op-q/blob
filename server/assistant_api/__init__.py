@@ -1,6 +1,5 @@
 """API-facing assistant runtime boundary."""
 
-from .runtime import AssistantRuntime
 from .session import AssistantResponse, AssistantSession, TerminalMessage
 
 __all__ = [
@@ -9,3 +8,12 @@ __all__ = [
     "AssistantSession",
     "TerminalMessage",
 ]
+
+
+def __getattr__(name: str):
+    if name == "AssistantRuntime":
+        from .runtime import AssistantRuntime
+
+        return AssistantRuntime
+
+    raise AttributeError(name)

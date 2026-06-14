@@ -28,7 +28,7 @@ class PlatformStructureTests(unittest.TestCase):
         provider = OfflineReasoningProvider()
         model_response = provider.generate(ReasoningRequest(messages=[]))
 
-        self.assertEqual(registry.names(), ["calendar", "files", "github"])
+        self.assertEqual(registry.names(), ["calendar", "files", "github", "web_search"])
         self.assertIsInstance(model_response, ReasoningResponse)
 
 

@@ -47,6 +47,18 @@ The composer is a small rich text input bar fixed near the bottom. It exists for
 
 Voice remains the primary interaction model.
 
+## First Use
+
+The first-use experience should be conversational, not a tutorial screen.
+
+If the user asks how to start, Blob should offer a tiny set of real work lanes:
+draft email, schedule meeting, read file, set routine, or connect app. The user
+can answer with one word, and Blob should translate that into the next small
+input needed.
+
+This keeps onboarding inside the one-view model. Blob guides by doing, not by
+explaining every feature.
+
 ## Mobile App
 
 The mobile app should keep this model strict: one permanent view with Blob fixed

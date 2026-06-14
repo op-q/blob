@@ -3,7 +3,8 @@ insert into public.connector_definitions
 values
     ('calendar', 'Calendar Connector', 'Connect and use calendar.', 'oauth', 'available', 'calendar'),
     ('files', 'Files Connector', 'Connect and use files.', 'manual', 'available', 'files'),
-    ('github', 'Github Connector', 'Connect and use github.', 'oauth', 'available', 'github')
+    ('github', 'Github Connector', 'Connect and use github.', 'oauth', 'available', 'github'),
+    ('web_search', 'Web Search Connector', 'Connect and use web_search.', 'api_key', 'available', 'web_search')
 on conflict (name) do update set
     display_name = excluded.display_name,
     description = excluded.description,
@@ -20,8 +21,8 @@ values
     ('files', 'search', 'Search readable files.', false),
     ('files', 'summarize', 'Summarize a selected file.', false),
     ('github', 'list_issues', 'Read repository issues.', false),
-    ('github', 'create_issue', 'Create a repository issue.', true)
+    ('github', 'create_issue', 'Create a repository issue.', true),
+    ('web_search', 'search_pages', 'Search public web pages with Brave Search.', false)
 on conflict (connector_name, name) do update set
     description = excluded.description,
     requires_approval = excluded.requires_approval;
-

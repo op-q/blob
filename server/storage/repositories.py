@@ -134,9 +134,9 @@ class ConnectorRepository:
         self.upsert_definition(
             ConnectorDefinitionRecord(
                 name=connector.name,
-                display_name=f"{connector.name.title()} Connector",
+                display_name=f"{connector.name.replace('_', ' ').title()} Connector",
                 description=f"Connect and use {connector.name}.",
-                auth_type="oauth" if connector.name in {"github", "calendar"} else "manual",
+                auth_type=auth_type_for_connector(connector.name),
                 icon=connector.name,
             ),
             connector.actions,
@@ -299,3 +299,11 @@ class WorkerRepository:
             )
             for row in rows
         ]
+
+
+def auth_type_for_connector(connector_name: str) -> str:
+    if connector_name in {"github", "calendar"}:
+        return "oauth"
+    if connector_name == "web_search":
+        return "api_key"
+    return "manual"

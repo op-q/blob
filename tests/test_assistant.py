@@ -79,6 +79,17 @@ class AssistantSessionTests(unittest.TestCase):
         self.assertEqual(response.speech, "Runtime response.")
         self.assertEqual(response.face_state, FaceState.SPEAKING)
 
+    def test_help_guides_new_user_to_small_jobs(self) -> None:
+        session = AssistantSession(runtime=FakeRuntime())
+        session.respond(parse_terminal_message("blob"))
+
+        response = session.respond(parse_terminal_message("help"))
+
+        self.assertEqual(response.face_state, FaceState.IDLE)
+        self.assertIn("draft email", response.speech)
+        self.assertIn("schedule meeting", response.speech)
+        self.assertIn("connect app", response.speech)
+
     def test_session_can_shape_speech_with_voice_profile(self) -> None:
         session = AssistantSession(voice_profile=VoiceProfile(wake_line="Back with you."))
 

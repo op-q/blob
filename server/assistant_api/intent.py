@@ -36,6 +36,16 @@ CONNECTOR_KEYWORDS = {
         "pr",
         "bug",
     ),
+    "web_search": (
+        "web search",
+        "internet",
+        "online",
+        "look up",
+        "latest",
+        "news",
+        "current",
+        "search the web",
+    ),
 }
 
 

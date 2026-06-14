@@ -70,10 +70,11 @@ class ComponentRegistry:
 
 
 def connector_component(connector: ServiceConnector) -> ComponentDefinition:
+    display_name = connector.name.replace("_", " ").title()
     return ComponentDefinition(
         id=f"connector.{connector.name}",
         kind=ComponentKind.CONNECTOR,
-        title=f"{connector.name.title()} Connector",
+        title=f"{display_name} Connector",
         description=f"Terminal component for the {connector.name} service connector.",
         status="registered",
         fields={

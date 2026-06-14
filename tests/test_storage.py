@@ -41,11 +41,18 @@ class StorageTests(unittest.TestCase):
         repository.seed_from_registry(registry)
 
         definitions = repository.list_definitions()
-        self.assertEqual([definition.name for definition in definitions], ["calendar", "files", "github"])
-        self.assertEqual(definitions[-1].auth_type, "oauth")
+        self.assertEqual(
+            [definition.name for definition in definitions],
+            ["calendar", "files", "github", "web_search"],
+        )
+        self.assertEqual(definitions[-1].auth_type, "api_key")
         self.assertEqual(
             [action.name for action in repository.actions_for("github")],
             ["create_issue", "list_issues"],
+        )
+        self.assertEqual(
+            [action.name for action in repository.actions_for("web_search")],
+            ["search_pages"],
         )
 
     def test_connector_connection_is_per_user(self) -> None:

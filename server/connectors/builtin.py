@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .services import ServiceAction, ServiceRequest, ServiceResult
+from .services import ServiceAction, ServiceConnector, ServiceRequest, ServiceResult
+from .web_search import BraveSearchConnector
 
 
 @dataclass(frozen=True)
@@ -17,7 +18,7 @@ class StaticConnector:
         )
 
 
-def default_connectors() -> tuple[StaticConnector, ...]:
+def default_connectors() -> tuple[ServiceConnector, ...]:
     return (
         StaticConnector(
             name="calendar",
@@ -60,4 +61,5 @@ def default_connectors() -> tuple[StaticConnector, ...]:
                 ),
             ),
         ),
+        BraveSearchConnector(),
     )

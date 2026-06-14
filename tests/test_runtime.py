@@ -9,7 +9,12 @@ from server.reasoning.models import (
 )
 from server.assistant_api.runtime import AssistantRuntime
 from server.assistant_api.session import FaceState, TerminalMessage
-from server.connectors.services import ServiceAction, ServiceRegistry
+from server.connectors.services import (
+    ServiceAction,
+    ServiceRegistry,
+    ServiceRequest,
+    ServiceResult,
+)
 
 
 class FixedReasoningProvider:
@@ -22,6 +27,28 @@ class FixedReasoningProvider:
     def generate(self, request: ReasoningRequest) -> ReasoningResponse:
         self.last_request = request
         return self.response
+
+
+class SequenceReasoningProvider:
+    name = "sequence"
+
+    def __init__(self, speeches: tuple[str, ...]) -> None:
+        self.speeches = list(speeches)
+        self.requests: list[ReasoningRequest] = []
+
+    @property
+    def last_request(self) -> ReasoningRequest | None:
+        if not self.requests:
+            return None
+
+        return self.requests[-1]
+
+    def generate(self, request: ReasoningRequest) -> ReasoningResponse:
+        self.requests.append(request)
+        if not self.speeches:
+            return ReasoningResponse(speech="")
+
+        return ReasoningResponse(speech=self.speeches.pop(0))
 
 
 class RuntimeTests(unittest.TestCase):
@@ -77,14 +104,14 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNotNone(provider.last_request)
         self.assertEqual(provider.last_request.likely_services, ["github"])
 
-    def test_runtime_passes_work_scope_to_reasoning_provider(self) -> None:
+    def test_runtime_passes_project_work_scope_to_reasoning_provider(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="Ready."))
         runtime = AssistantRuntime(reasoning_provider=provider)
 
-        runtime.respond(TerminalMessage(text="give me the weather every morning"))
+        runtime.respond(TerminalMessage(text="build the mobile app"))
 
         self.assertIsNotNone(provider.last_request)
-        self.assertEqual(provider.last_request.work_scope, "global_routine")
+        self.assertEqual(provider.last_request.work_scope, "project")
         self.assertFalse(provider.last_request.explicit_work_capture)
 
     def test_runtime_includes_work_model_rules_in_system_prompt(self) -> None:
@@ -97,6 +124,724 @@ class RuntimeTests(unittest.TestCase):
         system_message = provider.last_request.messages[0].content
         self.assertIn("Do not suggest tasks unless the user asks", system_message)
         self.assertIn("Do not recommend a project every time", system_message)
+
+    def test_runtime_handles_repeated_greetings_as_blob_reflex(self) -> None:
+        provider = SequenceReasoningProvider(
+            ("Tiny hello.", "Again hello.", "Yep. Still lit.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        first = runtime.respond(TerminalMessage(text="hey"))
+        second = runtime.respond(TerminalMessage(text="hey"))
+        third = runtime.respond(TerminalMessage(text="hey"))
+
+        self.assertEqual(first.speech, "Tiny hello.")
+        self.assertEqual(second.speech, "Again hello.")
+        self.assertEqual(third.speech, "Yep. Still lit.")
+        self.assertEqual(len(provider.requests), 3)
+        self.assertIn(
+            "Situation: many repeated greetings",
+            provider.last_request.messages[0].content,
+        )
+
+    def test_runtime_handles_boredom_as_blob_reflex(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Tiny mission. Touch one small thing.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="well i dont know. i am bored"))
+
+        self.assertEqual(response.speech, "Tiny mission. Touch one small thing.")
+        self.assertIsNotNone(provider.last_request)
+        self.assertIn("Situation: user is bored", provider.last_request.messages[0].content)
+
+    def test_runtime_handles_apology_without_dragging_conversation(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="No need to apologize.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="ok sorry"))
+
+        self.assertEqual(response.speech, "All good.")
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_handles_personality_complaint_as_tuning(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="How can I be more interesting?")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="you are too much like a boring bot")
+        )
+
+        self.assertEqual(response.speech, "Noted. Less smooth. More Blob.")
+        self.assertIsNotNone(provider.last_request)
+        self.assertIn(
+            "Situation: personality feedback",
+            provider.last_request.messages[0].content,
+        )
+
+    def test_runtime_handles_boring_llm_complaint(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Got it!"))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="idk just behave like a fun bot. i hate the boring LLM")
+        )
+
+        self.assertEqual(response.speech, "Yeah. Less LLM sludge. Small robot mode.")
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_handles_bland_wall_complaint(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Flat surface detected. Adding small robot edges.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(
+                text="you should be more fun. you feel like a bland wall."
+            )
+        )
+
+        self.assertEqual(
+            response.speech,
+            "Flat surface detected. Adding small robot edges.",
+        )
+        self.assertIsNotNone(provider.last_request)
+        self.assertIn(
+            "Situation: personality feedback: too bland",
+            provider.last_request.messages[0].content,
+        )
+
+    def test_runtime_handles_welp_without_improv_prompting(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Tiny cliff."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="welp"))
+
+        self.assertEqual(response.speech, "Tiny cliff.")
+        self.assertIsNotNone(provider.last_request)
+        self.assertIn(
+            "Situation: tiny verbal shrug",
+            provider.last_request.messages[0].content,
+        )
+        self.assertIn(
+            "Do not ask what is wrong",
+            provider.last_request.messages[0].content,
+        )
+
+    def test_runtime_handles_laughter_simply(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Small laugh accepted."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="xD"))
+
+        self.assertEqual(response.speech, "Small laugh accepted.")
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_handles_tiny_unclear_input_without_interview_mode(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Would you like to start a conversation?")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="gi"))
+
+        self.assertEqual(response.speech, "Tiny input. I missed it.")
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_handles_response_praise(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Marked. That shape works.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="well that is a good response"))
+
+        self.assertEqual(response.speech, "Marked. That shape works.")
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_handles_identity_without_self_reflection(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="I am awkward."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="who are you"))
+
+        self.assertEqual(response.speech, "Blob. You woke me up.")
+        self.assertNotIn("awkward", response.speech)
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_answers_capability_question_as_work_operator(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="I'm an assistant of sorts.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="i was just curious what you do")
+        )
+
+        self.assertIn("turn talk into work", response.speech)
+        self.assertIn("connectors", response.speech)
+        self.assertNotIn("assistant of sorts", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_answers_work_help_without_interviewing(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="What kind of work do you do?")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="i heard you could help with work related things")
+        )
+
+        self.assertIn("turn talk into work", response.speech)
+        self.assertNotIn("What kind of work", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_handles_general_help_without_interviewing(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="What's going on?")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="i need some help"))
+
+        self.assertIn("Small rescue mode", response.speech)
+        self.assertIn("connect app", response.speech)
+        self.assertNotIn("What's going on", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_handles_lost_project_as_small_handle(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Feeling lost can be frustrating.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="i feel lost on this project i am working on")
+        )
+
+        self.assertIn("Lost-project mode", response.speech)
+        self.assertIn("goal, blocker, or next file", response.speech)
+        self.assertNotIn("frustrating", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_handles_tech_help_as_code_lane(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Next.js can be overwhelming.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="not python but like next js and other stuff")
+        )
+
+        self.assertIn("Code-help lane", response.speech)
+        self.assertIn("Paste the error, file, or goal", response.speech)
+        self.assertNotIn("overwhelming", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_gives_small_starting_point(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Tell me what has been on your mind lately.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="ok where do i start?"))
+
+        self.assertIn("First pick one small job", response.speech)
+        self.assertIn("draft email", response.speech)
+        self.assertIn("connect app", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_guides_new_user_getting_started(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="What brings you here today?")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="how do i get started"))
+
+        self.assertIn("First pick one small job", response.speech)
+        self.assertIn("schedule meeting", response.speech)
+        self.assertIn("Say it messy", response.speech)
+        self.assertNotIn("What brings you here", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_guides_onboarding_email_choice(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="What kind of email is this?")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(TerminalMessage(text="new user how does this work"))
+        response = runtime.respond(TerminalMessage(text="email"))
+
+        self.assertIn("Email lane", response.speech)
+        self.assertIn("recipient", response.speech)
+        self.assertIn("raw facts", response.speech)
+        self.assertIn("Outlook", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_guides_onboarding_connector_choice(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Let's dive into connectors.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(TerminalMessage(text="how do i use blob"))
+        response = runtime.respond(TerminalMessage(text="connect app"))
+
+        self.assertIn("Connector lane", response.speech)
+        self.assertIn("Name the app", response.speech)
+        self.assertIn("docs, scopes, and risk", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_guides_onboarding_routine_choice_without_project(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(TerminalMessage(text="first time here"))
+        response = runtime.respond(TerminalMessage(text="routine"))
+
+        self.assertIn("Routine lane", response.speech)
+        self.assertIn("Daily weather", response.speech)
+        self.assertIn("no project needed", response.speech)
+
+    def test_runtime_starts_email_work_from_raw_facts_and_voice(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Let's break this down into smaller chunks.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "i want some help with emailing, i hate coming up with a "
+                    "good corporate way to write emails"
+                )
+            )
+        )
+
+        self.assertIn("raw facts", response.speech)
+        self.assertIn("your normal tone", response.speech)
+        self.assertIn("office fog", response.speech)
+        self.assertNotIn("break this down", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_email_start_uses_active_email_topic(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(TerminalMessage(text="i want help writing emails"))
+        response = runtime.respond(TerminalMessage(text="yes how can i start"))
+
+        self.assertIn("who it is for", response.speech)
+        self.assertIn("raw stats", response.speech)
+
+    def test_runtime_handles_excel_outlook_request_as_connector_gap(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(
+                speech=(
+                    "I don't have direct access to Excel files or Outlook's "
+                    "functionality."
+                )
+            )
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "can you read it and send a email from my outlook? all the "
+                    "data is in excel sheet"
+                )
+            )
+        )
+
+        self.assertIn("Excel and Outlook are not connected yet", response.speech)
+        self.assertIn("ask before sending", response.speech)
+        self.assertNotIn("don't have direct access", response.speech.lower())
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_corrects_external_tool_denial(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(
+                speech=(
+                    "I don't have the ability to physically interact with external "
+                    "tools like Excel or Outlook."
+                )
+            )
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="can you send this through notion later")
+        )
+
+        self.assertIn("Blob can connect tools", response.speech)
+        self.assertIn("server connectors", response.speech)
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_answers_external_tool_challenge_as_connector_model(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="I think there might be some confusion here!")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="but i heard you can connect external tools")
+        )
+
+        self.assertIn("server connectors", response.speech)
+        self.assertIn("docs, scopes, and risk", response.speech)
+        self.assertNotIn("confusion", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_guides_github_codex_connector_setup(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="I cannot access your repository.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "please connect to my github repo and maybe setup all the "
+                    "stuff there. can i give you access to my codex aswell?"
+                )
+            )
+        )
+
+        self.assertIn("GitHub can start read-only", response.speech)
+        self.assertIn("Codex or MCP", response.speech)
+        self.assertIn("connector doc", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_explains_how_to_get_connector_docs_and_scopes(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(
+            TerminalMessage(text="connect my github repo and codex")
+        )
+        response = runtime.respond(TerminalMessage(text="ok how do we get those?"))
+
+        self.assertIn("connector doc", response.speech)
+        self.assertIn("docs URL", response.speech)
+        self.assertIn("read-only first", response.speech)
+
+    def test_runtime_handles_mcp_claim_without_self_installing(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(
+                ReasoningResponse(speech="I can set that up on my own.")
+            )
+        )
+
+        runtime.respond(TerminalMessage(text="connect external tools"))
+        response = runtime.respond(
+            TerminalMessage(
+                text="i heard you can learn by yourself and setup codex and chatgpt via mcp"
+            )
+        )
+
+        self.assertIn("MCP can be a connector path", response.speech)
+        self.assertIn("does not self-install", response.speech)
+        self.assertIsNone(runtime.reasoning_provider.last_request)
+
+    def test_runtime_handles_awake_blob_ping(self) -> None:
+        provider = SequenceReasoningProvider(("Tiny blink.", "Still me."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        first = runtime.respond(TerminalMessage(text="blob"))
+        second = runtime.respond(TerminalMessage(text="blob"))
+
+        self.assertEqual(first.speech, "Tiny blink.")
+        self.assertEqual(second.speech, "Still me.")
+        self.assertEqual(len(provider.requests), 2)
+
+    def test_runtime_handles_trust_moment_without_therapy_voice(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="No judgments."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="blob, can i tell you something?"))
+
+        self.assertEqual(response.speech, "Yes. Put it here.")
+        self.assertNotIn("judgments", response.speech)
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_handles_friend_comment_without_emotional_self_reflection(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="That means a lot to me.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="you are a good friend"))
+
+        self.assertEqual(response.speech, "Good. I will keep doing friend things.")
+        self.assertNotIn("means a lot", response.speech)
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_falls_back_when_directed_reply_is_generic_llm_voice(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="What's on your mind?")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="hey"))
+
+        self.assertEqual(response.speech, "Hey.")
+        self.assertIsNotNone(provider.last_request)
+        self.assertIn(
+            "Directed Conversation Reflex",
+            provider.last_request.messages[0].content,
+        )
+
+    def test_runtime_falls_back_when_directed_reply_self_describes_blob(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="I am a quirky awkward robot friend.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="who are you"))
+
+        self.assertEqual(response.speech, "Blob. You woke me up.")
+        self.assertNotIn("awkward", response.speech)
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_handles_wrapper_question_without_saying_wrapper_is_fine(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="No. Not really."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="is it bad if blob is just a wrapper?")
+        )
+
+        self.assertIn("Wrapper-only Blob is bad", response.speech)
+        self.assertNotIn("No. Not really", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_handles_weather_routine_without_hallucinating_weather(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Here is the forecast."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="give me the weather every morning"))
+
+        self.assertIn("global routine", response.speech)
+        self.assertIn("weather connector", response.speech)
+        self.assertNotIn("forecast", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_captures_location_for_pending_routine_without_live_weather(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Here is the weather for Stockholm.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(
+            TerminalMessage(
+                text="tell me the trending news and weather at 8 every morning"
+            )
+        )
+        response = runtime.respond(TerminalMessage(text="stockholm"))
+
+        self.assertIn("stockholm noted", response.speech.lower())
+        self.assertIn("Still no live weather", response.speech)
+        self.assertIn("Need connectors and scheduler", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_admits_missing_live_check_for_pending_routine(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="You can check online.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(
+            TerminalMessage(text="tell me weather and news every morning")
+        )
+        response = runtime.respond(TerminalMessage(text="oh so you cant even check"))
+
+        self.assertIn("Correct", response.speech)
+        self.assertIn("No connector result", response.speech)
+        self.assertIn("draft the routine spec", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_drafts_scheduled_job_instead_of_creating_it(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="I can set up a recurring check.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(TerminalMessage(text="weather and news every morning"))
+        response = runtime.respond(TerminalMessage(text="can you setup a scheduled job then?"))
+
+        self.assertIn("Not created yet", response.speech)
+        self.assertIn("weather connector", response.speech)
+        self.assertIn("worker", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_yes_after_schedule_request_returns_draft_not_created_routine(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(
+                ReasoningResponse(speech="I've created a new routine.")
+            )
+        )
+
+        runtime.respond(TerminalMessage(text="weather and news every morning"))
+        runtime.respond(TerminalMessage(text="stockholm"))
+        runtime.respond(TerminalMessage(text="can you setup a scheduled job then?"))
+        response = runtime.respond(TerminalMessage(text="yes"))
+
+        self.assertIn("Draft only", response.speech)
+        self.assertIn("location stockholm", response.speech.lower())
+        self.assertIn("Needs routine DB", response.speech)
+
+    def test_runtime_corrects_fake_routine_creation_callout(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(TerminalMessage(text="weather and news every morning"))
+        response = runtime.respond(
+            TerminalMessage(
+                text="ok but you dont even have a database setup, how did you create a scheduled routine"
+            )
+        )
+
+        self.assertIn("Correct", response.speech)
+        self.assertIn("did not create a scheduled routine", response.speech)
+        self.assertIn("database storage", response.speech)
+
+    def test_runtime_continues_after_routine_correction(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(TerminalMessage(text="weather and news every morning"))
+        response = runtime.respond(
+            TerminalMessage(text="ok and? you cant just say stuff like that and then go quiet")
+        )
+
+        self.assertIn("Next move is concrete", response.speech)
+        self.assertIn("scheduler worker", response.speech)
+        self.assertIn("draft only", response.speech)
+
+    def test_runtime_guard_corrects_fake_routine_creation_from_model(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(
+                speech=(
+                    "I've created a new routine called Stockholm Daily Brief. "
+                    "This will trigger every morning."
+                )
+            )
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="talk about routines"))
+
+        self.assertEqual(
+            response.speech,
+            "Correction. I did not create a routine or scheduled job. No scheduler result yet.",
+        )
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_handles_agenda_without_calendar_access(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="You have options."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="whats on the agenda today"))
+
+        self.assertIn("I do not have your agenda yet", response.speech)
+        self.assertIn("calendar connector", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_handles_pinterest_as_unconnected_connector(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Searching Pinterest."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="sorry i meant pinterest")
+        )
+
+        self.assertIn("Pinterest is not connected yet", response.speech)
+        self.assertNotIn("No sorry needed", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_handles_image_request_without_fake_searching(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="I've found a few boards.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(
+                text="can you give me some images of samurais with animalistic appearance"
+            )
+        )
+
+        self.assertIn("I cannot fetch images yet", response.speech)
+        self.assertIn("mythical animal samurai armor", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_handles_visual_filter_after_image_request(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+        runtime.respond(
+            TerminalMessage(
+                text="can you give me some images of samurais with animalistic appearance"
+            )
+        )
+
+        response = runtime.respond(TerminalMessage(text="mythical"))
+
+        self.assertIn("Good filter", response.speech)
+        self.assertIn("Still no image fetch", response.speech)
+
+    def test_runtime_corrects_model_tool_claims_without_tool_results(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(
+                speech="I've found a few Pinterest boards with mythical samurai images."
+            )
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="talk about inspiration"))
+
+        self.assertEqual(
+            response.speech,
+            "Correction. I do not have a tool result for that yet. No fake searching.",
+        )
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_handles_lying_callout_directly(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="I did not mean to."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="why are you lying"))
+
+        self.assertIn("Bad output", response.speech)
+        self.assertIn("No fake searching", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_answers_project_question_directly(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="It depends."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="should this app be a project"))
+
+        self.assertIn("if you mean Blob", response.speech)
+        self.assertIn("code, connectors, decisions", response.speech)
+        self.assertIsNone(provider.last_request)
 
     def test_offline_reasoning_always_answers_instead_of_echoing(self) -> None:
         provider = OfflineReasoningProvider()
@@ -182,6 +927,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("connector.calendar", response.speech)
         self.assertIn("connector.files", response.speech)
         self.assertIn("connector.github", response.speech)
+        self.assertIn("connector.web_search", response.speech)
 
     def test_runtime_shows_connector_component_detail(self) -> None:
         runtime = AssistantRuntime()
@@ -201,6 +947,30 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(response.face_state, FaceState.CONFUSED)
         self.assertIn("slack", response.speech)
+
+    def test_runtime_runs_web_search_command_through_connector(self) -> None:
+        registry = ServiceRegistry()
+        connector = FakeSearchConnector()
+        registry.register(connector)
+        runtime = AssistantRuntime(service_registry=registry)
+
+        response = runtime.respond(TerminalMessage(text="search Blob docs"))
+
+        self.assertEqual(response.face_state, FaceState.FOCUSED)
+        self.assertIn("I searched", response.speech)
+        self.assertIn("Blob docs result", response.speech)
+        self.assertIn("https://example.com/blob", response.speech)
+        self.assertIsNotNone(connector.last_request)
+        self.assertEqual(connector.last_request.action_name, "search_pages")
+        self.assertEqual(connector.last_request.parameters["query"], "Blob docs")
+
+    def test_runtime_search_command_reports_missing_query(self) -> None:
+        runtime = AssistantRuntime()
+
+        response = runtime.respond(TerminalMessage(text="search"))
+
+        self.assertEqual(response.face_state, FaceState.CONFUSED)
+        self.assertEqual(response.speech, "Search needs words.")
 
     def test_runtime_greenlights_connector_candidate(self) -> None:
         runtime = AssistantRuntime()
@@ -242,6 +1012,38 @@ class FakeConnector:
 
     def run(self, request):  # type: ignore[no-untyped-def]
         raise NotImplementedError
+
+
+class FakeSearchConnector:
+    name = "web_search"
+    actions = (
+        ServiceAction(
+            name="search_pages",
+            description="Search public web pages.",
+        ),
+    )
+
+    def __init__(self) -> None:
+        self.last_request: ServiceRequest | None = None
+
+    def run(self, request: ServiceRequest) -> ServiceResult:
+        self.last_request = request
+        return ServiceResult(
+            summary='web_search returned 1 result(s) for "Blob docs".',
+            data={
+                "configured": True,
+                "provider": "fake",
+                "query": request.parameters["query"],
+                "results": [
+                    {
+                        "title": "Blob docs result",
+                        "url": "https://example.com/blob",
+                        "snippet": "A tiny result.",
+                        "source": "Example",
+                    }
+                ],
+            },
+        )
 
 
 if __name__ == "__main__":

@@ -104,7 +104,11 @@ class AssistantSession:
                 AssistantResponse(
                     face_state=FaceState.IDLE,
                     caption="Ready",
-                    speech='Try a normal message, "status", "sleep", or "quit".',
+                    speech=(
+                        "Say one small job: draft email, schedule meeting, read "
+                        "file, set routine, or connect app. Blob will shape the "
+                        "next step."
+                    ),
                 )
             )
 
@@ -157,7 +161,7 @@ class AssistantSession:
             AssistantResponse(
                 face_state=FaceState.SLEEPING,
                 caption="Sleeping",
-                speech=f'Zzz. Type "{WAKE_WORD}" when you want me.',
+                speech=f'Zzz',
             )
         )
 
