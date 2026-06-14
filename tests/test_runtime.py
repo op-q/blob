@@ -77,6 +77,27 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNotNone(provider.last_request)
         self.assertEqual(provider.last_request.likely_services, ["github"])
 
+    def test_runtime_passes_work_scope_to_reasoning_provider(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Ready."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(TerminalMessage(text="give me the weather every morning"))
+
+        self.assertIsNotNone(provider.last_request)
+        self.assertEqual(provider.last_request.work_scope, "global_routine")
+        self.assertFalse(provider.last_request.explicit_work_capture)
+
+    def test_runtime_includes_work_model_rules_in_system_prompt(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Ready."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(TerminalMessage(text="build the Blob app"))
+
+        self.assertIsNotNone(provider.last_request)
+        system_message = provider.last_request.messages[0].content
+        self.assertIn("Do not suggest tasks unless the user asks", system_message)
+        self.assertIn("Do not recommend a project every time", system_message)
+
     def test_offline_reasoning_always_answers_instead_of_echoing(self) -> None:
         provider = OfflineReasoningProvider()
 
@@ -180,6 +201,38 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(response.face_state, FaceState.CONFUSED)
         self.assertIn("slack", response.speech)
+
+    def test_runtime_greenlights_connector_candidate(self) -> None:
+        runtime = AssistantRuntime()
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "connect app github docs=https://docs.github.com "
+                    "category=code auth=oauth actions=list_issues,create_issue"
+                )
+            )
+        )
+
+        self.assertEqual(response.face_state, FaceState.DONE)
+        self.assertIn("greenlit", response.speech)
+        self.assertIn("approval required", response.speech)
+
+    def test_runtime_blocks_money_connector_candidate(self) -> None:
+        runtime = AssistantRuntime()
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "connect app stripe docs=https://docs.stripe.com "
+                    "category=billing auth=oauth actions=create_refund"
+                )
+            )
+        )
+
+        self.assertEqual(response.face_state, FaceState.CONCERNED)
+        self.assertIn("blocked", response.speech)
+        self.assertIn("Level 5", response.speech)
 
 
 class FakeConnector:

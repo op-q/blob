@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING
+
+from server.auth.services import AuthProviderError
 
 WAKE_WORD = "blob"
 
 if TYPE_CHECKING:
+    from server.auth.services import AuthenticatedIdentity, EmailOtpAuthService
+
     from .personality import VoiceProfile
     from .runtime import AssistantRuntime
 
@@ -33,6 +37,8 @@ class AssistantResponse:
     face_state: FaceState
     caption: str
     speech: str
+    user_id: str | None = None
+    session_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -45,21 +51,31 @@ class TerminalMessage:
 class AssistantSession:
     awake: bool = False
     face_state: FaceState = FaceState.SLEEPING
+    auth_service: "EmailOtpAuthService | None" = None
     runtime: "AssistantRuntime | None" = None
     voice_profile: "VoiceProfile | None" = None
+    pending_login_email: str | None = None
+    identity: "AuthenticatedIdentity | None" = None
 
     def opening_response(self) -> AssistantResponse:
         return self._voice(
             AssistantResponse(
                 face_state=FaceState.SLEEPING,
                 caption="Sleeping",
-                speech=f'Assistant is sleeping. Type "{WAKE_WORD}" to wake it.',
+                speech=(
+                    f'Assistant is sleeping. Type "{WAKE_WORD}" to wake it, '
+                    'or "login <email>" to sign in.'
+                ),
             )
         )
 
     def respond(self, message: TerminalMessage) -> AssistantResponse:
         text = message.text.strip()
         command = text.lower()
+
+        auth_response = self._respond_to_auth_command(text, command)
+        if auth_response is not None:
+            return self._remember(auth_response)
 
         if not self.awake:
             return self._respond_while_sleeping(command)
@@ -145,16 +161,135 @@ class AssistantSession:
             )
         )
 
+    def _respond_to_auth_command(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if command == "login" or command.startswith("login "):
+            email = command_argument(text)
+            if not email:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Email missing",
+                    speech='Use "login <email>" to start email sign-in.',
+                )
+            if self.auth_service is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONCERNED,
+                    caption="Auth unavailable",
+                    speech=(
+                        "Supabase auth is not configured yet. Set SUPABASE_URL, "
+                        "SUPABASE_PUBLISHABLE_KEY, and DATABASE_URL."
+                    ),
+                )
+            try:
+                self.auth_service.start_email_otp(email)
+            except AuthProviderError as error:
+                return AssistantResponse(
+                    face_state=FaceState.ERROR,
+                    caption="Auth error",
+                    speech=str(error),
+                )
+            self.pending_login_email = email
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Check email",
+                speech=f"Check {email} for a one-time passcode, then type otp <code>.",
+            )
+
+        if command == "otp" or command.startswith("otp "):
+            token = command_argument(text)
+            if not token:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Code missing",
+                    speech='Use "otp <code>" with the code from your email.',
+                )
+            if self.pending_login_email is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="No pending login",
+                    speech='Start with "login <email>" first.',
+                )
+            if self.auth_service is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONCERNED,
+                    caption="Auth unavailable",
+                    speech=(
+                        "Supabase auth is not configured yet. Set SUPABASE_URL, "
+                        "SUPABASE_PUBLISHABLE_KEY, and DATABASE_URL."
+                    ),
+                )
+            try:
+                self.identity = self.auth_service.verify_email_otp(
+                    self.pending_login_email,
+                    token,
+                )
+            except AuthProviderError as error:
+                return AssistantResponse(
+                    face_state=FaceState.ERROR,
+                    caption="Auth error",
+                    speech=str(error),
+                )
+            self.pending_login_email = None
+            email = self.identity.email or self.identity.user_id
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Signed in",
+                speech=f"Signed in as {email}.",
+            )
+
+        if command == "whoami":
+            if self.identity is None:
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Signed out",
+                    speech="Not signed in.",
+                )
+            email = self.identity.email or "unknown email"
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Signed in",
+                speech=(
+                    f"Signed in as {email}. "
+                    f"user_id={self.identity.user_id} "
+                    f"session_id={self.identity.session_id}"
+                ),
+            )
+
+        if command == "logout":
+            self.pending_login_email = None
+            self.identity = None
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Signed out",
+                speech="Signed out.",
+            )
+
+        return None
+
     def _remember(self, response: AssistantResponse) -> AssistantResponse:
         voiced_response = self._voice(response)
-        self.face_state = voiced_response.face_state
-        return voiced_response
+        response_with_identity = self._with_identity(voiced_response)
+        self.face_state = response_with_identity.face_state
+        return response_with_identity
 
     def _voice(self, response: AssistantResponse) -> AssistantResponse:
         if self.voice_profile is None:
             return response
 
         return self.voice_profile.shape(response)
+
+    def _with_identity(self, response: AssistantResponse) -> AssistantResponse:
+        if self.identity is None:
+            return response
+
+        return replace(
+            response,
+            user_id=self.identity.user_id,
+            session_id=self.identity.session_id,
+        )
 
 
 def parse_terminal_message(raw_input: str) -> TerminalMessage:
@@ -165,6 +300,13 @@ def parse_terminal_message(raw_input: str) -> TerminalMessage:
         return TerminalMessage(text=text[len(voice_prefix) :].strip(), mode="voice")
 
     return TerminalMessage(text=raw_input, mode="text")
+
+
+def command_argument(value: str) -> str:
+    parts = value.strip().split(maxsplit=1)
+    if len(parts) == 1:
+        return ""
+    return parts[1].strip()
 
 
 def includes_any(value: str, needles: list[str]) -> bool:

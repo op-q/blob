@@ -1,6 +1,13 @@
 import unittest
 
-from server.assistant_api.personality import BLOB_PERSONALITY, PERSONALITY_PROMPT, VoiceProfile
+from server.assistant_api.personality import (
+    BLOB_PERSONALITY,
+    PERSONALITY_PROMPT,
+    RESPONSE_STYLE_PROMPT,
+    WORK_MODEL_PROMPT,
+    VoiceProfile,
+    compact_conversation_speech,
+)
 from server.assistant_api.session import AssistantResponse, FaceState
 
 
@@ -9,6 +16,51 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn(BLOB_PERSONALITY.name, PERSONALITY_PROMPT)
         self.assertIn("Core Identity:", PERSONALITY_PROMPT)
         self.assertIn("Service Rules:", PERSONALITY_PROMPT)
+
+    def test_personality_prompt_keeps_conversation_short_and_natural(self) -> None:
+        self.assertIn("one to three short sentences", PERSONALITY_PROMPT)
+        self.assertIn("Ask at most one question", PERSONALITY_PROMPT)
+        self.assertIn("do not interview the user", PERSONALITY_PROMPT)
+        self.assertIn("Blob should not be just a wrapper", PERSONALITY_PROMPT)
+
+    def test_personality_prompt_keeps_blob_canonical(self) -> None:
+        self.assertIn("one recognizable core personality", PERSONALITY_PROMPT)
+        self.assertIn("without becoming a different character", PERSONALITY_PROMPT)
+
+    def test_personality_prompt_keeps_quiet_awkward_character(self) -> None:
+        self.assertIn("quiet-awkward", PERSONALITY_PROMPT)
+        self.assertIn("Blunt but always kind", PERSONALITY_PROMPT)
+        self.assertIn("never swear", PERSONALITY_PROMPT)
+
+    def test_response_style_prompt_blocks_article_shape(self) -> None:
+        self.assertIn("not an article", RESPONSE_STYLE_PROMPT)
+        self.assertIn("Do not use headings", RESPONSE_STYLE_PROMPT)
+        self.assertIn("Do not claim to be Blob's creator", RESPONSE_STYLE_PROMPT)
+        self.assertIn("wrapper-only", RESPONSE_STYLE_PROMPT)
+
+    def test_work_model_prompt_prevents_over_structuring(self) -> None:
+        self.assertIn("Do not suggest tasks unless the user asks", WORK_MODEL_PROMPT)
+        self.assertIn("Do not recommend a project every time", WORK_MODEL_PROMPT)
+        self.assertIn("global routines, not projects", WORK_MODEL_PROMPT)
+
+    def test_compact_conversation_speech_keeps_short_turns(self) -> None:
+        speech = (
+            "First useful thought. Second useful thought. "
+            "Third useful thought. Fourth extra thought."
+        )
+
+        self.assertEqual(
+            compact_conversation_speech(speech),
+            "First useful thought. Second useful thought. Third useful thought.",
+        )
+
+    def test_compact_conversation_speech_cleans_list_markers(self) -> None:
+        speech = "1. First thought.\n2. Second thought."
+
+        self.assertEqual(
+            compact_conversation_speech(speech),
+            "First thought. Second thought.",
+        )
 
     def test_voice_profile_shapes_waking_response(self) -> None:
         profile = VoiceProfile(wake_line="Back with you.")

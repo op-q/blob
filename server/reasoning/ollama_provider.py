@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Any
+from urllib import error, request
+
+from server.assistant_api.session import FaceState
+
+from .models import (
+    ConversationMessage,
+    MessageRole,
+    ReasoningProvider,
+    ReasoningRequest,
+    ReasoningResponse,
+)
+
+
+DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
+DEFAULT_OLLAMA_TIMEOUT_SECONDS = 120
+DEFAULT_OLLAMA_NUM_PREDICT = 56
+DEFAULT_OLLAMA_TEMPERATURE = 0.7
+
+
+class OllamaProviderError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class OllamaReasoningProvider(ReasoningProvider):
+    model: str
+    base_url: str = DEFAULT_OLLAMA_BASE_URL
+    timeout_seconds: int = DEFAULT_OLLAMA_TIMEOUT_SECONDS
+    num_predict: int = DEFAULT_OLLAMA_NUM_PREDICT
+    temperature: float = DEFAULT_OLLAMA_TEMPERATURE
+
+    @classmethod
+    def from_environment(cls) -> "OllamaReasoningProvider | None":
+        model = os.environ.get("OLLAMA_MODEL")
+        if not model:
+            return None
+
+        return cls(
+            model=model,
+            base_url=os.environ.get("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL),
+            num_predict=env_int(
+                "OLLAMA_NUM_PREDICT",
+                DEFAULT_OLLAMA_NUM_PREDICT,
+            ),
+            temperature=env_float(
+                "OLLAMA_TEMPERATURE",
+                DEFAULT_OLLAMA_TEMPERATURE,
+            ),
+        )
+
+    @property
+    def name(self) -> str:
+        return f"ollama:{self.model}"
+
+    def generate(self, request_payload: ReasoningRequest) -> ReasoningResponse:
+        body = json.dumps(self._build_body(request_payload)).encode("utf-8")
+        http_request = request.Request(
+            f"{self.base_url.rstrip('/')}/api/chat",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+
+        try:
+            with request.urlopen(http_request, timeout=self.timeout_seconds) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except error.HTTPError as exc:
+            message = exc.read().decode("utf-8", errors="replace")
+            raise OllamaProviderError(
+                f"Ollama request failed: {exc.code} {message}"
+            ) from exc
+        except error.URLError as exc:
+            raise OllamaProviderError(
+                f"Could not reach Ollama at {self.base_url}: {exc.reason}"
+            ) from exc
+        except json.JSONDecodeError as exc:
+            raise OllamaProviderError("Ollama response was not valid JSON.") from exc
+
+        speech = extract_ollama_message_text(payload)
+        return ReasoningResponse(
+            speech=speech or "I am here, but Ollama returned an empty response.",
+            suggested_face_state=FaceState.SPEAKING,
+        )
+
+    def _build_body(self, request_payload: ReasoningRequest) -> dict[str, Any]:
+        return {
+            "model": self.model,
+            "messages": [
+                {
+                    "role": ollama_role(message),
+                    "content": message.content,
+                }
+                for message in request_payload.messages
+            ],
+            "options": {
+                "num_predict": self.num_predict,
+                "temperature": self.temperature,
+            },
+            "stream": False,
+        }
+
+
+def ollama_role(message: ConversationMessage) -> str:
+    if message.role == MessageRole.TOOL:
+        return "user"
+
+    return message.role.value
+
+
+def extract_ollama_message_text(payload: dict[str, Any]) -> str:
+    message = payload.get("message")
+    if not isinstance(message, dict):
+        return ""
+
+    content = message.get("content")
+    if not isinstance(content, str):
+        return ""
+
+    return content.strip()
+
+
+def env_int(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+
+    try:
+        return int(value)
+    except ValueError:
+        return default
+
+
+def env_float(name: str, default: float) -> float:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+
+    try:
+        return float(value)
+    except ValueError:
+        return default

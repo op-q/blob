@@ -10,6 +10,12 @@ from server.reasoning.models import (
     ReasoningRequest,
 )
 from server.connectors.builtin import default_connectors
+from server.connectors.policy import (
+    ConnectorAdmissionDecision,
+    ConnectorAdmissionStatus,
+    evaluate_connector_candidate,
+    parse_connector_candidate,
+)
 from server.connectors.services import ServiceRegistry
 
 from .components import (
@@ -19,8 +25,15 @@ from .components import (
     build_component_registry,
 )
 from .intent import analyze_intent
-from .personality import PERSONALITY_PROMPT
+from .personality import (
+    PERSONALITY_PROMPT,
+    RESPONSE_STYLE_PROMPT,
+    WORK_MODEL_PROMPT,
+    compact_conversation_speech,
+)
 from .session import AssistantResponse, FaceState, TerminalMessage
+
+MAX_REASONING_HISTORY_MESSAGES = 8
 
 
 @dataclass
@@ -41,7 +54,7 @@ class AssistantRuntime:
         text = message.text.strip()
         command = text.lower()
 
-        component_response = self.respond_to_component_command(command)
+        component_response = self.respond_to_component_command(text, command)
         if component_response is not None:
             return component_response
 
@@ -59,31 +72,40 @@ class AssistantRuntime:
                                 "Server intent analysis:",
                                 *intent.context_lines(),
                                 "The server owns connector execution and approval policy.",
+                                RESPONSE_STYLE_PROMPT,
+                                WORK_MODEL_PROMPT,
                             ]
                         ),
                     ),
-                    *self.history,
+                    *self.history[-MAX_REASONING_HISTORY_MESSAGES:],
                 ],
                 available_services=self.service_registry.names(),
                 likely_services=list(intent.likely_services),
                 wants_personality_design=intent.wants_personality_design,
+                work_scope=intent.work_scope.value,
+                explicit_work_capture=intent.explicit_work_capture,
             )
         )
+        speech = compact_conversation_speech(model_response.speech)
 
         self.history.append(
             ConversationMessage(
                 role=MessageRole.ASSISTANT,
-                content=model_response.speech,
+                content=speech,
             )
         )
 
         return AssistantResponse(
             face_state=coerce_face_state(model_response.suggested_face_state),
             caption=caption_for(model_response.suggested_face_state),
-            speech=model_response.speech,
+            speech=speech,
         )
 
-    def respond_to_component_command(self, command: str) -> AssistantResponse | None:
+    def respond_to_component_command(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
         if command in {"components", "component list", "list components"}:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
@@ -99,6 +121,24 @@ class AssistantRuntime:
                     self.component_registry.list(ComponentKind.CONNECTOR)
                 ),
             )
+
+        admission_prefixes = (
+            "connect app ",
+            "check app ",
+            "greenlight app ",
+            "evaluate app ",
+        )
+        for prefix in admission_prefixes:
+            if command.startswith(prefix):
+                raw_candidate = text[len(prefix) :].strip()
+                decision = evaluate_connector_candidate(
+                    parse_connector_candidate(raw_candidate)
+                )
+                return AssistantResponse(
+                    face_state=face_state_for_admission(decision),
+                    caption=caption_for_admission(decision),
+                    speech=format_connector_admission(decision),
+                )
 
         connector_prefixes = ("connector ", "show connector ")
         for prefix in connector_prefixes:
@@ -155,3 +195,37 @@ def format_component_list(components: list[ComponentDefinition]) -> str:
         return "No components registered yet."
 
     return "\n".join(component.summary_line() for component in components)
+
+
+def face_state_for_admission(decision: ConnectorAdmissionDecision) -> FaceState:
+    if decision.status == ConnectorAdmissionStatus.GREENLIT:
+        return FaceState.DONE
+    if decision.status == ConnectorAdmissionStatus.BLOCKED:
+        return FaceState.CONCERNED
+    return FaceState.FOCUSED
+
+
+def caption_for_admission(decision: ConnectorAdmissionDecision) -> str:
+    return decision.status.value.replace("_", " ").title()
+
+
+def format_connector_admission(decision: ConnectorAdmissionDecision) -> str:
+    lines = [
+        decision.title,
+        f"Status: {decision.status.value}",
+        f"Allowed autonomy: {decision.allowed_autonomy}",
+    ]
+
+    if decision.reasons:
+        lines.append("Reasons:")
+        lines.extend(f"- {reason}" for reason in decision.reasons)
+
+    if decision.requirements:
+        lines.append("Requirements:")
+        lines.extend(f"- {requirement}" for requirement in decision.requirements)
+
+    if decision.action_notes:
+        lines.append("Action notes:")
+        lines.extend(f"- {note}" for note in decision.action_notes)
+
+    return "\n".join(lines)

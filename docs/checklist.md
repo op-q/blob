@@ -19,27 +19,32 @@ Use it like this:
 - [x] Add Claude Code pointer in `CLAUDE.md`.
 - [x] Add a structured personality source in `docs/personality/`.
 - [x] Add a reasoning adapter boundary in `server/reasoning/`.
+- [x] Document Blob as a mainstream working companion, not just an AI chat app.
 - [ ] Decide the first real hosted reasoning model and default `ASSISTANT_MODEL`.
 - [ ] Add a clear error response when hosted reasoning fails.
 - [ ] Add a terminal command that prints current runtime mode: offline or hosted.
 - [ ] Add a simple transcript/history view command for local testing.
 - [x] Write down the first real discussion behaviors Blob should support.
+- [x] Add terminal email OTP auth backed by Supabase.
 
 ## Personality
 
 - [ ] Work through `docs/personality/workshop.md`.
+- [x] Decide that Blob has one canonical personality shared by every user.
+- [x] Add quiet-awkward, kind, curious, non-gimmicky personality rules.
 - [ ] Decide Blob's warmth level in stressful moments.
 - [ ] Decide how direct Blob should be when disagreeing.
-- [ ] Decide when Blob should ask questions versus make a recommendation.
+- [x] Decide when Blob should ask questions versus make a recommendation.
 - [ ] Decide recurring phrases that are allowed.
 - [ ] Decide phrases Blob should never use.
-- [ ] Update `docs/personality/blob.md` with the decisions.
-- [ ] Mirror stable personality decisions into `server/assistant_api/personality.py`.
-- [ ] Add tests for personality prompt sections that must not disappear.
+- [x] Update `docs/personality/blob.md` with the decisions.
+- [x] Add first personality example bank.
+- [x] Mirror stable personality decisions into `server/assistant_api/personality.py`.
+- [x] Add tests for personality prompt sections that must not disappear.
 
 ## Server Core
 
-- [ ] Add explicit conversation/session IDs.
+- [x] Add explicit assistant session IDs for authenticated terminal sessions.
 - [ ] Separate terminal input commands from normal user messages more cleanly.
 - [ ] Add structured response metadata beyond `face_state`, `caption`, and `speech`.
 - [x] Add server-owned intent classification before connector/tool routing.
@@ -56,12 +61,15 @@ Use it like this:
 - [ ] Add request timeout handling with a friendly server-owned response.
 - [ ] Add tests for OpenAI provider HTTP failure handling.
 - [ ] Add a reasoning provider selection test for `OPENAI_API_KEY`.
+- [x] Add Ollama as a local reasoning provider option.
+- [x] Cap local Ollama generations so Blob defaults to shorter conversational turns.
 - [ ] Decide whether reasoning responses should be allowed to suggest face states.
 - [ ] Add a structured reasoning output format if free text becomes too loose.
 - [ ] Make it impossible for reasoning output to directly trigger connector execution.
 
 ## Connectors And Tools
 
+- [x] Document connector ground rules and autonomy levels.
 - [ ] Define connector permission levels.
 - [ ] Define connector approval requirements.
 - [ ] Add connector execution result types.
@@ -70,10 +78,15 @@ Use it like this:
 - [ ] Add activity events for connector reads and writes.
 - [ ] Add approval flow for connector writes.
 - [ ] Decide the first real connector to build.
+- [x] Add terminal connector admission checks for new app candidates.
+- [ ] Push Supabase migrations to the hosted project.
 
 ## Product Interaction
 
 - [ ] Expand `docs/product/interaction-model.md` with concrete flows.
+- [x] Document the one-view mobile app direction.
+- [x] Document projects, queued tasks, scheduled tasks, and standalone routines.
+- [x] Add server intent classification for project-shaped work versus global routines.
 - [ ] Define how temporary components appear and disappear.
 - [ ] Define activity card behavior.
 - [ ] Define approval card behavior.
@@ -98,6 +111,7 @@ Use it like this:
 - [x] Decide when to add Postgres.
 - [x] Draft initial schema for users/profiles, connector definitions, connector connections, workers, and jobs.
 - [x] Add initial Supabase migration and seed data.
+- [x] Add `assistant_sessions` to Supabase and local SQLite schemas.
 - [ ] Decide what stays ephemeral versus durable.
 - [ ] Add Redis only when presence, rate limits, locks, cache, or realtime state need it.
 
@@ -108,6 +122,13 @@ Use it like this:
 - [ ] Keep web and mobile as thin clients.
 - [ ] Define the shared client rendering contract.
 - [ ] Decide whether the first visual surface is web, mobile, or terminal-plus-docs.
+- [x] Design the first Blob face state set for mobile.
+- [x] Define mobile auth session check behavior.
+- [x] Define wake-by-tap lock behavior for mobile.
+- [x] Add first local TTS wake response for mobile.
+- [x] Add first persistent mobile listening loop with silence feedback.
+- [ ] Connect mobile wake/listen state to the server message API.
+- [ ] Add wake-word audio capture for mobile.
 
 ## Infrastructure
 

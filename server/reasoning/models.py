@@ -27,6 +27,8 @@ class ReasoningRequest:
     available_services: list[str] = field(default_factory=list)
     likely_services: list[str] = field(default_factory=list)
     wants_personality_design: bool = False
+    work_scope: str = "none"
+    explicit_work_capture: bool = False
 
 
 @dataclass(frozen=True)

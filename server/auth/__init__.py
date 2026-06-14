@@ -1,5 +1,15 @@
-"""Auth module placeholder.
+"""Authentication boundaries for Blob."""
 
-Future scope: users, devices, sessions, OAuth/provider links, and API tokens.
-"""
+from .services import (
+    AuthenticatedIdentity,
+    AuthConfigurationError,
+    AuthProviderError,
+    EmailOtpAuthService,
+)
 
+__all__ = [
+    "AuthenticatedIdentity",
+    "AuthConfigurationError",
+    "AuthProviderError",
+    "EmailOtpAuthService",
+]

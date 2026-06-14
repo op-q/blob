@@ -70,14 +70,24 @@ home.
 - `docs/architecture/minimal-db.md`: current minimal DB schema and local setup.
 - `docs/personality/blob.md`: Blob personality design.
 - `docs/personality/workshop.md`: questions for evolving personality.
+- `docs/product/companion-thesis.md`: mainstream working companion product
+  direction.
+- `docs/product/mobile-app.md`: one-view mobile app rules and Blob presence.
+- `docs/product/connector-ground-rules.md`: connector safety, autonomy, and
+  approval rules.
+- `docs/product/projects-and-tasks.md`: projects, queued tasks, scheduled tasks,
+  and standalone routines.
 - `docs/product/discussion-behavior.md`: rules for always answering, connector
   awareness, and personality talk.
 - `server/assistant_api/session.py`: wake/sleep state and terminal message parsing.
 - `server/assistant_api/runtime.py`: server-owned response orchestration.
 - `server/assistant_api/personality.py`: structured personality prompt and voice shaping.
+- `server/auth/supabase.py`: Supabase email OTP adapter and terminal auth service.
 - `server/reasoning/models.py`: reasoning adapter contracts.
 - `server/reasoning/openai_provider.py`: optional OpenAI Responses API adapter.
 - `server/storage/database.py`: SQLite schema and connection helpers.
+- `server/storage/postgres.py`: Supabase/Postgres connection helper and assistant
+  session repository.
 - `server/ui/primitives.py`: minimal UI blocks and pill button primitives.
 - `server/connectors/services.py`: connector protocol and registry.
 - `server/connectors/builtin.py`: default static connector definitions.
@@ -105,6 +115,8 @@ Every assistant response currently includes:
 - `face_state`
 - `caption`
 - `speech`
+- optional `user_id`
+- optional `session_id`
 
 Future clients should consume this server-owned contract rather than inventing
 their own assistant state.

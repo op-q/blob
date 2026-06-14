@@ -6,6 +6,10 @@ Postgres migrations live in `supabase/migrations/` and are the source of truth
 for the production schema. Local persistence can still use SQLite through the
 Python standard library while the server is small.
 
+Prisma is deliberately deferred. Blob's current server is Python-first, so
+Supabase SQL migrations remain the schema authority until a TypeScript runtime
+needs Prisma Client or Prisma-managed migrations.
+
 Supabase files:
 
 ```text
@@ -13,6 +17,7 @@ supabase/
   config.toml
   migrations/
     0001_initial_schema.sql
+    0002_assistant_sessions.sql
   seed.sql
 ```
 
@@ -39,6 +44,13 @@ Run Supabase migrations with the Supabase CLI:
 ```bash
 supabase db reset
 ```
+
+Email OTP auth uses Supabase Auth. During local development, use the Supabase
+local email preview/inbox to read one-time passcodes. In hosted environments,
+configure Supabase email delivery and point `SUPABASE_URL`,
+`SUPABASE_PUBLISHABLE_KEY`, and server-only `DATABASE_URL` at the hosted
+project. Legacy `SUPABASE_ANON_KEY` also works, but new projects should prefer
+publishable keys.
 
 ## Tables
 
@@ -81,6 +93,16 @@ Per-profile connection state for global connectors:
 - `connector_name`
 - `status`
 - `external_account_label`
+- timestamps
+
+### `assistant_sessions`
+
+Server-owned assistant sessions for terminal, mobile, web, and future clients:
+
+- `id`
+- `user_id`
+- `client_kind`
+- `status`
 - timestamps
 
 ### `worker_definitions`

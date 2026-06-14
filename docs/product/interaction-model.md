@@ -16,6 +16,8 @@ Every response should include:
 - Face state
 - Short caption
 - Speech or display text
+- Optional authenticated user id
+- Optional assistant session id
 - Optional temporary component invocation
 
 The UI decides how to draw the face, but the server decides what state the face is in.
@@ -44,3 +46,11 @@ Examples:
 The composer is a small rich text input bar fixed near the bottom. It exists for accessibility, private situations, noisy environments, and precise commands.
 
 Voice remains the primary interaction model.
+
+## Mobile App
+
+The mobile app should keep this model strict: one permanent view with Blob fixed
+at the top. Auth, approvals, connector prompts, projects, task cards, and other
+work surfaces appear below Blob as temporary components.
+
+See `docs/product/mobile-app.md` for the detailed mobile product rules.

@@ -55,9 +55,10 @@ package.
 
 ## Development
 
-No external runtime dependencies are required for the current prototype.
+Install the package in editable mode to include the Postgres runtime dependency:
 
 ```bash
+python3 -m pip install -e .
 python3 -m server.assistant_api
 python3 -m unittest discover -s tests
 ```
@@ -71,10 +72,21 @@ python3 -m server.storage
 Supabase migrations live in `supabase/migrations/`; use `supabase db reset`
 when working with the Supabase CLI.
 
-For editable installs and the console command:
+To push migrations to a hosted project, fill `.env.supabase` with
+`SUPABASE_PROJECT_REF`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, and
+`DATABASE_URL`, then run:
 
 ```bash
-python3 -m pip install -e .
+set -a
+. ./.env.supabase
+set +a
+supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+supabase db push
+```
+
+For the console command:
+
+```bash
 assistant-server
 ```
 
@@ -83,7 +95,35 @@ assistant-server
 The terminal can discuss ideas in two modes:
 
 - Offline mode: no setup required. It uses a local deterministic discussion provider.
+- Local Ollama mode: set `OLLAMA_MODEL` and run the same command.
 - Hosted reasoning mode: set `OPENAI_API_KEY` and run the same command.
+
+Blob checks `OLLAMA_MODEL` first. If it is set, the server uses Ollama as
+Blob's local reasoning brain. If it is not set and `OPENAI_API_KEY` is set, the
+server uses the OpenAI Responses adapter. If neither is configured, Blob falls
+back to the deterministic offline provider.
+
+Ollama setup:
+
+```bash
+ollama serve
+ollama pull llama3.2:3b
+export OLLAMA_MODEL="llama3.2:3b"
+python3 -m server.assistant_api
+```
+
+For shorter or slower local responses, tune:
+
+```bash
+export OLLAMA_NUM_PREDICT=56
+export OLLAMA_TEMPERATURE=0.7
+```
+
+If Ollama runs somewhere else:
+
+```bash
+export OLLAMA_BASE_URL="http://localhost:11434"
+```
 
 ```bash
 export OPENAI_API_KEY="..."
@@ -91,9 +131,10 @@ export ASSISTANT_MODEL="gpt-5.4-mini"
 python3 -m server.assistant_api
 ```
 
-If `OPENAI_API_KEY` is not set, the server automatically falls back to offline
-mode. The personality prompt is built from
-`server/assistant_api/personality.py`, with design notes in `docs/personality/`.
+The personality prompt is built from `server/assistant_api/personality.py`, with
+design notes in `docs/personality/`. The model is a replaceable reasoning
+adapter; Blob still owns identity, policy, connectors, approvals, and final
+response shape.
 
 ## Current Contract
 
@@ -102,22 +143,47 @@ Every assistant response includes:
 - `face_state`: what face a UI should render
 - `caption`: a short status label
 - `speech`: the assistant response text
+- `user_id`: optional authenticated user id
+- `session_id`: optional assistant session id
 
 The terminal is only the first client. Future mobile, web, or voice clients should consume the same server-owned response contract.
+
+## Product Direction
+
+The durable product notes live in `docs/product/`:
+
+- `companion-thesis.md`: Blob as a mainstream working companion.
+- `mobile-app.md`: the one-view mobile app and fixed Blob presence.
+- `connector-ground-rules.md`: connector safety, autonomy, and approval rules.
+- `projects-and-tasks.md`: projects, queued tasks, scheduled tasks, and routines.
 
 ## Terminal Commands
 
 After waking the assistant with `blob`, try:
 
 ```text
+login you@example.com
+otp 123456
+whoami
+logout
 connectors
 components
 connector calendar
 connector files
 connector github
+connect app github docs=https://docs.github.com category=code auth=oauth actions=list_issues,create_issue
 ```
 
 Connector components are declarative server definitions. They describe available connector actions in a way the terminal can print now and a future UI can render later.
+
+`connect app ...` is a connector admission check, not real OAuth yet. It
+greenlights, blocks, or asks for more detail using the connector rules in
+`docs/product/connector-ground-rules.md`.
+
+Email OTP auth uses Supabase when `SUPABASE_URL`,
+`SUPABASE_PUBLISHABLE_KEY`, and the server-only `DATABASE_URL` are set. Legacy
+`SUPABASE_ANON_KEY` also works. If those variables are missing, the terminal
+still runs unauthenticated.
 
 ## Personality Without An LLM
 

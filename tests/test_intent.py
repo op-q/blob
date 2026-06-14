@@ -1,6 +1,6 @@
 import unittest
 
-from server.assistant_api.intent import analyze_intent
+from server.assistant_api.intent import WorkScope, analyze_intent
 
 
 class IntentTests(unittest.TestCase):
@@ -27,6 +27,43 @@ class IntentTests(unittest.TestCase):
         )
 
         self.assertTrue(intent.wants_personality_design)
+
+    def test_detects_project_shaped_work(self) -> None:
+        intent = analyze_intent(
+            "Build the Blob mobile app with GitHub and Supabase.",
+            ["calendar", "files", "github"],
+        )
+
+        self.assertEqual(intent.work_scope, WorkScope.PROJECT)
+
+    def test_daily_weather_is_global_routine_not_project(self) -> None:
+        intent = analyze_intent(
+            "Give me the weather every morning.",
+            ["calendar", "files", "github"],
+        )
+
+        self.assertEqual(intent.work_scope, WorkScope.GLOBAL_ROUTINE)
+        self.assertTrue(
+            any("Do not recommend a project" in line for line in intent.context_lines())
+        )
+
+    def test_task_capture_requires_explicit_task_language(self) -> None:
+        intent = analyze_intent(
+            "Create task to fix the mobile login screen.",
+            ["calendar", "files", "github"],
+        )
+
+        self.assertEqual(intent.work_scope, WorkScope.QUEUED_TASK)
+        self.assertTrue(intent.explicit_work_capture)
+
+    def test_note_capture_is_detected(self) -> None:
+        intent = analyze_intent(
+            "Take note that Blob should never swear.",
+            ["calendar", "files", "github"],
+        )
+
+        self.assertEqual(intent.work_scope, WorkScope.NOTE)
+        self.assertTrue(intent.explicit_work_capture)
 
 
 if __name__ == "__main__":

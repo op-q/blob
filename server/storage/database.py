@@ -58,6 +58,19 @@ SCHEMA_STATEMENTS = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS assistant_sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        client_kind TEXT NOT NULL DEFAULT 'terminal',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS worker_definitions (
         name TEXT PRIMARY KEY,
         connector_name TEXT,
@@ -110,4 +123,3 @@ def initialize_database(connection: sqlite3.Connection) -> None:
     with connection:
         for statement in SCHEMA_STATEMENTS:
             connection.execute(statement)
-

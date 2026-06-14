@@ -1,0 +1,164 @@
+import { StyleSheet, Text, View } from "react-native";
+
+import { colors, spacing, typography } from "../../theme/theme";
+import { CodeInput } from "./CodeInput";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+
+type LoginPanelProps = {
+  authStep: "email" | "code";
+  codeDigits: string[];
+  cooldownSeconds: number;
+  error: string | null;
+  email: string;
+  hasSupabaseConfig: boolean;
+  isSubmitting: boolean;
+  onBack: () => void;
+  onChangeCodeDigits: (digits: string[]) => void;
+  onChangeEmail: (value: string) => void;
+  onResend: () => void;
+  onSubmit: () => void;
+};
+
+export function LoginPanel({
+  authStep,
+  codeDigits,
+  cooldownSeconds,
+  error,
+  email,
+  hasSupabaseConfig,
+  isSubmitting,
+  onBack,
+  onChangeCodeDigits,
+  onChangeEmail,
+  onResend,
+  onSubmit
+}: LoginPanelProps) {
+  const submitLabel = authStep === "email" ? "continue" : "verify";
+  const resendLabel = cooldownSeconds > 0 ? `resend ${cooldownSeconds}` : "resend";
+
+  return (
+    <View style={styles.panel}>
+      {authStep === "email" ? (
+        <Input
+          autoCapitalize="none"
+          autoComplete="email"
+          editable={!isSubmitting}
+          inputMode="email"
+          onChangeText={onChangeEmail}
+          onSubmitEditing={onSubmit}
+          placeholder="email"
+          returnKeyType="next"
+          value={email}
+        />
+      ) : (
+        <View style={styles.codeBlock}>
+          <View style={styles.emailContext}>
+            <Text style={styles.emailContextLabel}>code sent to</Text>
+            <Text numberOfLines={1} style={styles.emailContextValue}>
+              {maskEmail(email)}
+            </Text>
+          </View>
+          <CodeInput
+            digits={codeDigits}
+            disabled={isSubmitting}
+            onChangeDigits={onChangeCodeDigits}
+            onSubmit={onSubmit}
+          />
+        </View>
+      )}
+
+      {error ? (
+        <Text accessibilityLiveRegion="polite" style={styles.inlineStatus}>
+          {error}
+        </Text>
+      ) : null}
+
+      <Button
+        accessibilityLabel={submitLabel}
+        disabled={isSubmitting}
+        fullWidth
+        label={isSubmitting ? "wait" : submitLabel}
+        onPress={onSubmit}
+        tone="green"
+      />
+
+      {authStep === "code" ? (
+        <View style={styles.helpRow}>
+          <Button
+            accessibilityLabel="Back"
+            disabled={isSubmitting}
+            label="back"
+            onPress={onBack}
+            tone="grey"
+          />
+          <Button
+            accessibilityLabel="Resend code"
+            disabled={isSubmitting || cooldownSeconds > 0}
+            label={resendLabel}
+            onPress={onResend}
+            tone="grey"
+          />
+        </View>
+      ) : null}
+
+      {!hasSupabaseConfig ? (
+        <Text style={styles.inlineStatus}>missing Supabase env</Text>
+      ) : null}
+    </View>
+  );
+}
+
+function maskEmail(value: string) {
+  const [local = "", domain = ""] = value.trim().toLowerCase().split("@");
+
+  if (!local || !domain) return value;
+
+  const visibleLocal = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  const hiddenLocal = "*".repeat(Math.max(2, local.length - visibleLocal.length));
+  const [domainName = "", ...tail] = domain.split(".");
+  const hiddenDomain =
+    domainName.length > 1
+      ? `${domainName.slice(0, 1)}${"*".repeat(Math.min(5, domainName.length - 1))}`
+      : domainName;
+
+  return `${visibleLocal}${hiddenLocal}@${hiddenDomain}${tail.length ? `.${tail.join(".")}` : ""}`;
+}
+
+const styles = StyleSheet.create({
+  codeBlock: {
+    gap: spacing.lg
+  },
+  emailContext: {
+    gap: 3,
+    paddingHorizontal: spacing.xl
+  },
+  emailContextLabel: {
+    color: colors.textTertiary,
+    fontSize: typography.sizeMicro,
+    fontWeight: typography.weightMedium,
+    letterSpacing: typography.letterSpacing,
+    textTransform: "uppercase"
+  },
+  emailContextValue: {
+    color: colors.textPrimary,
+    fontSize: typography.sizeSmall,
+    fontWeight: typography.weightMedium
+  },
+  helpRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between"
+  },
+  inlineStatus: {
+    color: colors.danger,
+    fontSize: 13,
+    lineHeight: 18,
+    paddingHorizontal: spacing.xl,
+    textAlign: "center"
+  },
+  panel: {
+    gap: spacing.lg,
+    marginTop: 10
+  }
+});

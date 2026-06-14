@@ -32,6 +32,14 @@ class WorkerDefinitionRecord:
     status: str = "draft"
 
 
+@dataclass(frozen=True)
+class AssistantSessionRecord:
+    id: str
+    user_id: str
+    client_kind: str = "terminal"
+    status: str = "active"
+
+
 class UserRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -199,8 +207,54 @@ class ConnectorRepository:
                     status,
                     external_account_label,
                 ),
-            )
+        )
         return connection_id
+
+
+class AssistantSessionRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def create(
+        self,
+        user_id: str,
+        client_kind: str = "terminal",
+        status: str = "active",
+    ) -> AssistantSessionRecord:
+        session = AssistantSessionRecord(
+            id=str(uuid4()),
+            user_id=user_id,
+            client_kind=client_kind,
+            status=status,
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO assistant_sessions (id, user_id, client_kind, status)
+                VALUES (?, ?, ?, ?)
+                """,
+                (session.id, session.user_id, session.client_kind, session.status),
+            )
+        return session
+
+    def get(self, session_id: str) -> AssistantSessionRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT id, user_id, client_kind, status
+            FROM assistant_sessions
+            WHERE id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        return AssistantSessionRecord(
+            id=row["id"],
+            user_id=row["user_id"],
+            client_kind=row["client_kind"],
+            status=row["status"],
+        )
 
 
 class WorkerRepository:

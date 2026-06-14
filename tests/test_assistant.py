@@ -1,5 +1,6 @@
 import unittest
 
+from server.auth.services import AuthenticatedIdentity, AuthProviderError
 from server.assistant_api.personality import VoiceProfile
 from server.assistant_api.session import (
     AssistantResponse,
@@ -86,12 +87,100 @@ class AssistantSessionTests(unittest.TestCase):
         self.assertEqual(response.face_state, FaceState.WAKING)
         self.assertEqual(response.speech, "Back with you.")
 
+    def test_login_sends_otp_before_waking(self) -> None:
+        auth_service = FakeAuthService()
+        session = AssistantSession(auth_service=auth_service)
+
+        response = session.respond(parse_terminal_message("login o@example.com"))
+
+        self.assertFalse(session.awake)
+        self.assertEqual(response.face_state, FaceState.FOCUSED)
+        self.assertEqual(session.pending_login_email, "o@example.com")
+        self.assertEqual(auth_service.started_email, "o@example.com")
+        self.assertIn("Check o@example.com", response.speech)
+
+    def test_otp_verifies_pending_login_and_adds_identity_to_response(self) -> None:
+        auth_service = FakeAuthService()
+        session = AssistantSession(auth_service=auth_service)
+        session.respond(parse_terminal_message("login o@example.com"))
+
+        response = session.respond(parse_terminal_message("otp 123456"))
+
+        self.assertIsNone(session.pending_login_email)
+        self.assertEqual(auth_service.verified, ("o@example.com", "123456"))
+        self.assertEqual(response.face_state, FaceState.DONE)
+        self.assertEqual(response.user_id, "user-1")
+        self.assertEqual(response.session_id, "session-1")
+        self.assertIn("Signed in as o@example.com", response.speech)
+
+    def test_whoami_reports_signed_in_identity(self) -> None:
+        session = AssistantSession(auth_service=FakeAuthService())
+        session.respond(parse_terminal_message("login o@example.com"))
+        session.respond(parse_terminal_message("otp 123456"))
+
+        response = session.respond(parse_terminal_message("whoami"))
+
+        self.assertEqual(response.face_state, FaceState.FOCUSED)
+        self.assertIn("user_id=user-1", response.speech)
+        self.assertIn("session_id=session-1", response.speech)
+
+    def test_logout_clears_identity(self) -> None:
+        session = AssistantSession(auth_service=FakeAuthService())
+        session.respond(parse_terminal_message("login o@example.com"))
+        session.respond(parse_terminal_message("otp 123456"))
+
+        response = session.respond(parse_terminal_message("logout"))
+
+        self.assertEqual(response.face_state, FaceState.DONE)
+        self.assertIsNone(session.identity)
+        self.assertIsNone(response.user_id)
+        self.assertIsNone(response.session_id)
+
+    def test_login_without_auth_service_reports_configuration_need(self) -> None:
+        session = AssistantSession()
+
+        response = session.respond(parse_terminal_message("login o@example.com"))
+
+        self.assertEqual(response.face_state, FaceState.CONCERNED)
+        self.assertIn("SUPABASE_URL", response.speech)
+
+    def test_auth_errors_return_error_response(self) -> None:
+        session = AssistantSession(auth_service=FakeAuthService(raise_error=True))
+
+        response = session.respond(parse_terminal_message("login o@example.com"))
+
+        self.assertEqual(response.face_state, FaceState.ERROR)
+        self.assertIn("failed", response.speech)
+
+
 class FakeRuntime:
     def respond(self, message):  # type: ignore[no-untyped-def]
         return AssistantResponse(
             face_state=FaceState.SPEAKING,
             caption="Runtime",
             speech="Runtime response.",
+        )
+
+
+class FakeAuthService:
+    def __init__(self, raise_error: bool = False) -> None:
+        self.raise_error = raise_error
+        self.started_email: str | None = None
+        self.verified: tuple[str, str] | None = None
+
+    def start_email_otp(self, email: str) -> None:
+        if self.raise_error:
+            raise AuthProviderError("failed to send OTP")
+        self.started_email = email
+
+    def verify_email_otp(self, email: str, token: str) -> AuthenticatedIdentity:
+        if self.raise_error:
+            raise AuthProviderError("failed to verify OTP")
+        self.verified = (email, token)
+        return AuthenticatedIdentity(
+            user_id="user-1",
+            email=email,
+            session_id="session-1",
         )
 
 

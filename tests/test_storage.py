@@ -4,6 +4,7 @@ import unittest
 from server.connectors.builtin import default_connectors
 from server.connectors.services import ServiceRegistry
 from server.storage import (
+    AssistantSessionRepository,
     ConnectorRepository,
     UserRecord,
     UserRepository,
@@ -65,6 +66,20 @@ class StorageTests(unittest.TestCase):
 
         self.assertTrue(connection_id)
 
+    def test_assistant_session_repository_creates_session_for_user(self) -> None:
+        UserRepository(self.connection).upsert(
+            UserRecord(id="user-1", display_name="O", email="o@example.com")
+        )
+        repository = AssistantSessionRepository(self.connection)
+
+        session = repository.create(user_id="user-1", client_kind="terminal")
+
+        stored_session = repository.get(session.id)
+        self.assertEqual(stored_session, session)
+        self.assertEqual(session.user_id, "user-1")
+        self.assertEqual(session.client_kind, "terminal")
+        self.assertEqual(session.status, "active")
+
     def test_worker_repository_upserts_worker_definition(self) -> None:
         repository = WorkerRepository(self.connection)
 
@@ -82,4 +97,3 @@ class StorageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

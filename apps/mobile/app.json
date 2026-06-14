@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Blob",
+    "slug": "blob-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "blob",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Blob to listen when you wake him."
+        }
+      ]
+    ],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "app.blob.mobile"
+    },
+    "android": {
+      "package": "app.blob.mobile"
+    },
+    "extra": {
+      "blobApiUrl": ""
+    }
+  }
+}
