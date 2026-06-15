@@ -117,6 +117,18 @@ The first implementation may use device text-to-speech so the team can tune
 timing and personality quickly. A higher quality generated voice can replace it
 once the interaction rhythm feels right.
 
+Blob's face language is documented in
+[`blob-face-language.md`](./blob-face-language.md). The mobile face should stay
+asymmetric and characterful: tall vertical left eye, flat horizontal right eye,
+wide spacing, and a high mouth. The code-driven SVG face is a prototype
+fallback; the intended production animation path is Rive once the face direction
+is ready for art-directed motion.
+
+The first implementation keeps Rive behind an explicit renderer switch. Use the
+SVG fallback for quick Expo Go checks, `none` when the face is distracting, and
+`rive` once a real `.riv` file is available. The app should not show a broken or
+half-designed character just because a renderer exists.
+
 ## Interaction Rule
 
 Blob is always the anchor. Everything else is temporary.
@@ -186,6 +198,11 @@ navigation.
 ## Blob Presence
 
 Blob should feel alive and situated.
+
+Blob's default face is intentionally asymmetric. The left eye stands vertically,
+the right eye lies horizontally, the eyes sit far apart, and the mouth sits
+higher than a normal human face. This makes Blob recognizable without adding a
+head shape or decorative mascot body.
 
 The face should have many expressions and states, including:
 

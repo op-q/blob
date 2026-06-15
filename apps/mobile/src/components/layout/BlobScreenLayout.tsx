@@ -7,10 +7,11 @@ import {
   SafeAreaView,
   ScrollView,
   StyleSheet,
+  Text,
   View
 } from "react-native";
 
-import { BlobFace } from "../BlobFace";
+import { BlobFaceSurface } from "../BlobFaceSurface";
 import { colors, spacing } from "../../theme/theme";
 import type { BlobFaceState } from "../../types/blob";
 
@@ -21,6 +22,7 @@ type BlobScreenLayoutProps = {
   faceState: BlobFaceState;
   isSignedIn: boolean;
   onLongPressBlob: () => void;
+  onLogout?: () => void;
   onPressBlob: () => void;
 };
 
@@ -31,6 +33,7 @@ export function BlobScreenLayout({
   faceState,
   isSignedIn,
   onLongPressBlob,
+  onLogout,
   onPressBlob
 }: BlobScreenLayoutProps) {
   return (
@@ -40,6 +43,17 @@ export function BlobScreenLayout({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.screen}
       >
+        {isSignedIn && onLogout ? (
+          <Pressable
+            accessibilityLabel="Log out"
+            accessibilityRole="button"
+            onPress={onLogout}
+            style={styles.logoutButton}
+          >
+            <Text style={styles.logoutText}>out</Text>
+          </Pressable>
+        ) : null}
+
         <Pressable
           accessibilityLabel="Blob"
           accessibilityRole="button"
@@ -48,7 +62,7 @@ export function BlobScreenLayout({
           onPress={onPressBlob}
           style={[styles.faceDock, !isSignedIn ? styles.faceDockLocked : null]}
         >
-          <BlobFace activity={activity} state={faceState} />
+          <BlobFaceSurface activity={activity} state={faceState} />
         </Pressable>
 
         <ScrollView
@@ -101,5 +115,22 @@ const styles = StyleSheet.create({
   contentFrameFill: {
     flexGrow: 1,
     justifyContent: "center"
+  },
+  logoutButton: {
+    alignItems: "center",
+    backgroundColor: colors.textDark,
+    borderRadius: 999,
+    height: 38,
+    justifyContent: "center",
+    left: spacing.lg,
+    position: "absolute",
+    top: spacing.lg,
+    width: 50,
+    zIndex: 4
+  },
+  logoutText: {
+    color: colors.textLight,
+    fontSize: 13,
+    fontWeight: "700"
   }
 });

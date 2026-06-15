@@ -9,28 +9,38 @@ import {
 import * as Speech from "expo-speech";
 
 type VoicePermission = "unknown" | "granted" | "denied";
-type BlobVoiceMode = "sleeping" | "listening" | "processing" | "speaking";
+type BlobVoiceMode = "sleeping" | "knocked_out" | "listening" | "processing" | "speaking";
 
 type UseBlobVoiceParams = {
   enabled: boolean;
+  onKnockedOut?: () => void;
   onListening?: () => void;
   onProcessing?: () => void;
   onSleeping?: () => void;
   onSpeaking?: () => void;
+  onSpeechCaptured?: () => void;
+};
+
+type SpeakAssistantOptions = {
+  onEnd?: () => void;
+  onStart?: () => void;
 };
 
 const SPEECH_THRESHOLD = -48;
 const MIN_UTTERANCE_MS = 450;
 const SILENCE_AFTER_SPEECH_MS = 850;
+const PROCESSING_PAUSE_MS = 450;
 const MIN_METERING = -68;
 const MAX_METERING = -24;
 
 export function useBlobVoice({
   enabled,
+  onKnockedOut,
   onListening,
   onProcessing,
   onSleeping,
-  onSpeaking
+  onSpeaking,
+  onSpeechCaptured
 }: UseBlobVoiceParams) {
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
@@ -43,6 +53,7 @@ export function useBlobVoice({
   const startedAtRef = useRef<number | null>(null);
   const isHandlingUtteranceRef = useRef(false);
   const wantsAwakeRef = useRef(false);
+  const processingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const requestMicrophone = useCallback(async () => {
     const status = await requestRecordingPermissionsAsync();
@@ -67,6 +78,23 @@ export function useBlobVoice({
     }
   }, [recorder]);
 
+  const clearProcessingTimer = useCallback(() => {
+    if (!processingTimerRef.current) {
+      return;
+    }
+
+    clearTimeout(processingTimerRef.current);
+    processingTimerRef.current = null;
+  }, []);
+
+  const stopRecorder = useCallback(async () => {
+    if (!isRecorderRecording()) {
+      return;
+    }
+
+    await recorder.stop().catch(() => undefined);
+  }, [isRecorderRecording, recorder]);
+
   useEffect(() => {
     if (!enabled || permission !== "unknown") {
       return;
@@ -77,21 +105,44 @@ export function useBlobVoice({
     });
   }, [enabled, permission, requestMicrophone]);
 
-  const speak = useCallback(
-    (text: string, afterSpeech?: () => void) => {
+  const speakAssistant = useCallback(
+    (text: string, options: SpeakAssistantOptions = {}) => {
+      const speech = text.trim();
+      if (!speech) {
+        return;
+      }
+
+      let didFinish = false;
+      const finish = () => {
+        if (didFinish) {
+          return;
+        }
+
+        didFinish = true;
+        options.onEnd?.();
+      };
+
       Speech.stop();
       setMode("speaking");
       onSpeaking?.();
-      Speech.speak(text, {
+      options.onStart?.();
+      Speech.speak(speech, {
         language: "en-US",
         pitch: 0.96,
         rate: 0.92,
-        onDone: () => afterSpeech?.(),
-        onError: () => afterSpeech?.(),
-        onStopped: () => afterSpeech?.()
+        onDone: finish,
+        onError: finish,
+        onStopped: finish
       });
     },
     [onSpeaking]
+  );
+
+  const speak = useCallback(
+    (text: string, afterSpeech?: () => void) => {
+      speakAssistant(text, { onEnd: afterSpeech });
+    },
+    [speakAssistant]
   );
 
   const startListening = useCallback(async () => {
@@ -99,6 +150,7 @@ export function useBlobVoice({
       return false;
     }
 
+    clearProcessingTimer();
     wantsAwakeRef.current = true;
     const hasPermission = permission === "granted" || (await requestMicrophone());
     if (!hasPermission) {
@@ -135,6 +187,7 @@ export function useBlobVoice({
     onListening?.();
     return true;
   }, [
+    clearProcessingTimer,
     enabled,
     onListening,
     onSleeping,
@@ -147,13 +200,21 @@ export function useBlobVoice({
 
   const sleep = useCallback(async () => {
     wantsAwakeRef.current = false;
+    clearProcessingTimer();
     Speech.stop();
-    if (isRecorderRecording()) {
-      await recorder.stop().catch(() => undefined);
-    }
+    await stopRecorder();
     setMode("sleeping");
     onSleeping?.();
-  }, [isRecorderRecording, onSleeping, recorder]);
+  }, [clearProcessingTimer, onSleeping, stopRecorder]);
+
+  const knockOut = useCallback(async () => {
+    wantsAwakeRef.current = false;
+    clearProcessingTimer();
+    Speech.stop();
+    await stopRecorder();
+    setMode("knocked_out");
+    onKnockedOut?.();
+  }, [clearProcessingTimer, onKnockedOut, stopRecorder]);
 
   const handleUtterance = useCallback(async () => {
     if (isHandlingUtteranceRef.current || !isRecorderRecording()) {
@@ -163,22 +224,32 @@ export function useBlobVoice({
     isHandlingUtteranceRef.current = true;
     setMode("processing");
     onProcessing?.();
-    await recorder.stop().catch(() => undefined);
+    onSpeechCaptured?.();
+    await stopRecorder();
 
-    speak("Got it.", () => {
+    processingTimerRef.current = setTimeout(() => {
       isHandlingUtteranceRef.current = false;
       if (!enabled || !wantsAwakeRef.current) {
-        setMode("sleeping");
-        onSleeping?.();
+        setMode("knocked_out");
+        onKnockedOut?.();
         return;
       }
 
       startListening().catch(() => {
-        setMode("sleeping");
-        onSleeping?.();
+        wantsAwakeRef.current = false;
+        setMode("knocked_out");
+        onKnockedOut?.();
       });
-    });
-  }, [enabled, isRecorderRecording, onProcessing, onSleeping, recorder, speak, startListening]);
+    }, PROCESSING_PAUSE_MS);
+  }, [
+    enabled,
+    isRecorderRecording,
+    onKnockedOut,
+    onProcessing,
+    onSpeechCaptured,
+    startListening,
+    stopRecorder
+  ]);
 
   useEffect(() => {
     if (mode !== "listening" || !recorderState.isRecording) {
@@ -228,12 +299,11 @@ export function useBlobVoice({
   useEffect(() => {
     return () => {
       wantsAwakeRef.current = false;
+      clearProcessingTimer();
       Speech.stop();
-      if (isRecorderRecording()) {
-        recorder.stop().catch(() => undefined);
-      }
+      stopRecorder().catch(() => undefined);
     };
-  }, [isRecorderRecording, recorder]);
+  }, [clearProcessingTimer, stopRecorder]);
 
   const activity = mode === "listening"
     ? meteringToActivity(recorderState.metering)
@@ -243,12 +313,15 @@ export function useBlobVoice({
 
   return {
     activity,
-    isAwake: mode !== "sleeping",
+    isAwake: mode !== "sleeping" && mode !== "knocked_out",
+    isKnockedOut: mode === "knocked_out",
     isListening: mode === "listening",
+    knockOut,
     mode,
     permission,
     requestMicrophone,
     sleep,
+    speakAssistant,
     startListening
   };
 }

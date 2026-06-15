@@ -1,6 +1,7 @@
 export type BlobFaceState =
   | "sleeping"
   | "waking"
+  | "knocked_out"
   | "idle"
   | "listening"
   | "thinking"

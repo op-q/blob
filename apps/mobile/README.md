@@ -31,9 +31,20 @@ color, and red for danger. Connector accents can come from connector metadata
 later; do not add them to the base app palette. Do not add dark mode, system
 theme switching, or a theme toggle until the core Blob loop is stable.
 
-The face is code-driven SVG for now: two eyes and one mouth that reshape by
-`face_state`. This keeps the first version flexible without waiting for final
-animation assets.
+The face is code-driven SVG only as a prototyping fallback: two eyes and one
+mouth that reshape by `face_state`. If the SVG face feels stiff or visually
+wrong, prefer no final face over shipping a bad one. The production character
+animation direction is Rive, with the server still owning broad face states.
+
+The mobile app now has a small face renderer boundary:
+
+- `EXPO_PUBLIC_BLOB_FACE_RENDERER=svg` uses the prototype SVG face.
+- `EXPO_PUBLIC_BLOB_FACE_RENDERER=none` keeps Blob's layout space empty.
+- `EXPO_PUBLIC_BLOB_FACE_RENDERER=rive` loads a `.riv` file from
+  `EXPO_PUBLIC_BLOB_RIVE_URL`.
+
+The expected first Rive file uses artboard `Blob`, state machine `BlobFace`, and
+the inputs documented in `docs/product/blob-face-language.md`.
 
 ## Component Rules
 
@@ -88,6 +99,19 @@ Create `apps/mobile/.env.local` from `.env.example`:
 ```bash
 EXPO_PUBLIC_SUPABASE_URL="https://your-project-ref.supabase.co"
 EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY="sb_publishable_..."
+EXPO_PUBLIC_BLOB_API_URL="http://127.0.0.1:8000"
+EXPO_PUBLIC_BLOB_FACE_RENDERER="svg"
+EXPO_PUBLIC_BLOB_RIVE_URL=""
+EXPO_PUBLIC_BLOB_RIVE_ARTBOARD="Blob"
+EXPO_PUBLIC_BLOB_RIVE_STATE_MACHINE="BlobFace"
+```
+
+For a physical phone, use your computer's LAN address for
+`EXPO_PUBLIC_BLOB_API_URL`, for example `http://192.168.1.25:8000`. Start the
+server with a network-visible host:
+
+```bash
+ASSISTANT_API_HOST=0.0.0.0 python3 -m server.assistant_api.http
 ```
 
 Install and run:
@@ -100,6 +124,17 @@ npm run start
 
 Use Expo Go for a quick device test, or run the iOS/Android scripts when native
 tooling is installed.
+
+Rive uses native code, so the Rive renderer needs a development build instead
+of Expo Go:
+
+```bash
+cd apps/mobile
+npx expo prebuild
+npx expo run:android
+```
+
+Use `npx expo run:ios` for iOS when the iOS native toolchain is available.
 
 Voice dependencies:
 

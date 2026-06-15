@@ -81,6 +81,7 @@ Goal: connect the one-view mobile app to the server-owned live session.
 
 - [x] Document the one-view mobile app direction.
 - [x] Design the first Blob face-state set for mobile.
+- [x] Add first asymmetric Blob face language with state variants, blinking, and speaking mouth movement.
 - [x] Define mobile auth session check behavior.
 - [x] Define wake-by-tap lock behavior.
 - [x] Add first local TTS wake response and persistent listening-loop notes.
@@ -91,11 +92,13 @@ Goal: connect the one-view mobile app to the server-owned live session.
 - [x] Define privacy/legal/help as web-owned and Blob-summoned in the app.
 - [x] Lock the mobile app direction to light mode only.
 - [x] Reduce the mobile base palette to a small fixed set of colors.
-- [ ] Wire React Native wake/listen/sleep state to the live WebSocket API.
-- [ ] Render the knocked-out face state with mic closed and content preserved.
-- [ ] Close the mic immediately on app background and sleep after about 15 minutes backgrounded.
+- [x] Add an opt-in Rive face renderer boundary and face-state contract.
+- [x] Wire React Native wake/listen/sleep state to the live WebSocket API.
+- [x] Render the knocked-out face state with mic closed and content preserved.
+- [x] Close the mic immediately on app background and sleep after about 15 minutes backgrounded.
 - [ ] Render server-owned face state, caption, speech, transcript, and mic state.
-- [ ] Send mobile TTS playback events as `assistant.speech.started` and `assistant.speech.ended`.
+- [ ] Create and export the first production Blob `.riv` artboard/state machine.
+- [x] Send mobile TTS playback events as `assistant.speech.started` and `assistant.speech.ended`.
 - [ ] Add wake-word audio capture only after tap-to-wake works well.
 
 ## Milestone 5: Connector Safety + Calendar

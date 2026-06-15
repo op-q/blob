@@ -1,7 +1,10 @@
+import { useCallback } from "react";
+
 import { AssistantSurface } from "./src/components/assistant/AssistantSurface";
 import { LoginPanel } from "./src/components/auth/LoginPanel";
 import { BlobScreenLayout } from "./src/components/layout/BlobScreenLayout";
 import { useBlobSession } from "./src/features/assistant/useBlobSession";
+import { signOut } from "./src/features/auth/auth.service";
 import { useEmailCodeLogin } from "./src/features/auth/useEmailCodeLogin";
 import { useAuthSession } from "./src/features/auth/useAuthSession";
 
@@ -11,9 +14,15 @@ export default function App() {
   const sessionEmail = session?.user.email ?? null;
   const auth = useEmailCodeLogin(sessionEmail);
   const blob = useBlobSession({
+    accessToken: session?.access_token ?? null,
     isSignedIn,
     sessionEmail
   });
+  const sleepBlob = blob.sleepBlob;
+  const handleLogout = useCallback(async () => {
+    await sleepBlob();
+    await signOut();
+  }, [sleepBlob]);
 
   return (
     <BlobScreenLayout
@@ -22,7 +31,8 @@ export default function App() {
       faceState={blob.faceState}
       isSignedIn={isSignedIn}
       onLongPressBlob={blob.sleepBlob}
-      onPressBlob={blob.wakeBlob}
+      onLogout={handleLogout}
+      onPressBlob={blob.pressBlob}
     >
       {!isSignedIn ? (
         <LoginPanel
