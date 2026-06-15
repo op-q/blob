@@ -10,7 +10,7 @@ type InputProps = TextInputProps & {
 export function Input({ compact = false, style, ...props }: InputProps) {
   return (
     <TextInput
-      placeholderTextColor={colors.textTertiary}
+      placeholderTextColor={colors.textDark}
       style={[compact ? styles.compact : styles.base, style]}
       {...props}
     />
@@ -20,10 +20,10 @@ export function Input({ compact = false, style, ...props }: InputProps) {
 const styles = StyleSheet.create({
   base: {
     backgroundColor: "transparent",
-    borderColor: colors.borderSecondary,
+    borderColor: colors.border,
     borderRadius: radius.pill,
     borderWidth: borders.xs + borders.xs,
-    color: colors.textPrimary,
+    color: colors.textDark,
     fontSize: typography.sizeBase,
     fontWeight: typography.weightRegular,
     height: 52,
@@ -32,10 +32,10 @@ const styles = StyleSheet.create({
   },
   compact: {
     backgroundColor: "transparent",
-    borderColor: colors.borderSecondary,
+    borderColor: colors.border,
     borderRadius: radius.pill,
     borderWidth: borders.xs + borders.xs,
-    color: colors.textPrimary,
+    color: colors.textDark,
     fontSize: typography.sizeBase,
     fontWeight: typography.weightRegular,
     letterSpacing: typography.letterSpacingTight,

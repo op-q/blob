@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text } from "react-native";
 
-import { colors, radius, spacing, typography } from "../../theme/theme";
+import { borders, colors, radius, spacing, typography } from "../../theme/theme";
 import type { ButtonTone } from "../../types/blob";
 
 type ButtonProps = {
@@ -9,6 +9,7 @@ type ButtonProps = {
   children?: ReactNode;
   disabled?: boolean;
   fullWidth?: boolean;
+  inverse?: boolean;
   label?: string;
   onPress: () => void;
   tone?: ButtonTone;
@@ -19,6 +20,7 @@ export function Button({
   children,
   disabled = false,
   fullWidth = false,
+  inverse = false,
   label,
   onPress,
   tone = "grey"
@@ -32,13 +34,24 @@ export function Button({
       style={({ pressed }) => [
         styles.base,
         toneStyles[tone],
+        inverse && tone === "grey" ? styles.inverseOutline : null,
         fullWidth ? styles.fullWidth : null,
         pressed ? styles.pressed : null,
         disabled ? styles.disabled : null
       ]}
     >
       {children}
-      {label ? <Text style={[styles.label, labelToneStyles[tone]]}>{label}</Text> : null}
+      {label ? (
+        <Text
+          style={[
+            styles.label,
+            labelToneStyles[tone],
+            inverse && tone === "grey" ? styles.inverseLabel : null
+          ]}
+        >
+          {label}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -47,6 +60,8 @@ const styles = StyleSheet.create({
   base: {
     alignItems: "center",
     alignSelf: "flex-start",
+    borderColor: "transparent",
+    borderWidth: borders.xs,
     borderRadius: radius.pill,
     flexDirection: "row",
     gap: spacing.sm,
@@ -62,6 +77,12 @@ const styles = StyleSheet.create({
     alignSelf: "stretch",
     width: "100%"
   },
+  inverseLabel: {
+    color: colors.textLight
+  },
+  inverseOutline: {
+    borderColor: colors.textLight
+  },
   label: {
     fontSize: typography.sizeBase,
     fontWeight: typography.weightBold,
@@ -75,24 +96,27 @@ const styles = StyleSheet.create({
 
 const toneStyles = StyleSheet.create({
   grey: {
-    backgroundColor: colors.accentSecondary
+    backgroundColor: "transparent",
+    borderColor: colors.border
   },
   green: {
-    backgroundColor: colors.success
+    backgroundColor: colors.card,
+    borderColor: colors.card
   },
   red: {
-    backgroundColor: colors.danger
+    backgroundColor: colors.danger,
+    borderColor: colors.danger
   }
 });
 
 const labelToneStyles = StyleSheet.create({
   grey: {
-    color: colors.textPrimary
+    color: colors.textDark
   },
   green: {
-    color: "#f8fbff"
+    color: colors.textLight
   },
   red: {
-    color: "#f8fbff"
+    color: colors.textLight
   }
 });

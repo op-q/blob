@@ -91,11 +91,31 @@ class AssistantSession:
             )
 
         if command in {"status", "state", "face"}:
+            brain = ""
+            if self.runtime is not None:
+                brain = f" Brain: {self.runtime.brain_label()}."
             return self._remember(
                 AssistantResponse(
                     face_state=FaceState.FOCUSED,
                     caption="Status",
-                    speech=f"Current face state: {self.face_state.value}.",
+                    speech=f"Current face state: {self.face_state.value}.{brain}",
+                )
+            )
+
+        if command in {"mode", "runtime", "brain", "reasoning", "provider"}:
+            if self.runtime is None:
+                speech = (
+                    "No runtime attached. Terminal shell is awake, but no reasoning "
+                    "provider is available."
+                )
+            else:
+                speech = self.runtime.mode_summary()
+
+            return self._remember(
+                AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Mode",
+                    speech=speech,
                 )
             )
 

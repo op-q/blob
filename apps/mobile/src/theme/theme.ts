@@ -1,24 +1,10 @@
 export const colors = {
-  accentPrimary: "#88BBD6",
-  accentPrimaryHover: "#6FAAC6",
-  accentPrimaryActive: "#5A92B5",
-  accentSecondary: "#1F1F21",
-  accentSecondaryHover: "#252526",
-  accentTertiary: "#141415",
-  backgroundPrimary: "#161618",
-  backgroundSecondary: "#1414152d",
-  backgroundTertiary: "#0C0C0D",
-  borderPrimary: "#88BBD6",
-  borderSecondary: "#343437",
-  borderTertiary: "#1f1f218a",
-  danger: "#C23B3F",
-  highlight: "#DFF1FA",
-  info: "#74A4C1",
-  success: "#27ae60",
-  textPrimary: "#DCDCE4",
-  textSecondary: "#1D1D1F",
-  textTertiary: "#A1A1AA",
-  textMicrocopy: "#8E8E8E"
+  background: "#FFFFFF",
+  border: "#D7DCE2",
+  card: "#3F454D",
+  danger: "#C43E4A",
+  textDark: "#4B535C",
+  textLight: "#F7F8FA"
 } as const;
 
 export const spacing = {

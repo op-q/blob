@@ -91,7 +91,7 @@ const styles = StyleSheet.create({
     width: "100%"
   },
   input: {
-    color: colors.textPrimary,
+    color: colors.textDark,
     flex: 1,
     fontSize: 18,
     fontWeight: typography.weightBold,
@@ -101,13 +101,13 @@ const styles = StyleSheet.create({
     textAlign: "center"
   },
   slot: {
-    borderBottomColor: colors.borderSecondary,
+    borderBottomColor: colors.border,
     borderBottomWidth: borders.md,
     flex: 1,
     height: 52,
     justifyContent: "center"
   },
   slotFilled: {
-    borderBottomColor: colors.accentPrimary
+    borderBottomColor: colors.card
   }
 });

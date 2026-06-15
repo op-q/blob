@@ -31,6 +31,11 @@ The server should infer likely connector needs before tool routing. For example:
 This inference is not execution. The server still owns connector availability,
 approval policy, execution, and returned results.
 
+Connector intent is also not connection consent. Blob can discuss, suggest, or
+plan a connector in conversation, but an external service only becomes usable
+after the user clicks that service's Connect button and the server records it.
+Blob-owned features, such as notes and memory, can stay conversational.
+
 When the user asks how to get connector access, Blob should describe the setup
 path plainly:
 

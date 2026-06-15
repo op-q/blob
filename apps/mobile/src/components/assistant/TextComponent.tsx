@@ -18,20 +18,20 @@ export function TextComponent({ component }: TextComponentProps) {
 
 const styles = StyleSheet.create({
   block: {
-    backgroundColor: colors.backgroundTertiary,
-    borderColor: colors.borderTertiary,
+    backgroundColor: colors.card,
+    borderColor: colors.card,
     borderRadius: 8,
     borderWidth: borders.xs,
     gap: spacing.xl,
     padding: spacing.xxxl
   },
   body: {
-    color: colors.textTertiary,
+    color: colors.textLight,
     fontSize: 15,
     lineHeight: 21
   },
   title: {
-    color: colors.textPrimary,
+    color: colors.textLight,
     fontSize: typography.sizeBase,
     fontWeight: typography.weightBold
   }

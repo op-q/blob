@@ -44,6 +44,28 @@ class AssistantSessionTests(unittest.TestCase):
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertIn("waking", response.speech)
 
+    def test_mode_reports_offline_runtime_provider(self) -> None:
+        from server.assistant_api.runtime import AssistantRuntime
+
+        session = AssistantSession(runtime=AssistantRuntime())
+        session.respond(parse_terminal_message("blob"))
+
+        response = session.respond(parse_terminal_message("mode"))
+
+        self.assertEqual(response.face_state, FaceState.FOCUSED)
+        self.assertEqual(response.caption, "Mode")
+        self.assertIn("offline deterministic provider", response.speech)
+        self.assertIn("Open-ended conversation uses the reasoning provider", response.speech)
+
+    def test_mode_reports_missing_runtime(self) -> None:
+        session = AssistantSession()
+        session.respond(parse_terminal_message("blob"))
+
+        response = session.respond(parse_terminal_message("mode"))
+
+        self.assertEqual(response.caption, "Mode")
+        self.assertIn("No runtime attached", response.speech)
+
     def test_voice_prefix_sets_message_mode(self) -> None:
         message = parse_terminal_message("voice: hey assistant")
 

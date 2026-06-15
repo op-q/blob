@@ -35,8 +35,8 @@ export function ComposerBar({ onChangeText, onSubmit, value }: ComposerBarProps)
 const styles = StyleSheet.create({
   bar: {
     alignItems: "flex-end",
-    backgroundColor: colors.backgroundTertiary,
-    borderTopColor: colors.borderTertiary,
+    backgroundColor: colors.background,
+    borderTopColor: colors.border,
     borderTopWidth: borders.xs,
     flexDirection: "row",
     gap: spacing.md,

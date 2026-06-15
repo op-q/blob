@@ -7,6 +7,15 @@ boundaries.
 The server owns connectors. The model may suggest that a connector could help,
 but it must not invent connection state, permissions, or execution.
 
+External connectors are opt-in. Blob must not activate or use a user-owned
+external service until the user explicitly clicks that service's Connect button
+and the server records the connection. Talking about a service, suggesting a
+connector, or detecting likely service intent is not connection consent.
+
+Blob-owned features are different. Local memory, notes, face state, wake/sleep,
+and other first-party server behavior can run through conversation because they
+do not grant access to an external account.
+
 ## Connector Documentation
 
 Every connector needs a connection document before it becomes real.
@@ -66,6 +75,9 @@ policy, and approval controls.
 ## Default Connector Posture
 
 Start read-only wherever possible.
+
+Read-only still requires the service to be connected first. "Read-only" means
+Blob can only read after connection; it does not mean Blob can silently connect.
 
 Prefer this sequence:
 

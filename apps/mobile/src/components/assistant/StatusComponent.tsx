@@ -35,13 +35,13 @@ const styles = StyleSheet.create({
     width: 10
   },
   green: {
-    backgroundColor: colors.success
+    backgroundColor: colors.textLight
   },
   grey: {
-    backgroundColor: colors.textMicrocopy
+    backgroundColor: colors.border
   },
   label: {
-    color: colors.textPrimary,
+    color: colors.textLight,
     fontSize: typography.sizeSmall,
     fontWeight: typography.weightBold,
     letterSpacing: typography.letterSpacingTight
@@ -51,8 +51,8 @@ const styles = StyleSheet.create({
   },
   row: {
     alignItems: "center",
-    backgroundColor: colors.backgroundTertiary,
-    borderColor: colors.borderTertiary,
+    backgroundColor: colors.card,
+    borderColor: colors.card,
     borderRadius: 8,
     borderWidth: borders.xs,
     flexDirection: "row",
@@ -60,7 +60,7 @@ const styles = StyleSheet.create({
     padding: spacing.xl
   },
   value: {
-    color: colors.textTertiary,
+    color: colors.textLight,
     flex: 1,
     fontSize: typography.sizeSmall
   }

@@ -1,15 +1,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 
+from server.storage.repositories import MemoryRepository
 from server.reasoning.models import (
     ConversationMessage,
     MessageRole,
     OfflineReasoningProvider,
     ReasoningProvider,
     ReasoningRequest,
+    ReasoningResponse,
 )
 from server.connectors.builtin import default_connectors
+from server.connectors.execution import (
+    ConnectorExecution,
+    ConnectorExecutionStatus,
+    ConnectorExecutor,
+)
 from server.connectors.policy import (
     ConnectorAdmissionDecision,
     ConnectorAdmissionStatus,
@@ -17,7 +25,6 @@ from server.connectors.policy import (
     parse_connector_candidate,
 )
 from server.connectors.services import (
-    ServiceAction,
     ServiceConnector,
     ServiceRegistry,
     ServiceRequest,
@@ -31,6 +38,7 @@ from .components import (
     build_component_registry,
 )
 from .intent import analyze_intent
+from .memory import MemoryBook, MemoryNotesStore, parse_manual_memory
 from .personality import (
     PERSONALITY_PROMPT,
     RESPONSE_STYLE_PROMPT,
@@ -45,19 +53,43 @@ from .reflexes import (
 from .session import AssistantResponse, FaceState, TerminalMessage
 
 MAX_REASONING_HISTORY_MESSAGES = 8
+EMPTY_REASONING_MARKERS = (
+    "returned an empty response",
+    "ollama returned an empty response",
+    "model returned an empty response",
+)
+MAX_CACHED_REPLIES_PER_PROMPT = 4
+
+
+@dataclass(frozen=True)
+class CachedReply:
+    face_state: FaceState
+    caption: str
+    speech: str
 
 
 @dataclass
 class AssistantRuntime:
     reasoning_provider: ReasoningProvider = field(default_factory=OfflineReasoningProvider)
     service_registry: ServiceRegistry = field(default_factory=ServiceRegistry)
+    memory_repository: MemoryRepository | None = None
+    memory_user_id: str | None = None
+    connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
     reflex_state: ConversationReflexState = field(default_factory=ConversationReflexState)
+    memory_book: MemoryBook = field(default_factory=MemoryBook)
+    reply_cache: dict[str, list[CachedReply]] = field(default_factory=dict)
+    seen_speech_counts: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if self.memory_repository is not None and self.memory_user_id is not None:
+            self.memory_book.bind(self.memory_repository, self.memory_user_id)
+
         if not self.service_registry.names():
-            for connector in default_connectors():
+            for connector in default_connectors(
+                notes_store=MemoryNotesStore(self.memory_book)
+            ):
                 self.service_registry.register(connector)
 
         self.component_registry = build_component_registry(self.service_registry)
@@ -70,7 +102,12 @@ class AssistantRuntime:
         if component_response is not None:
             return component_response
 
+        cached_response = self.respond_from_cache(text, command)
+        if cached_response is not None:
+            return self.finalize_response(text, command, cached_response)
+
         intent = analyze_intent(text, self.service_registry.names())
+        memory_lines = self.memory_book.brief_for(text)
         reflex_response = respond_to_conversation_reflex(
             text=text,
             command=command,
@@ -79,44 +116,41 @@ class AssistantRuntime:
         )
         if reflex_response is not None:
             if isinstance(reflex_response, AssistantResponse):
-                self.remember_exchange(text, reflex_response.speech)
-                return reflex_response
+                return self.finalize_response(text, command, reflex_response)
 
             directed_response = self.respond_to_directive(
                 text=text,
                 directive=reflex_response,
-                intent_lines=intent.context_lines(),
+                intent_lines=[*intent.context_lines(), *memory_context_lines(memory_lines)],
             )
-            self.remember_exchange(text, directed_response.speech)
-            return directed_response
+            return self.finalize_response(text, command, directed_response)
 
-        self.history.append(ConversationMessage(role=MessageRole.USER, content=text))
-
-        model_response = self.reasoning_provider.generate(
-            ReasoningRequest(
-                messages=[
-                    ConversationMessage(
-                        role=MessageRole.SYSTEM,
-                        content="\n\n".join(
+        request = ReasoningRequest(
+            messages=[
+                ConversationMessage(
+                    role=MessageRole.SYSTEM,
+                    content="\n\n".join(
                             [
                                 PERSONALITY_PROMPT,
                                 "Server intent analysis:",
                                 *intent.context_lines(),
+                                *memory_context_lines(memory_lines),
                                 "The server owns connector execution and approval policy.",
-                                RESPONSE_STYLE_PROMPT,
-                                WORK_MODEL_PROMPT,
-                            ]
-                        ),
+                            RESPONSE_STYLE_PROMPT,
+                            WORK_MODEL_PROMPT,
+                        ]
                     ),
-                    *self.history[-MAX_REASONING_HISTORY_MESSAGES:],
-                ],
-                available_services=self.service_registry.names(),
-                likely_services=list(intent.likely_services),
-                wants_personality_design=intent.wants_personality_design,
-                work_scope=intent.work_scope.value,
-                explicit_work_capture=intent.explicit_work_capture,
-            )
+                ),
+                *self.history[-MAX_REASONING_HISTORY_MESSAGES:],
+                ConversationMessage(role=MessageRole.USER, content=text),
+            ],
+            available_services=self.service_registry.names(),
+            likely_services=list(intent.likely_services),
+            wants_personality_design=intent.wants_personality_design,
+            work_scope=intent.work_scope.value,
+            explicit_work_capture=intent.explicit_work_capture,
         )
+        model_response = self.generate_with_offline_fallback(request)
         speech = guard_product_boundary_speech(
             guard_unsupported_tool_claim(
                 compact_conversation_speech(model_response.speech)
@@ -124,17 +158,14 @@ class AssistantRuntime:
             user_text=text,
         )
 
-        self.history.append(
-            ConversationMessage(
-                role=MessageRole.ASSISTANT,
-                content=speech,
-            )
-        )
-
-        return AssistantResponse(
-            face_state=coerce_face_state(model_response.suggested_face_state),
-            caption=caption_for(model_response.suggested_face_state),
-            speech=speech,
+        return self.finalize_response(
+            text,
+            command,
+            AssistantResponse(
+                face_state=coerce_face_state(model_response.suggested_face_state),
+                caption=caption_for(model_response.suggested_face_state),
+                speech=speech,
+            ),
         )
 
     def respond_to_directive(
@@ -143,19 +174,18 @@ class AssistantRuntime:
         directive: ConversationDirective,
         intent_lines: list[str],
     ) -> AssistantResponse:
-        model_response = self.reasoning_provider.generate(
-            ReasoningRequest(
-                messages=[
-                    ConversationMessage(
-                        role=MessageRole.SYSTEM,
-                        content=directed_conversation_prompt(directive, intent_lines),
-                    ),
-                    *self.history[-MAX_REASONING_HISTORY_MESSAGES:],
-                    ConversationMessage(role=MessageRole.USER, content=text),
-                ],
-                available_services=self.service_registry.names(),
-            )
+        request = ReasoningRequest(
+            messages=[
+                ConversationMessage(
+                    role=MessageRole.SYSTEM,
+                    content=directed_conversation_prompt(directive, intent_lines),
+                ),
+                *self.history[-MAX_REASONING_HISTORY_MESSAGES:],
+                ConversationMessage(role=MessageRole.USER, content=text),
+            ],
+            available_services=self.service_registry.names(),
         )
+        model_response = self.generate_directive_response(request, directive)
         speech = sanitize_directed_blob_speech(
             model_response.speech,
             fallback=directive.fallback_speech,
@@ -167,6 +197,120 @@ class AssistantRuntime:
             speech=speech,
         )
 
+    def generate_with_offline_fallback(
+        self,
+        request: ReasoningRequest,
+    ) -> ReasoningResponse:
+        try:
+            response = self.reasoning_provider.generate(request)
+        except Exception:
+            return OfflineReasoningProvider().generate(request)
+
+        if is_unusable_reasoning_speech(response.speech):
+            return OfflineReasoningProvider().generate(request)
+
+        return response
+
+    def generate_directive_response(
+        self,
+        request: ReasoningRequest,
+        directive: ConversationDirective,
+    ) -> ReasoningResponse:
+        if isinstance(self.reasoning_provider, OfflineReasoningProvider):
+            return ReasoningResponse(
+                speech=directive.fallback_speech,
+                suggested_face_state=directive.face_state,
+            )
+
+        try:
+            response = self.reasoning_provider.generate(request)
+        except Exception:
+            return ReasoningResponse(
+                speech=directive.fallback_speech,
+                suggested_face_state=directive.face_state,
+            )
+
+        if is_unusable_reasoning_speech(response.speech):
+            return ReasoningResponse(
+                speech=directive.fallback_speech,
+                suggested_face_state=directive.face_state,
+            )
+
+        return response
+
+    def respond_from_cache(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if not can_use_reply_cache(command):
+            return None
+
+        cached_replies = self.reply_cache.get(normalize_reply_cache_key(text))
+        if not cached_replies:
+            return None
+
+        cached_reply = cached_replies[-1]
+        return AssistantResponse(
+            face_state=cached_reply.face_state,
+            caption=cached_reply.caption,
+            speech=freshen_cached_speech(
+                cached_reply.speech,
+                repeat_count=len(cached_replies),
+            ),
+        )
+
+    def finalize_response(
+        self,
+        user_text: str,
+        command: str,
+        response: AssistantResponse,
+    ) -> AssistantResponse:
+        fresh_response = self.avoid_exact_repeat(command, response)
+        self.remember_exchange(user_text, fresh_response.speech)
+        self.memory_book.capture_from_exchange(user_text, fresh_response.speech)
+        self.cache_reply(user_text, command, fresh_response)
+        return fresh_response
+
+    def avoid_exact_repeat(
+        self,
+        command: str,
+        response: AssistantResponse,
+    ) -> AssistantResponse:
+        if can_repeat_exactly(command):
+            return response
+
+        seen_count = self.seen_speech_counts.get(response.speech, 0)
+        self.seen_speech_counts[response.speech] = seen_count + 1
+
+        if seen_count == 0:
+            return response
+
+        return replace_response_speech(
+            response,
+            freshen_repeated_speech(response.speech, seen_count),
+        )
+
+    def cache_reply(
+        self,
+        user_text: str,
+        command: str,
+        response: AssistantResponse,
+    ) -> None:
+        if not can_use_reply_cache(command):
+            return
+
+        key = normalize_reply_cache_key(user_text)
+        cached_replies = self.reply_cache.setdefault(key, [])
+        cached_replies.append(
+            CachedReply(
+                face_state=response.face_state,
+                caption=response.caption,
+                speech=response.speech,
+            )
+        )
+        del cached_replies[:-MAX_CACHED_REPLIES_PER_PROMPT]
+
     def remember_exchange(self, user_text: str, assistant_speech: str) -> None:
         self.history.append(ConversationMessage(role=MessageRole.USER, content=user_text))
         self.history.append(
@@ -176,11 +320,92 @@ class AssistantRuntime:
             )
         )
 
+    def mode_summary(self) -> str:
+        memory_detail = (
+            f"Memory: durable for {self.memory_user_id}."
+            if self.memory_repository is not None and self.memory_user_id is not None
+            else "Memory: in-process for this runtime."
+        )
+        provider_name = self.reasoning_provider.name
+        if isinstance(self.reasoning_provider, OfflineReasoningProvider):
+            provider_detail = "offline deterministic provider, no real model"
+        else:
+            provider_detail = provider_name
+
+        return (
+            f"Reasoning provider: {provider_detail}. "
+            f"{memory_detail} "
+            "Server-owned replies handle wake, sleep, status, auth, connector "
+            "commands, safety/product reflexes, and known work lanes. Open-ended "
+            "conversation uses the reasoning provider. Directed Blob reflexes use "
+            "a real provider when configured; offline mode uses server fallback lines."
+        )
+
+    def brain_label(self) -> str:
+        if isinstance(self.reasoning_provider, OfflineReasoningProvider):
+            return "offline deterministic provider"
+        return self.reasoning_provider.name
+
     def respond_to_component_command(
         self,
         text: str,
         command: str,
     ) -> AssistantResponse | None:
+        memory_search_query = parse_memory_search_command(text, command)
+        if memory_search_query is not None:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Memory",
+                speech=format_memory_lines(
+                    [item.brief_line() for item in self.memory_book.search(memory_search_query)]
+                ),
+            )
+
+        memory_forget_query = parse_memory_forget_command(text, command)
+        if memory_forget_query is not None:
+            if not memory_forget_query:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Memory",
+                    speech='Use "forget memory <words>" to archive matching memory.',
+                )
+
+            forgotten = self.memory_book.forget(memory_forget_query)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Memory",
+                speech=format_forgotten_memory(forgotten),
+            )
+
+        if command in {"memory", "memories", "list memory"}:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Memory",
+                speech=format_memory_lines(self.memory_book.summary_lines()),
+            )
+
+        if command == "remember" or command.startswith("remember "):
+            raw_memory = text.split(maxsplit=1)[1].strip() if " " in text else ""
+            parsed_memory = parse_manual_memory(raw_memory)
+            if parsed_memory is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Memory",
+                    speech='Use "remember preference: ..." or "remember note: ...".',
+                )
+
+            kind, content = parsed_memory
+            item = self.memory_book.remember(kind, content, source="user")
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Memory",
+                speech=format_stored_memory(item.kind.value, item.content),
+            )
+
+        notes_request = parse_notes_command(text, command)
+        if notes_request is not None:
+            return self.respond_with_notes(notes_request)
+
         if command in {"components", "component list", "list components"}:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
@@ -235,51 +460,40 @@ class AssistantRuntime:
                 speech="Search needs words.",
             )
 
-        connector = self.service_registry.get("web_search")
-        if connector is None:
-            return AssistantResponse(
-                face_state=FaceState.CONFUSED,
-                caption="Search missing",
-                speech="web_search is not registered. No internet eyes yet.",
+        execution = ConnectorExecutor(
+            self.service_registry,
+            connected_services=self.connected_services,
+        ).execute(
+            ServiceRequest(
+                service_name="web_search",
+                action_name="search_pages",
+                parameters={
+                    "query": query,
+                    "count": 3,
+                },
             )
-
-        action = connector_action(connector, "search_pages")
-        if action is None:
-            return AssistantResponse(
-                face_state=FaceState.ERROR,
-                caption="Search missing",
-                speech="web_search.search_pages is not registered.",
-            )
-
-        if action.requires_approval:
-            return AssistantResponse(
-                face_state=FaceState.CONCERNED,
-                caption="Approval needed",
-                speech="web_search.search_pages needs approval before I can run it.",
-            )
-
-        try:
-            result = connector.run(
-                ServiceRequest(
-                    service_name="web_search",
-                    action_name="search_pages",
-                    parameters={
-                        "query": query,
-                        "count": 3,
-                    },
-                )
-            )
-        except Exception as error:
-            return AssistantResponse(
-                face_state=FaceState.ERROR,
-                caption="Search failed",
-                speech=f"web_search failed before returning a result: {error}",
-            )
+        )
+        if execution.result is None:
+            return response_for_connector_execution(execution, caption="Search")
 
         return AssistantResponse(
-            face_state=face_state_for_service_result(result),
+            face_state=face_state_for_service_result(execution.result),
             caption="Search",
-            speech=format_web_search_result(result),
+            speech=format_web_search_result(execution.result),
+        )
+
+    def respond_with_notes(self, request: ServiceRequest) -> AssistantResponse:
+        execution = ConnectorExecutor(
+            self.service_registry,
+            connected_services=self.connected_services,
+        ).execute(request)
+        if execution.result is None:
+            return response_for_connector_execution(execution, caption="Notes")
+
+        return AssistantResponse(
+            face_state=face_state_for_note_result(execution.result),
+            caption="Notes",
+            speech=format_notes_result(execution.result),
         )
 
     def respond_with_connector(self, connector_name: str) -> AssistantResponse:
@@ -324,6 +538,194 @@ def caption_for(face_state: FaceState) -> str:
     return face_state.value.replace("_", " ").title()
 
 
+def memory_context_lines(memory_lines: list[str]) -> list[str]:
+    if not memory_lines:
+        return ["Server memory brief: no relevant memory."]
+
+    return ["Server memory brief:", *memory_lines]
+
+
+def format_memory_lines(memory_lines: list[str]) -> str:
+    if not memory_lines:
+        return "No memory stored yet."
+
+    return "\n".join(memory_lines)
+
+
+def format_forgotten_memory(items: list[object]) -> str:
+    if not items:
+        return "No matching memory found."
+
+    lines = [f"Archived {len(items)} memory item(s)."]
+    for item in items[:5]:
+        if hasattr(item, "brief_line"):
+            lines.append(item.brief_line())
+    return "\n".join(lines)
+
+
+def format_stored_memory(kind: str, content: str) -> str:
+    trimmed = content.strip()
+    suffix = "" if trimmed.endswith((".", "!", "?")) else "."
+    return f"Stored {kind}: {trimmed}{suffix}"
+
+
+def can_repeat_exactly(command: str) -> bool:
+    return command.strip(" .!?") in {
+        "blob",
+        "hey",
+        "hi",
+        "hello",
+        "yo",
+        "sup",
+    }
+
+
+def can_use_reply_cache(command: str) -> bool:
+    compact = command.strip().lower()
+    if not compact:
+        return False
+
+    if can_repeat_exactly(compact):
+        return False
+
+    if compact in {
+        "yes",
+        "ye",
+        "yeah",
+        "yep",
+        "no",
+        "nope",
+        "ok",
+        "okay",
+        "status",
+        "state",
+        "face",
+        "mode",
+        "runtime",
+        "brain",
+        "reasoning",
+        "provider",
+        "connectors",
+        "components",
+        "help",
+        "?",
+    }:
+        return False
+
+    return len(normalize_reply_cache_key(command).split()) >= 4
+
+
+def normalize_reply_cache_key(text: str) -> str:
+    normalized = text.lower().strip()
+    normalized = re.sub(r"[^a-z0-9'\s]+", " ", normalized)
+    return re.sub(r"\s+", " ", normalized).strip()
+
+
+def replace_response_speech(
+    response: AssistantResponse,
+    speech: str,
+) -> AssistantResponse:
+    return AssistantResponse(
+        face_state=response.face_state,
+        caption=response.caption,
+        speech=speech,
+        user_id=response.user_id,
+        session_id=response.session_id,
+    )
+
+
+def freshen_cached_speech(speech: str, repeat_count: int) -> str:
+    variants = cached_speech_variants(speech)
+    if variants:
+        return variants[(repeat_count - 1) % len(variants)]
+
+    return freshen_repeated_speech(speech, repeat_count)
+
+
+def freshen_repeated_speech(speech: str, seen_count: int) -> str:
+    variants = cached_speech_variants(speech)
+    if variants:
+        return variants[seen_count % len(variants)]
+
+    prefix = (
+        "Same shape, cleaner: "
+        if seen_count % 2
+        else "Same idea, new words: "
+    )
+    return prefix + lowercase_first(speech)
+
+
+def cached_speech_variants(speech: str) -> tuple[str, ...]:
+    normalized = speech.lower()
+
+    if "live news alerts" in normalized:
+        return (
+            (
+                "Same lane, cleaner: live news alerts need topics, trusted "
+                "sources, urgency threshold, quiet hours, and push notifications. "
+                "I still need news + notification connectors before I can run it."
+            ),
+            (
+                "Rephrased: this is a live news alert routine. We define sources, "
+                "topics, alert threshold, quiet hours, and notification channel; "
+                "then wire the connectors."
+            ),
+        )
+
+    if "news tracking should be a global routine" in normalized:
+        return (
+            (
+                "Fresh version: news tracking belongs as a global routine. Pick "
+                "topics, sources, urgency threshold, quiet hours, and where I notify you."
+            ),
+            (
+                "Same shape: not a project. It is a news routine with topic filters, "
+                "source list, alert threshold, quiet hours, and notifications."
+            ),
+        )
+
+    if "no project" in normalized and "news updates" in normalized:
+        return (
+            (
+                "Right. No project lane. News updates are a global routine with "
+                "sources, topics, urgency threshold, quiet hours, and notifications."
+            ),
+            (
+                "Corrected shape: news alerts live outside projects. We need source "
+                "rules, topic filters, urgency, quiet hours, and a notification channel."
+            ),
+        )
+
+    if "offline mode has no real reasoning model" in normalized:
+        return (
+            (
+                "Shorter: I am limited because there is no real model active and "
+                "no news connector yet. The routine shape is still clear."
+            ),
+            (
+                "New wording: offline mode can sketch the flow, but it cannot reason "
+                "deeply or fetch news. Need model + connector for the real thing."
+            ),
+        )
+
+    return ()
+
+
+def lowercase_first(text: str) -> str:
+    if not text:
+        return text
+
+    return text[0].lower() + text[1:]
+
+
+def is_unusable_reasoning_speech(speech: str) -> bool:
+    normalized = speech.lower().strip()
+    if not normalized:
+        return True
+
+    return any(marker in normalized for marker in EMPTY_REASONING_MARKERS)
+
+
 def format_component_list(components: list[ComponentDefinition]) -> str:
     if not components:
         return "No components registered yet."
@@ -361,6 +763,92 @@ def parse_web_search_command(text: str, command: str) -> str | None:
     return None
 
 
+def parse_memory_search_command(text: str, command: str) -> str | None:
+    prefixes = ("memory search ", "search memory ")
+    for prefix in prefixes:
+        if command.startswith(prefix):
+            return text[len(prefix) :].strip()
+
+    return None
+
+
+def parse_memory_forget_command(text: str, command: str) -> str | None:
+    if command == "forget":
+        return ""
+
+    prefixes = ("forget memory ", "memory forget ")
+    for prefix in prefixes:
+        if command.startswith(prefix):
+            return text[len(prefix) :].strip()
+
+    return None
+
+
+def parse_notes_command(text: str, command: str) -> ServiceRequest | None:
+    if command in {"notes", "note list", "notes list"}:
+        return ServiceRequest(service_name="notes", action_name="list")
+
+    prefix = ""
+    if command.startswith("note "):
+        prefix = "note "
+    elif command.startswith("notes "):
+        prefix = "notes "
+    else:
+        return None
+
+    raw = text[len(prefix) :].strip()
+    raw_command = raw.lower()
+
+    if raw_command == "list":
+        return ServiceRequest(service_name="notes", action_name="list")
+
+    if raw_command == "search" or raw_command.startswith("search "):
+        return ServiceRequest(
+            service_name="notes",
+            action_name="search",
+            parameters={"query": raw[len("search") :].strip()},
+        )
+
+    if raw_command == "create" or raw_command.startswith("create "):
+        title, body = split_note_command_payload(raw[len("create") :].strip())
+        return ServiceRequest(
+            service_name="notes",
+            action_name="create",
+            parameters={"title": title, "body": body},
+        )
+
+    if raw_command == "append" or raw_command.startswith("append "):
+        note_id, body = split_note_command_payload(raw[len("append") :].strip())
+        return ServiceRequest(
+            service_name="notes",
+            action_name="append",
+            parameters={"note_id": note_id, "text": body},
+        )
+
+    if raw_command == "update" or raw_command.startswith("update "):
+        note_id, body = split_note_command_payload(raw[len("update") :].strip())
+        return ServiceRequest(
+            service_name="notes",
+            action_name="update",
+            parameters={"note_id": note_id, "body": body},
+        )
+
+    return None
+
+
+def split_note_command_payload(payload: str) -> tuple[str, str]:
+    if ":" in payload:
+        left, right = payload.split(":", maxsplit=1)
+        return left.strip(), right.strip()
+
+    parts = payload.split(maxsplit=1)
+    if len(parts) == 2:
+        return parts[0].strip(), parts[1].strip()
+    if parts:
+        return parts[0].strip(), ""
+    return "", ""
+
+
 def face_state_for_service_result(result: ServiceResult) -> FaceState:
     if result.data.get("configured") is False:
         return FaceState.CONFUSED
@@ -369,15 +857,53 @@ def face_state_for_service_result(result: ServiceResult) -> FaceState:
     return FaceState.FOCUSED
 
 
-def connector_action(
-    connector: ServiceConnector,
-    action_name: str,
-) -> ServiceAction | None:
-    for action in connector.actions:
-        if action.name == action_name:
-            return action
+def face_state_for_note_result(result: ServiceResult) -> FaceState:
+    if result.data.get("error"):
+        return FaceState.CONFUSED
+    return face_state_for_service_result(result)
 
-    return None
+
+def response_for_connector_execution(
+    execution: ConnectorExecution,
+    caption: str,
+) -> AssistantResponse:
+    decision = execution.decision
+    if decision.status == ConnectorExecutionStatus.APPROVAL_REQUIRED:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Approval needed",
+            speech=decision.reason,
+        )
+
+    if decision.status == ConnectorExecutionStatus.CONNECTOR_NOT_FOUND:
+        return AssistantResponse(
+            face_state=FaceState.CONFUSED,
+            caption=f"{caption} missing",
+            speech=decision.reason,
+        )
+
+    if decision.status == ConnectorExecutionStatus.CONNECTION_REQUIRED:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Connect first",
+            speech=decision.reason,
+        )
+
+    if decision.status == ConnectorExecutionStatus.ACTION_NOT_FOUND:
+        return AssistantResponse(
+            face_state=FaceState.ERROR,
+            caption=f"{caption} missing",
+            speech=decision.reason,
+        )
+
+    return AssistantResponse(
+        face_state=FaceState.ERROR,
+        caption=f"{caption} failed",
+        speech=(
+            f"{decision.connector_name}.{decision.action_name} failed before "
+            f"returning a result: {decision.reason}"
+        ),
+    )
 
 
 def sanitize_directed_blob_speech(speech: str, fallback: str) -> str:
@@ -472,6 +998,22 @@ def format_web_search_result(result: ServiceResult) -> str:
             lines.append(f"   {url}")
         if snippet:
             lines.append(f"   {snippet}")
+
+    return "\n".join(lines)
+
+
+def format_notes_result(result: ServiceResult) -> str:
+    raw_notes = result.data.get("notes")
+    if not isinstance(raw_notes, list) or not raw_notes:
+        return result.summary
+
+    lines = [result.summary]
+    for raw_note in raw_notes:
+        if not isinstance(raw_note, dict):
+            continue
+        summary = str(raw_note.get("summary") or "").strip()
+        if summary:
+            lines.append(f"- {summary}")
 
     return "\n".join(lines)
 

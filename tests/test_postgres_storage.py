@@ -1,7 +1,7 @@
 import unittest
 
-from server.storage.postgres import PostgresAssistantRepository
-from server.storage.repositories import AssistantSessionRecord, UserRecord
+from server.storage.postgres import PostgresAssistantRepository, PostgresMemoryRepository
+from server.storage.repositories import AssistantSessionRecord, MemoryItemRecord, UserRecord
 
 
 class PostgresAssistantRepositoryTests(unittest.TestCase):
@@ -45,6 +45,38 @@ class PostgresAssistantRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(connection.commit_count, 1)
         self.assertIn("public.assistant_sessions", connection.executions[0]["query"])
+
+    def test_memory_repository_upserts_memory(self) -> None:
+        connection = FakePostgresConnection(
+            row={
+                "id": "memory-1",
+                "user_id": "user-1",
+                "kind": "preference",
+                "content": "User likes fresh wording.",
+                "confidence": 1.0,
+                "source": "user",
+                "status": "active",
+            }
+        )
+        repository = PostgresMemoryRepository(connection)
+
+        memory = repository.upsert(
+            user_id="user-1",
+            kind="preference",
+            content="User likes fresh wording.",
+        )
+
+        self.assertEqual(
+            memory,
+            MemoryItemRecord(
+                id="memory-1",
+                user_id="user-1",
+                kind="preference",
+                content="User likes fresh wording.",
+            ),
+        )
+        self.assertEqual(connection.commit_count, 1)
+        self.assertIn("public.memory_items", connection.executions[0]["query"])
 
 
 class FakePostgresConnection:

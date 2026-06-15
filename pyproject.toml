@@ -9,10 +9,14 @@ description = "Server-first prototype for a face-state driven assistant operator
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.115",
     "psycopg[binary]>=3.2",
+    "uvicorn[standard]>=0.30",
 ]
 
 [project.scripts]
+assistant-api = "server.assistant_api.http:main"
+assistant-doctor = "server.assistant_api.doctor:main"
 assistant-server = "server.assistant_api.terminal:main"
 
 [tool.setuptools.packages.find]

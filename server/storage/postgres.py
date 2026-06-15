@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from .repositories import AssistantSessionRecord, UserRecord
+from .repositories import AssistantSessionRecord, MemoryItemRecord, UserRecord
 
 
 class PostgresConfigurationError(RuntimeError):
@@ -76,3 +76,145 @@ class PostgresAssistantRepository:
             client_kind=str(row["client_kind"]),
             status=str(row["status"]),
         )
+
+
+class PostgresMemoryRepository:
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+
+    def upsert(
+        self,
+        user_id: str,
+        kind: str,
+        content: str,
+        confidence: float = 1.0,
+        source: str = "user",
+    ) -> MemoryItemRecord:
+        try:
+            row = self.connection.execute(
+                """
+                INSERT INTO public.memory_items
+                    (user_id, kind, content, confidence, source)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (user_id, kind, content) DO UPDATE SET
+                    confidence = greatest(public.memory_items.confidence, excluded.confidence),
+                    source = excluded.source,
+                    status = 'active',
+                    updated_at = now()
+                RETURNING id, user_id, kind, content, confidence, source, status
+                """,
+                (user_id, kind, content, confidence, source),
+            ).fetchone()
+        except Exception:
+            self.connection.rollback()
+            raise
+        else:
+            self.connection.commit()
+
+        return postgres_memory_item_from_row(row)
+
+    def list_for_user(
+        self,
+        user_id: str,
+        *,
+        status: str = "active",
+    ) -> list[MemoryItemRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT id, user_id, kind, content, confidence, source, status
+            FROM public.memory_items
+            WHERE user_id = %s AND status = %s
+            ORDER BY updated_at DESC, created_at DESC
+            """,
+            (user_id, status),
+        ).fetchall()
+        return [postgres_memory_item_from_row(row) for row in rows]
+
+    def search_for_user(
+        self,
+        user_id: str,
+        query: str,
+        *,
+        limit: int = 8,
+    ) -> list[MemoryItemRecord]:
+        pattern = f"%{query.strip()}%"
+        rows = self.connection.execute(
+            """
+            SELECT id, user_id, kind, content, confidence, source, status
+            FROM public.memory_items
+            WHERE user_id = %s
+              AND status = 'active'
+              AND (content ILIKE %s OR kind ILIKE %s)
+            ORDER BY updated_at DESC, created_at DESC
+            LIMIT %s
+            """,
+            (user_id, pattern, pattern, limit),
+        ).fetchall()
+        return [postgres_memory_item_from_row(row) for row in rows]
+
+    def forget_for_user(self, user_id: str, query: str) -> list[MemoryItemRecord]:
+        normalized_query = query.strip()
+        if not normalized_query:
+            return []
+
+        pattern = f"%{normalized_query}%"
+        try:
+            rows = self.connection.execute(
+                """
+                UPDATE public.memory_items
+                SET status = 'archived',
+                    updated_at = now()
+                WHERE user_id = %s
+                  AND status = 'active'
+                  AND (
+                    id::text = %s
+                    OR id::text LIKE %s
+                    OR content ILIKE %s
+                    OR kind ILIKE %s
+                  )
+                RETURNING id, user_id, kind, content, confidence, source, status
+                """,
+                (
+                    user_id,
+                    normalized_query,
+                    f"{normalized_query}%",
+                    pattern,
+                    pattern,
+                ),
+            ).fetchall()
+        except Exception:
+            self.connection.rollback()
+            raise
+        else:
+            self.connection.commit()
+
+        return [postgres_memory_item_from_row(row) for row in rows]
+
+    def mark_used(self, memory_id: str) -> None:
+        try:
+            self.connection.execute(
+                """
+                UPDATE public.memory_items
+                SET last_used_at = now(),
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                (memory_id,),
+            )
+        except Exception:
+            self.connection.rollback()
+            raise
+        else:
+            self.connection.commit()
+
+
+def postgres_memory_item_from_row(row: Any) -> MemoryItemRecord:
+    return MemoryItemRecord(
+        id=str(row["id"]),
+        user_id=str(row["user_id"]),
+        kind=str(row["kind"]),
+        content=str(row["content"]),
+        confidence=float(row["confidence"]),
+        source=str(row["source"]),
+        status=str(row["status"]),
+    )

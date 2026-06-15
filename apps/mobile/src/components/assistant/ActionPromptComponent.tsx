@@ -13,15 +13,18 @@ export function ActionPromptComponent({
   component,
   onPress
 }: ActionPromptComponentProps) {
+  const tone = component.primaryTone === "red" ? "red" : "grey";
+
   return (
     <View style={styles.block}>
       <Text style={styles.title}>{component.title}</Text>
       <Text style={styles.body}>{component.body}</Text>
       <Button
         accessibilityLabel={component.primaryLabel}
+        inverse
         label={component.primaryLabel}
         onPress={onPress}
-        tone={component.primaryTone ?? "green"}
+        tone={tone}
       />
     </View>
   );
@@ -29,20 +32,20 @@ export function ActionPromptComponent({
 
 const styles = StyleSheet.create({
   block: {
-    backgroundColor: colors.backgroundTertiary,
-    borderColor: colors.borderTertiary,
+    backgroundColor: colors.card,
+    borderColor: colors.card,
     borderRadius: 8,
     borderWidth: borders.xs,
     gap: spacing.xl,
     padding: spacing.xxxl
   },
   body: {
-    color: colors.textTertiary,
+    color: colors.textLight,
     fontSize: 15,
     lineHeight: 21
   },
   title: {
-    color: colors.textPrimary,
+    color: colors.textLight,
     fontSize: typography.sizeBase,
     fontWeight: typography.weightBold
   }

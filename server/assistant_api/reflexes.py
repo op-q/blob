@@ -29,6 +29,37 @@ AGENDA_MARKERS = (
     "agenda today",
 )
 
+STUCK_MARKERS = (
+    "are you stuck",
+    "r u stuck",
+    "you stuck",
+    "are you broken",
+    "you broken",
+)
+
+PROJECT_PUSHBACK_MARKERS = (
+    "dont want project",
+    "don't want project",
+    "do not want project",
+    "stop bringing up project",
+    "why do you bring up project",
+    "why are you bringing up project",
+    "no project",
+    "not a project",
+)
+
+NEWS_UPDATE_MARKERS = (
+    "keep better track of the news",
+    "track of the news",
+    "track news",
+    "news updates",
+    "live updates",
+    "throughout the day",
+    "when they happen",
+    "breaking news",
+    "give me news",
+)
+
 PINTEREST_MARKERS = (
     "pinterest",
     "pinboard",
@@ -87,6 +118,14 @@ WHATS_GOING_ON_MARKERS = (
     "what's up",
     "so whats up",
     "so what's up",
+)
+
+TERMINAL_CONTEXT_MARKERS = (
+    "terminal?",
+    "terminal",
+    "what terminal",
+    "little terminal",
+    "in the terminal",
 )
 
 WRAPPER_MARKERS = (
@@ -327,6 +366,25 @@ def respond_to_conversation_reflex(
             ),
         )
 
+    if complains_about_project_push(command):
+        state.onboarding_active = False
+        state.active_work_topic = "news"
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="No project",
+            speech=(
+                "Correct. No project. News updates are a global routine: sources, "
+                "topics, urgency threshold, quiet hours, and notification channel."
+            ),
+        )
+
+    if asks_if_stuck(command):
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Stuck",
+            speech=stuck_response(state),
+        )
+
     if command in GREETING_COMMANDS:
         state.greeting_count += 1
         return greeting_directive(command, state.greeting_count, state)
@@ -443,6 +501,17 @@ def respond_to_conversation_reflex(
             speech=help_response(command),
         )
 
+    if asks_for_news_updates(command):
+        state.onboarding_active = False
+        state.active_work_topic = "news"
+        state.pending_routine = "news updates"
+        state.pending_routine_draft_ready = False
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="News updates",
+            speech=news_update_response(command),
+        )
+
     if asks_about_email_work(command):
         state.active_work_topic = "email"
         return AssistantResponse(
@@ -524,6 +593,16 @@ def respond_to_conversation_reflex(
                 "Good. I will keep doing friend things.",
                 "Good. Friend protocol continues.",
                 "Okay. I will be useful and nearby.",
+            ),
+        )
+
+    if asks_about_terminal_context(command):
+        return AssistantResponse(
+            face_state=FaceState.SPEAKING,
+            caption="Terminal",
+            speech=(
+                "This is the temporary text shell. It proves Blob's server brain. "
+                "The mobile version should use the live WebSocket and open mic."
             ),
         )
 
@@ -660,8 +739,8 @@ def global_routine_response(command: str) -> str:
 
     if "news" in command:
         return (
-            "Yep. Daily news is a global routine. Tiny recurring thing. No "
-            "project needed."
+            "Yep. News tracking is a global routine, not a project. Need sources, "
+            "topics, urgency threshold, quiet hours, and a notification channel."
         )
 
     return (
@@ -686,6 +765,31 @@ def asks_for_visual_search(command: str) -> bool:
     return includes_any(command, IMAGE_SEARCH_MARKERS) or (
         includes_any(command, ("image", "images", "pictures", "pics"))
         and includes_any(command, ("art", "samurai", "tattoo", "ideas", "appearance"))
+    )
+
+
+def asks_about_terminal_context(command: str) -> bool:
+    compact = command.strip(" .!?")
+    return compact in TERMINAL_CONTEXT_MARKERS or (
+        "terminal" in command and len(command.split()) <= 5
+    )
+
+
+def asks_if_stuck(command: str) -> bool:
+    return includes_any(command, STUCK_MARKERS)
+
+
+def complains_about_project_push(command: str) -> bool:
+    return includes_any(command, PROJECT_PUSHBACK_MARKERS) or (
+        "project" in command
+        and includes_any(command, ("dont want", "don't want", "do not want", "why"))
+    )
+
+
+def asks_for_news_updates(command: str) -> bool:
+    return includes_any(command, NEWS_UPDATE_MARKERS) and includes_any(
+        command,
+        ("news", "updates", "happen", "breaking"),
     )
 
 
@@ -763,6 +867,16 @@ def respond_to_onboarding_choice(
                 "Good. Calendar lane. Tell me who, when, and why. I can draft now; "
                 "real invites need a connected calendar and approval."
             ),
+        )
+
+    if asks_for_news_updates(command):
+        state.onboarding_active = False
+        state.active_work_topic = "news"
+        state.pending_routine = "news updates"
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="News updates",
+            speech=news_update_response(command),
         )
 
     if includes_any(command, ("routine", "routines", "reminder", "weather", "news")):
@@ -852,6 +966,27 @@ def respond_to_pending_routine(
     if state.pending_routine is None:
         return None
 
+    if asks_for_news_updates(command):
+        state.active_work_topic = "news"
+        state.pending_routine = "news updates"
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="News updates",
+            speech=news_update_response(command),
+        )
+
+    if state.pending_routine == "news updates" and describes_news_trigger(command):
+        state.pending_routine_draft_ready = True
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="News trigger",
+            speech=(
+                "Got it. Trigger shape: send updates when a source flags breaking "
+                "news or a tracked topic crosses the urgency threshold. Still needs "
+                "news connector, scheduler, and notifications."
+            ),
+        )
+
     if asks_about_missing_live_check(command):
         return AssistantResponse(
             face_state=FaceState.CONCERNED,
@@ -927,6 +1062,20 @@ def asks_about_missing_live_check(command: str) -> bool:
             "you cannot check",
             "dont even check",
             "don't even check",
+        ),
+    )
+
+
+def describes_news_trigger(command: str) -> bool:
+    return includes_any(
+        command,
+        (
+            "when they happen",
+            "as they happen",
+            "breaking",
+            "live",
+            "right away",
+            "throughout the day",
         ),
     )
 
@@ -1035,6 +1184,40 @@ def help_response(command: str) -> str:
     return (
         "Okay. Small rescue mode. Pick the shape: code help, email, schedule, "
         "routine, or connect app."
+    )
+
+
+def news_update_response(command: str) -> str:
+    if includes_any(command, ("live", "throughout the day", "when they happen", "breaking")):
+        return (
+            "That is live news alerts, not a project. Shape: choose topics and "
+            "sources, set urgency threshold, quiet hours, and push notifications. "
+            "I cannot run it until news + notification connectors exist."
+        )
+
+    return (
+        "Good. News tracking should be a global routine. Pick topics, sources, "
+        "urgency threshold, quiet hours, and where I notify you."
+    )
+
+
+def stuck_response(state: ConversationReflexState) -> str:
+    if state.pending_routine == "news updates" or state.active_work_topic == "news":
+        return (
+            "A bit. Offline mode has no real reasoning model and no news connector. "
+            "But the correct shape is clear: news source, topic filters, urgency "
+            "threshold, quiet hours, notifications."
+        )
+
+    if state.pending_routine is not None:
+        return (
+            "A bit. I can draft the routine, but I cannot run it until storage, "
+            "a scheduler worker, and the connector exist."
+        )
+
+    return (
+        "A little. Offline mode is small-brain mode. I should still make one "
+        "concrete next move instead of looping."
     )
 
 

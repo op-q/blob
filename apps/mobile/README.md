@@ -5,12 +5,31 @@ Expo/React Native mobile app for iOS and Android.
 The app has one permanent view:
 
 - Blob face fixed at the top
+- tiny top-left logout icon
 - email code auth below Blob when signed out
 - temporary work components below Blob only when needed
 
 Login is the strict shell-owned exception. After sign-in, content below Blob is
 rendered from `AssistantComponent` definitions, so Blob/server responses decide
 what appears there.
+
+There is no permanent settings page. Settings appear as temporary
+Blob-summoned components when useful, and the user changes them by talking or
+typing to Blob. Logout is the direct escape hatch and should stay available even
+if Blob is slow, busy, offline, or knocked out.
+
+There are no permanent privacy, terms, help, billing, docs, or settings links
+inside the signed-in Blob surface. Those live on the web product surface. If the
+user asks, Blob can pull up a temporary read-only reference component backed by
+that web content.
+
+The app is light-mode only for now. `app.json` pins `userInterfaceStyle` to
+`light`, and `src/theme/theme.ts` is the single light palette. The base
+background is pure white. The palette should stay tiny: dark muted grey for
+cards/primary action, dark grey text, light text for dark cards, one border
+color, and red for danger. Connector accents can come from connector metadata
+later; do not add them to the base app palette. Do not add dark mode, system
+theme switching, or a theme toggle until the core Blob loop is stable.
 
 The face is code-driven SVG for now: two eyes and one mouth that reshape by
 `face_state`. This keeps the first version flexible without waiting for final
@@ -21,7 +40,8 @@ animation assets.
 Reusable UI components live in their own files under `src/components/`.
 
 - `ui/Input.tsx`: fat 52px pill input with a 3px border.
-- `ui/Button.tsx`: fat 52px filled button with grey, green, or red tone.
+- `ui/Button.tsx`: fat 52px pill button; current transport tones map visually
+  to outline, dark filled, or danger.
 - `assistant/*Component.tsx`: Blob-renderable dynamic components.
 - `auth/LoginPanel.tsx`: strict login exception.
 - `features/voice/useBlobVoice.ts`: first local mic permission and TTS layer.
@@ -29,6 +49,37 @@ Reusable UI components live in their own files under `src/components/`.
 The mobile app should keep rendering logic thin. When the Blob server API is
 ready, it should return component definitions rather than asking the client to
 invent UI state.
+
+## Live Server Target
+
+The mobile conversation target is a continuous WebSocket session:
+
+```text
+POST /v1/sessions
+WS   /v1/sessions/{session_id}/stream
+```
+
+When Blob wakes, the app should open the mic and stream live events. When the
+server emits `listening.stopped` or `mic_open: false`, the app should close the
+mic immediately. Speech-to-text is not wired yet; the first stream accepts audio
+chunks and final transcript events separately.
+
+The mobile app should also support the planned knockout state. Knockout closes
+the mic immediately but keeps Blob, the transcript, and any temporary component
+visible. It is a quiet pause, not sleep and not a reset. The main signed-in tap
+model is tap-to-wake when sleeping or knocked out, and tap-to-knockout when
+awake.
+
+Do not add a permanent signed-in Sleep button. The app should close the mic as
+soon as it is backgrounded or no longer visible, then let the server mark Blob
+asleep after about 15 minutes in the background. A casual spoken "sleep" from
+the live mic should not end the session.
+
+Blob speech playback should send `assistant.speech.started` and
+`assistant.speech.ended`. While Blob is speaking, the app can keep sending
+partial transcripts; the server may answer with `backchannel.accepted`,
+`assistant.speech.duck`, or `assistant.speech.cancel` so overlap feels
+conversational instead of jumpy.
 
 ## Setup
 

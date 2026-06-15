@@ -178,21 +178,21 @@ export function BlobFace({ activity = 0, state }: BlobFaceProps) {
           <Ellipse
             cx={params.leftEyeX}
             cy={params.eyeY}
-            fill={colors.textPrimary}
+            fill={colors.textDark}
             rx={params.eyeWidth / 2}
             ry={reactiveEyeHeight / 2}
           />
           <Ellipse
             cx={240 - params.leftEyeX}
             cy={params.eyeY}
-            fill={colors.textPrimary}
+            fill={colors.textDark}
             rx={params.eyeWidth / 2}
             ry={reactiveEyeHeight / 2}
           />
           <Path
             d={mouthPath(params.mouthWidth, reactiveMouthCurve, reactiveMouthOpen)}
             fill="none"
-            stroke={colors.textPrimary}
+            stroke={colors.textDark}
             strokeLinecap="round"
             strokeWidth={4.5}
           />

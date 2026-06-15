@@ -63,10 +63,5 @@ def connector_prompt(service_name: str) -> UIBlock:
                 action=f"connect.{service_name}",
                 style=ActionStyle.SUCCESS,
             ),
-            PillButton(
-                label="Cancel",
-                action="cancel",
-                style=ActionStyle.NEUTRAL,
-            ),
         ),
     )

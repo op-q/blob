@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from .live import LiveSessionManager
 from .runtime import AssistantRuntime
 
 
@@ -9,9 +11,13 @@ from .runtime import AssistantRuntime
 class ApiApplication:
     name: str
     runtime: AssistantRuntime
+    live_sessions: LiveSessionManager
 
 
-def create_app(runtime: AssistantRuntime | None = None) -> ApiApplication:
+def create_app(
+    runtime: AssistantRuntime | None = None,
+    runtime_factory: Callable[[], AssistantRuntime] | None = None,
+) -> ApiApplication:
     """Create the API application shell.
 
     This deliberately avoids a FastAPI dependency until the HTTP boundary is
@@ -19,7 +25,16 @@ def create_app(runtime: AssistantRuntime | None = None) -> ApiApplication:
     root for API routes, websocket handlers, middleware, and dependencies.
     """
 
+    if runtime_factory is None:
+        if runtime is None:
+            runtime_factory = AssistantRuntime
+        else:
+            runtime_factory = lambda: runtime
+
+    runtime = runtime or runtime_factory()
+
     return ApiApplication(
         name="assistant-api",
-        runtime=runtime or AssistantRuntime(),
+        runtime=runtime,
+        live_sessions=LiveSessionManager(runtime_factory=runtime_factory),
     )

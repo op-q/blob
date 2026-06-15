@@ -3,6 +3,7 @@ import unittest
 from server.reasoning import OfflineReasoningProvider, ReasoningRequest, ReasoningResponse
 from server.assistant_api import AssistantRuntime, TerminalMessage
 from server.assistant_api.app import ApiApplication, create_app
+from server.assistant_api.live import LiveSessionManager
 from server.connectors import ServiceRegistry, default_connectors
 
 
@@ -13,6 +14,7 @@ class PlatformStructureTests(unittest.TestCase):
         self.assertIsInstance(app, ApiApplication)
         self.assertEqual(app.name, "assistant-api")
         self.assertIsInstance(app.runtime, AssistantRuntime)
+        self.assertIsInstance(app.live_sessions, LiveSessionManager)
 
     def test_future_import_paths_expose_current_contracts(self) -> None:
         runtime = AssistantRuntime()
@@ -28,7 +30,10 @@ class PlatformStructureTests(unittest.TestCase):
         provider = OfflineReasoningProvider()
         model_response = provider.generate(ReasoningRequest(messages=[]))
 
-        self.assertEqual(registry.names(), ["calendar", "files", "github", "web_search"])
+        self.assertEqual(
+            registry.names(),
+            ["calendar", "files", "github", "notes", "web_search"],
+        )
         self.assertIsInstance(model_response, ReasoningResponse)
 
 

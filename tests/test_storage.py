@@ -6,6 +6,7 @@ from server.connectors.services import ServiceRegistry
 from server.storage import (
     AssistantSessionRepository,
     ConnectorRepository,
+    MemoryRepository,
     UserRecord,
     UserRepository,
     WorkerDefinitionRecord,
@@ -43,12 +44,16 @@ class StorageTests(unittest.TestCase):
         definitions = repository.list_definitions()
         self.assertEqual(
             [definition.name for definition in definitions],
-            ["calendar", "files", "github", "web_search"],
+            ["calendar", "files", "github", "notes", "web_search"],
         )
         self.assertEqual(definitions[-1].auth_type, "api_key")
         self.assertEqual(
             [action.name for action in repository.actions_for("github")],
             ["create_issue", "list_issues"],
+        )
+        self.assertEqual(
+            [action.name for action in repository.actions_for("notes")],
+            ["append", "create", "list", "search", "update"],
         )
         self.assertEqual(
             [action.name for action in repository.actions_for("web_search")],
@@ -86,6 +91,61 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(session.user_id, "user-1")
         self.assertEqual(session.client_kind, "terminal")
         self.assertEqual(session.status, "active")
+
+    def test_memory_repository_upserts_and_lists_memory(self) -> None:
+        UserRepository(self.connection).upsert(
+            UserRecord(id="user-1", display_name="O", email="o@example.com")
+        )
+        repository = MemoryRepository(self.connection)
+
+        first = repository.upsert(
+            user_id="user-1",
+            kind="preference",
+            content="User dislikes repeated wording.",
+            confidence=0.8,
+            source="server",
+        )
+        second = repository.upsert(
+            user_id="user-1",
+            kind="preference",
+            content="User dislikes repeated wording.",
+            confidence=1.0,
+            source="user",
+        )
+
+        memories = repository.list_for_user("user-1")
+        self.assertEqual(len(memories), 1)
+        self.assertEqual(first.id, second.id)
+        self.assertEqual(memories[0].confidence, 1.0)
+        self.assertEqual(memories[0].source, "user")
+
+    def test_memory_repository_searches_memory(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = MemoryRepository(self.connection)
+        repository.upsert(
+            user_id="user-1",
+            kind="routine",
+            content="User wants live news alerts throughout the day.",
+        )
+
+        results = repository.search_for_user("user-1", "news")
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].kind, "routine")
+
+    def test_memory_repository_forgets_memory(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = MemoryRepository(self.connection)
+        repository.upsert(
+            user_id="user-1",
+            kind="preference",
+            content="User wants fresh wording.",
+        )
+
+        forgotten = repository.forget_for_user("user-1", "fresh wording")
+
+        self.assertEqual(len(forgotten), 1)
+        self.assertEqual(repository.list_for_user("user-1"), [])
 
     def test_worker_repository_upserts_worker_definition(self) -> None:
         repository = WorkerRepository(self.connection)

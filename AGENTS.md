@@ -20,11 +20,14 @@ send input to the server and render the returned response contract.
 
 - Language: Python 3.12+
 - Runtime shape: modular monolith
-- Dependencies: standard library only for the current prototype
-- Entry point: `python3 -m server.assistant_api`
+- Dependencies: FastAPI/Uvicorn for the API boundary, psycopg for Postgres,
+  and standard-library server core modules
+- Terminal entry point: `python3 -m server.assistant_api`
+- Live API entry point: `python3 -m server.assistant_api.http`
 - Tests: `python3 -m unittest discover -s tests`
 - Editable install command: `python3 -m pip install -e .`
-- Console script after install: `assistant-server`
+- Console scripts after install: `assistant-server`, `assistant-api`,
+  `assistant-doctor`
 
 Reasoning can run in two modes:
 
@@ -38,7 +41,7 @@ apps/
   mobile/          Future React Native app
   web/             Future Next.js app
 server/
-  assistant_api/   Session, runtime, terminal, API composition boundary
+  assistant_api/   Session, runtime, terminal, live API composition boundary
   reasoning/       Hosted/local reasoning and speech adapter boundary
   storage/         Minimal SQLite persistence boundary
   ui/              Minimal client-renderable UI primitives
@@ -79,17 +82,32 @@ home.
   and standalone routines.
 - `docs/product/discussion-behavior.md`: rules for always answering, connector
   awareness, and personality talk.
+- `docs/README.md`: where documentation belongs.
+- `docs/CODEX_COMMANDS.md`: short commands for common validation and setup.
+- `docs/rules/SERVICE_DOCS.md`: required shape for external service docs.
+- `docs/services/`: compact service docs for real connectors and providers.
 - `server/assistant_api/session.py`: wake/sleep state and terminal message parsing.
 - `server/assistant_api/runtime.py`: server-owned response orchestration.
+- `server/assistant_api/live.py`: live conversation session events for
+  wake/listen/sleep WebSocket flows.
+- `server/assistant_api/memory.py`: server-owned distilled memory for compact
+  preferences, routines, decisions, connector facts, and notes.
+- `server/assistant_api/turns.py`: continuous conversation floor control,
+  backchannel, ducking, and barge-in decisions.
+- `server/assistant_api/http.py`: FastAPI health, live session creation, and
+  WebSocket stream boundary.
 - `server/assistant_api/personality.py`: structured personality prompt and voice shaping.
 - `server/auth/supabase.py`: Supabase email OTP adapter and terminal auth service.
 - `server/reasoning/models.py`: reasoning adapter contracts.
 - `server/reasoning/openai_provider.py`: optional OpenAI Responses API adapter.
 - `server/storage/database.py`: SQLite schema and connection helpers.
+- `server/storage/repositories.py`: SQLite repositories for users, connectors,
+  sessions, workers, and memory items.
 - `server/storage/postgres.py`: Supabase/Postgres connection helper and assistant
   session repository.
 - `server/ui/primitives.py`: minimal UI blocks and pill button primitives.
 - `server/connectors/services.py`: connector protocol and registry.
+- `server/connectors/execution.py`: central connector execution and approval gate.
 - `server/connectors/builtin.py`: default static connector definitions.
 - `supabase/migrations/`: source of truth for Postgres schema migrations.
 - `supabase/seed.sql`: seed data for global connector definitions/actions.
@@ -97,6 +115,30 @@ home.
 ## Architecture Rules
 
 - Keep the product brain in `server/`.
+- Keep Blob conversation-first. Components usually show read-only information;
+  users edit or act by talking to Blob.
+- Only render buttons for explicit connection-style moments unless product docs
+  say otherwise.
+- After sign-in, permanent interactables should stay minimal: Blob itself plus
+  a tiny top-left logout icon.
+- Keep settings as Blob-summoned temporary components, not a permanent settings
+  page or manual control panel.
+- Keep privacy, terms, help, billing, docs, and product links off the signed-in
+  Blob surface. The web app owns canonical public/account pages; Blob may pull
+  them up as temporary read-only reference components.
+- Keep the mobile app light-mode only until product docs say otherwise. Do not
+  add system theme switching or a dark-mode toggle.
+- Keep the mobile palette tiny: white background, one dark card/action color,
+  dark text, light text, one border color, and danger red. Connector accents
+  should be server-owned metadata, not base theme creep.
+- Logout is an escape hatch and must remain available even when Blob is slow,
+  busy, offline, or knocked out.
+- Do not use a user-owned external service until the user has clicked Connect
+  and the server has recorded that service as connected.
+- Treat knockout as distinct from sleep: knockout closes the mic and pauses
+  listening while preserving the current visible content.
+- Do not add a permanent signed-in Sleep button unless the product docs change.
+  Sleep should be lifecycle-driven and protected from accidental live speech.
 - Do not turn this into a generic model wrapper.
 - Do not let the reasoning adapter own identity, memory, permissions, tools,
   billing, connectors, approvals, or execution.
@@ -147,6 +189,9 @@ Keep personality grounded:
 - Update `docs/checklist.md` when work adds or completes a checkpoint.
 - Keep Supabase migrations and local storage schema conceptually aligned until
   SQLite is removed.
+- Add or update a service doc before enabling a real external connector.
+- Route connector execution through `ConnectorExecutor`; do not call real
+  connector actions directly from conversation code.
 - Avoid generated files, caches, and unrelated formatting churn.
 - Use `server.reasoning` naming, not `server.ai`.
 - Use `reasoning_provider`, `ReasoningProvider`, `ReasoningRequest`, and
@@ -157,13 +202,26 @@ Keep personality grounded:
 Run the terminal prototype:
 
 ```bash
+python3 -m server.assistant_api.doctor
 python3 -m server.assistant_api
+```
+
+Run the live FastAPI/WebSocket API:
+
+```bash
+python3 -m server.assistant_api.http
 ```
 
 Run tests:
 
 ```bash
 python3 -m unittest discover -s tests
+```
+
+Run the root repo check:
+
+```bash
+npm run check
 ```
 
 Run with hosted reasoning:
@@ -182,6 +240,15 @@ components
 connector calendar
 connector files
 connector github
+connector notes
+memory
+memory search <words>
+forget memory <words>
+remember preference: <memory>
+notes
+notes create <title>: <body>
+notes search <words>
+notes append <note id or words>: <body>
 status
 sleep
 quit

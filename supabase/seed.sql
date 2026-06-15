@@ -4,6 +4,7 @@ values
     ('calendar', 'Calendar Connector', 'Connect and use calendar.', 'oauth', 'available', 'calendar'),
     ('files', 'Files Connector', 'Connect and use files.', 'manual', 'available', 'files'),
     ('github', 'Github Connector', 'Connect and use github.', 'oauth', 'available', 'github'),
+    ('notes', 'Notes Connector', 'Create, search, list, append, and update Blob notes.', 'manual', 'available', 'notes'),
     ('web_search', 'Web Search Connector', 'Connect and use web_search.', 'api_key', 'available', 'web_search')
 on conflict (name) do update set
     display_name = excluded.display_name,
@@ -22,6 +23,11 @@ values
     ('files', 'summarize', 'Summarize a selected file.', false),
     ('github', 'list_issues', 'Read repository issues.', false),
     ('github', 'create_issue', 'Create a repository issue.', true),
+    ('notes', 'create', 'Create a standalone note.', false),
+    ('notes', 'search', 'Search notes.', false),
+    ('notes', 'list', 'List recent notes.', false),
+    ('notes', 'append', 'Append text to an existing note.', false),
+    ('notes', 'update', 'Replace an existing note title or body.', false),
     ('web_search', 'search_pages', 'Search public web pages with Brave Search.', false)
 on conflict (connector_name, name) do update set
     description = excluded.description,

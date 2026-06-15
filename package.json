@@ -1,0 +1,20 @@
+{
+  "name": "blob",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/mobile"
+  ],
+  "scripts": {
+    "check": "npm run server:test && npm run mobile:typecheck --if-present",
+    "doctor": "python3 -m server.assistant_api.doctor",
+    "server:test": "python3 -m unittest discover -s tests",
+    "server:test:venv": ".venv/bin/python -m unittest discover -s tests",
+    "server:api": "python3 -m server.assistant_api.http",
+    "server:terminal": "python3 -m server.assistant_api",
+    "mobile:typecheck": "npm --workspace apps/mobile run typecheck"
+  },
+  "engines": {
+    "node": "22"
+  }
+}

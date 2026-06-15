@@ -1,4 +1,5 @@
 import unittest
+import sqlite3
 
 from server.reasoning.models import (
     ConversationMessage,
@@ -14,6 +15,12 @@ from server.connectors.services import (
     ServiceRegistry,
     ServiceRequest,
     ServiceResult,
+)
+from server.storage import (
+    MemoryRepository,
+    UserRecord,
+    UserRepository,
+    initialize_database,
 )
 
 
@@ -51,6 +58,24 @@ class SequenceReasoningProvider:
         return ReasoningResponse(speech=self.speeches.pop(0))
 
 
+class BrokenReasoningProvider:
+    name = "broken"
+
+    def generate(self, request: ReasoningRequest) -> ReasoningResponse:
+        raise RuntimeError("provider fell over")
+
+
+class CountingReasoningProvider:
+    name = "counting"
+
+    def __init__(self) -> None:
+        self.requests: list[ReasoningRequest] = []
+
+    def generate(self, request: ReasoningRequest) -> ReasoningResponse:
+        self.requests.append(request)
+        return ReasoningResponse(speech=f"Answer number {len(self.requests)}.")
+
+
 class RuntimeTests(unittest.TestCase):
     def test_runtime_uses_reasoning_provider_without_exposing_application_control(self) -> None:
         provider = FixedReasoningProvider(
@@ -70,9 +95,149 @@ class RuntimeTests(unittest.TestCase):
         provider = FixedReasoningProvider(ReasoningResponse(speech="Let us discuss it."))
         runtime = AssistantRuntime(reasoning_provider=provider)
 
-        response = runtime.respond(TerminalMessage(text="why is personality hard?"))
+        response = runtime.respond(TerminalMessage(text="why is this hard?"))
 
         self.assertEqual(response.speech, "Let us discuss it.")
+
+    def test_runtime_reuses_cached_open_prompt_without_exact_repeat(self) -> None:
+        provider = CountingReasoningProvider()
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        first = runtime.respond(TerminalMessage(text="why is this hard?"))
+        second = runtime.respond(TerminalMessage(text="why is this hard?"))
+
+        self.assertEqual(len(provider.requests), 1)
+        self.assertEqual(first.speech, "Answer number 1.")
+        self.assertNotEqual(second.speech, first.speech)
+        self.assertIn("answer number 1", second.speech.lower())
+
+    def test_runtime_does_not_cache_greeting_pings(self) -> None:
+        provider = SequenceReasoningProvider(("Tiny hello.", "Again hello."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        first = runtime.respond(TerminalMessage(text="hey"))
+        second = runtime.respond(TerminalMessage(text="hey"))
+
+        self.assertEqual(first.speech, "Tiny hello.")
+        self.assertEqual(second.speech, "Again hello.")
+        self.assertEqual(len(provider.requests), 2)
+
+    def test_runtime_manual_memory_command_stores_and_lists_memory(self) -> None:
+        runtime = AssistantRuntime()
+
+        stored = runtime.respond(
+            TerminalMessage(
+                text="remember preference: User likes short answers with fresh wording."
+            )
+        )
+        listed = runtime.respond(TerminalMessage(text="memory"))
+
+        self.assertIn("Stored preference", stored.speech)
+        self.assertNotIn("wording..", stored.speech)
+        self.assertIn("fresh wording", listed.speech)
+
+    def test_runtime_captures_repeat_wording_preference_as_memory(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Understood."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(
+            TerminalMessage(
+                text=(
+                    "blob never should answer the exact same; structure a new "
+                    "sentence like regular humans do"
+                )
+            )
+        )
+
+        memory_lines = runtime.memory_book.summary_lines()
+        self.assertTrue(any("repeated wording" in line for line in memory_lines))
+
+    def test_runtime_includes_relevant_memory_in_model_prompt(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Ready."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+        runtime.respond(
+            TerminalMessage(
+                text=(
+                    "blob never should answer the exact same; structure a new "
+                    "sentence like regular humans do"
+                )
+            )
+        )
+
+        runtime.respond(TerminalMessage(text="why is conversation hard?"))
+
+        self.assertIsNotNone(provider.last_request)
+        system_prompt = provider.last_request.messages[0].content
+        self.assertIn("Server memory brief:", system_prompt)
+        self.assertIn("User dislikes repeated wording", system_prompt)
+
+    def test_runtime_searches_and_forgets_memory(self) -> None:
+        runtime = AssistantRuntime()
+        runtime.respond(
+            TerminalMessage(text="remember preference: User likes fresh wording.")
+        )
+
+        searched = runtime.respond(TerminalMessage(text="memory search wording"))
+        forgotten = runtime.respond(TerminalMessage(text="forget memory wording"))
+        listed = runtime.respond(TerminalMessage(text="memory"))
+
+        self.assertIn("fresh wording", searched.speech)
+        self.assertIn("Archived 1 memory item", forgotten.speech)
+        self.assertNotIn("fresh wording", listed.speech)
+
+    def test_runtime_persists_memory_when_repository_is_bound(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = MemoryRepository(connection)
+
+        first_runtime = AssistantRuntime(
+            memory_repository=repository,
+            memory_user_id="user-1",
+        )
+        first_runtime.respond(
+            TerminalMessage(text="remember preference: User wants fresh wording.")
+        )
+
+        second_runtime = AssistantRuntime(
+            memory_repository=repository,
+            memory_user_id="user-1",
+        )
+        listed = second_runtime.respond(TerminalMessage(text="memory"))
+
+        self.assertIn("fresh wording", listed.speech)
+
+        connection.close()
+
+    def test_runtime_falls_back_when_reasoning_provider_returns_empty_boilerplate(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="I am here, but Ollama returned an empty response.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="why is this hard?"))
+
+        self.assertIn("offline discussion provider", response.speech)
+        self.assertNotIn("Ollama returned an empty response", response.speech)
+
+    def test_runtime_falls_back_when_reasoning_provider_raises(self) -> None:
+        runtime = AssistantRuntime(reasoning_provider=BrokenReasoningProvider())
+
+        response = runtime.respond(TerminalMessage(text="why is this hard?"))
+
+        self.assertIn("offline discussion provider", response.speech)
+
+    def test_directed_reflex_uses_fallback_when_provider_returns_empty_boilerplate(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="I am here, but Ollama returned an empty response.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="hi"))
+
+        self.assertEqual(response.speech, "Hey.")
 
     def test_runtime_passes_available_service_names_to_reasoning_provider(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="Ready."))
@@ -414,6 +579,106 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("Routine lane", response.speech)
         self.assertIn("Daily weather", response.speech)
         self.assertIn("no project needed", response.speech)
+
+    def test_runtime_guides_news_updates_after_generic_help(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(TerminalMessage(text="i need some help"))
+        response = runtime.respond(
+            TerminalMessage(text="well i need to keep better track of the news")
+        )
+
+        self.assertEqual(response.caption, "News updates")
+        self.assertIn("News tracking", response.speech)
+        self.assertIn("global routine", response.speech)
+        self.assertIn("urgency threshold", response.speech)
+        self.assertNotIn("Project lane", response.speech)
+
+    def test_runtime_handles_live_news_updates_without_looping(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(TerminalMessage(text="i need some help"))
+        runtime.respond(TerminalMessage(text="i need to keep better track of the news"))
+        response = runtime.respond(
+            TerminalMessage(text="i want some live updates throughout the day")
+        )
+
+        self.assertEqual(response.caption, "News updates")
+        self.assertIn("live news alerts", response.speech)
+        self.assertIn("push notifications", response.speech)
+        self.assertIn("news + notification connectors", response.speech)
+
+    def test_runtime_freshens_repeated_news_update_reply(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(TerminalMessage(text="i need to keep better track of the news"))
+        first = runtime.respond(
+            TerminalMessage(text="i want some live updates throughout the day")
+        )
+        second = runtime.respond(
+            TerminalMessage(text="i want some live updates throughout the day")
+        )
+
+        self.assertNotEqual(second.speech, first.speech)
+        self.assertIn("live news", second.speech.lower())
+        self.assertIn("connectors", second.speech.lower())
+
+    def test_runtime_handles_project_pushback_without_entering_project_lane(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(TerminalMessage(text="i need some help"))
+        response = runtime.respond(
+            TerminalMessage(
+                text="and why do you bring up project everytime, i dont want any of that"
+            )
+        )
+
+        self.assertEqual(response.caption, "No project")
+        self.assertIn("No project", response.speech)
+        self.assertIn("global routine", response.speech)
+        self.assertNotIn("Project lane", response.speech)
+
+    def test_runtime_answers_stuck_during_news_setup(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        runtime.respond(TerminalMessage(text="i need to keep better track of the news"))
+        response = runtime.respond(TerminalMessage(text="are you stuck?"))
+
+        self.assertEqual(response.caption, "Stuck")
+        self.assertIn("Offline mode", response.speech)
+        self.assertIn("news connector", response.speech)
+        self.assertIn("urgency", response.speech)
+
+    def test_runtime_explains_terminal_context_without_offline_essay(self) -> None:
+        runtime = AssistantRuntime(
+            reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
+        )
+
+        response = runtime.respond(TerminalMessage(text="terminal?"))
+
+        self.assertEqual(response.caption, "Terminal")
+        self.assertIn("temporary text shell", response.speech)
+        self.assertIn("live WebSocket", response.speech)
+        self.assertNotIn("offline discussion provider", response.speech)
+
+    def test_offline_runtime_uses_directed_status_fallback(self) -> None:
+        runtime = AssistantRuntime()
+
+        response = runtime.respond(TerminalMessage(text="whats up"))
+
+        self.assertEqual(response.caption, "Here")
+        self.assertIn("terminal", response.speech)
+        self.assertNotIn("What are we working on", response.speech)
 
     def test_runtime_starts_email_work_from_raw_facts_and_voice(self) -> None:
         provider = FixedReasoningProvider(
@@ -927,6 +1192,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("connector.calendar", response.speech)
         self.assertIn("connector.files", response.speech)
         self.assertIn("connector.github", response.speech)
+        self.assertIn("connector.notes", response.speech)
         self.assertIn("connector.web_search", response.speech)
 
     def test_runtime_shows_connector_component_detail(self) -> None:
@@ -952,7 +1218,10 @@ class RuntimeTests(unittest.TestCase):
         registry = ServiceRegistry()
         connector = FakeSearchConnector()
         registry.register(connector)
-        runtime = AssistantRuntime(service_registry=registry)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"web_search"},
+        )
 
         response = runtime.respond(TerminalMessage(text="search Blob docs"))
 
@@ -971,6 +1240,45 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(response.face_state, FaceState.CONFUSED)
         self.assertEqual(response.speech, "Search needs words.")
+
+    def test_runtime_refuses_unconnected_external_connector_execution(self) -> None:
+        registry = ServiceRegistry()
+        connector = FakeSearchConnector()
+        registry.register(connector)
+        runtime = AssistantRuntime(service_registry=registry)
+
+        response = runtime.respond(TerminalMessage(text="search Blob docs"))
+
+        self.assertEqual(response.face_state, FaceState.CONCERNED)
+        self.assertIn("web_search is not connected", response.speech)
+        self.assertIn("click Connect", response.speech)
+        self.assertIsNone(connector.last_request)
+
+    def test_runtime_runs_notes_commands_through_connector(self) -> None:
+        runtime = AssistantRuntime()
+
+        created = runtime.respond(
+            TerminalMessage(text="notes create roadmap: memory first, mobile second")
+        )
+        searched = runtime.respond(TerminalMessage(text="notes search roadmap"))
+        appended = runtime.respond(
+            TerminalMessage(text="notes append roadmap: calendar after notes")
+        )
+        listed = runtime.respond(TerminalMessage(text="notes"))
+
+        self.assertEqual(created.face_state, FaceState.FOCUSED)
+        self.assertIn('Created note "roadmap"', created.speech)
+        self.assertIn("memory first", searched.speech)
+        self.assertIn('Appended to note "roadmap"', appended.speech)
+        self.assertIn("calendar after notes", listed.speech)
+
+    def test_runtime_notes_command_reports_missing_input(self) -> None:
+        runtime = AssistantRuntime()
+
+        response = runtime.respond(TerminalMessage(text="notes create"))
+
+        self.assertEqual(response.face_state, FaceState.CONFUSED)
+        self.assertIn("notes.create needs", response.speech)
 
     def test_runtime_greenlights_connector_candidate(self) -> None:
         runtime = AssistantRuntime()

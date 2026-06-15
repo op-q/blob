@@ -40,6 +40,17 @@ class AssistantSessionRecord:
     status: str = "active"
 
 
+@dataclass(frozen=True)
+class MemoryItemRecord:
+    id: str
+    user_id: str
+    kind: str
+    content: str
+    confidence: float = 1.0
+    source: str = "user"
+    status: str = "active"
+
+
 class UserRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -257,6 +268,136 @@ class AssistantSessionRepository:
         )
 
 
+class MemoryRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def upsert(
+        self,
+        user_id: str,
+        kind: str,
+        content: str,
+        confidence: float = 1.0,
+        source: str = "user",
+    ) -> MemoryItemRecord:
+        memory_id = str(uuid4())
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO memory_items
+                    (id, user_id, kind, content, confidence, source)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, kind, content) DO UPDATE SET
+                    confidence = max(memory_items.confidence, excluded.confidence),
+                    source = excluded.source,
+                    status = 'active',
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (memory_id, user_id, kind, content, confidence, source),
+            )
+
+        row = self.connection.execute(
+            """
+            SELECT id, user_id, kind, content, confidence, source, status
+            FROM memory_items
+            WHERE user_id = ? AND kind = ? AND content = ?
+            """,
+            (user_id, kind, content),
+        ).fetchone()
+        return memory_item_from_row(row)
+
+    def list_for_user(
+        self,
+        user_id: str,
+        *,
+        status: str = "active",
+    ) -> list[MemoryItemRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT id, user_id, kind, content, confidence, source, status
+            FROM memory_items
+            WHERE user_id = ? AND status = ?
+            ORDER BY updated_at DESC, created_at DESC
+            """,
+            (user_id, status),
+        ).fetchall()
+        return [memory_item_from_row(row) for row in rows]
+
+    def search_for_user(
+        self,
+        user_id: str,
+        query: str,
+        *,
+        limit: int = 8,
+    ) -> list[MemoryItemRecord]:
+        pattern = f"%{query.strip()}%"
+        rows = self.connection.execute(
+            """
+            SELECT id, user_id, kind, content, confidence, source, status
+            FROM memory_items
+            WHERE user_id = ?
+              AND status = 'active'
+              AND (content LIKE ? OR kind LIKE ?)
+            ORDER BY updated_at DESC, created_at DESC
+            LIMIT ?
+            """,
+            (user_id, pattern, pattern, limit),
+        ).fetchall()
+        return [memory_item_from_row(row) for row in rows]
+
+    def mark_used(self, memory_id: str) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE memory_items
+                SET last_used_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (memory_id,),
+            )
+
+    def forget_for_user(self, user_id: str, query: str) -> list[MemoryItemRecord]:
+        normalized_query = query.strip()
+        if not normalized_query:
+            return []
+
+        pattern = f"%{normalized_query}%"
+        rows = self.connection.execute(
+            """
+            SELECT id, user_id, kind, content, confidence, source, status
+            FROM memory_items
+            WHERE user_id = ?
+              AND status = 'active'
+              AND (id = ? OR id LIKE ? OR content LIKE ? OR kind LIKE ?)
+            ORDER BY updated_at DESC, created_at DESC
+            """,
+            (
+                user_id,
+                normalized_query,
+                f"{normalized_query}%",
+                pattern,
+                pattern,
+            ),
+        ).fetchall()
+        records = [memory_item_from_row(row) for row in rows]
+        if not records:
+            return []
+
+        with self.connection:
+            self.connection.executemany(
+                """
+                UPDATE memory_items
+                SET status = 'archived',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                [(record.id,) for record in records],
+            )
+
+        return records
+
+
 class WorkerRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -307,3 +448,15 @@ def auth_type_for_connector(connector_name: str) -> str:
     if connector_name == "web_search":
         return "api_key"
     return "manual"
+
+
+def memory_item_from_row(row: sqlite3.Row) -> MemoryItemRecord:
+    return MemoryItemRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        kind=row["kind"],
+        content=row["content"],
+        confidence=float(row["confidence"]),
+        source=row["source"],
+        status=row["status"],
+    )

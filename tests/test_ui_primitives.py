@@ -11,8 +11,7 @@ class UIPrimitiveTests(unittest.TestCase):
         self.assertEqual(block.icon, IconName.GITHUB)
         self.assertEqual(block.buttons[0].label, "Connect")
         self.assertEqual(block.buttons[0].style, ActionStyle.SUCCESS)
-        self.assertEqual(block.buttons[1].label, "Cancel")
-        self.assertEqual(block.buttons[1].style, ActionStyle.NEUTRAL)
+        self.assertEqual(len(block.buttons), 1)
 
     def test_connector_prompt_serializes_for_thin_clients(self) -> None:
         payload = connector_prompt("github").as_dict()
@@ -22,11 +21,9 @@ class UIPrimitiveTests(unittest.TestCase):
             payload["buttons"],
             [
                 {"label": "Connect", "action": "connect.github", "style": "success"},
-                {"label": "Cancel", "action": "cancel", "style": "neutral"},
             ],
         )
 
 
 if __name__ == "__main__":
     unittest.main()
-

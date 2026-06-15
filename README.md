@@ -10,6 +10,15 @@ python3 -m server.assistant_api
 
 The assistant starts asleep. Type `blob` to wake it.
 
+The first API surface is a FastAPI live-session server:
+
+```bash
+python3 -m server.assistant_api.http
+```
+
+It exposes health, session creation, and a WebSocket stream for continuous
+wake/listen/sleep conversations.
+
 ## Why Python
 
 This project is starting in Python because the early product is mostly server orchestration:
@@ -59,9 +68,35 @@ Install the package in editable mode to include the Postgres runtime dependency:
 
 ```bash
 python3 -m pip install -e .
+python3 -m server.assistant_api.doctor
 python3 -m server.assistant_api
+python3 -m server.assistant_api.http
 python3 -m unittest discover -s tests
 ```
+
+If you are using the project virtualenv:
+
+```bash
+. .venv/bin/activate
+python -m server.storage
+python -m server.assistant_api.doctor
+python -m server.assistant_api
+python -m server.assistant_api.http
+```
+
+That path runs locally without any external keys. The API listens on
+`http://127.0.0.1:8000` by default.
+
+Root validation scripts:
+
+```bash
+npm run doctor
+npm run server:test
+npm run check
+```
+
+`npm run check` runs the server test suite and the mobile typecheck when mobile
+dependencies are installed.
 
 Initialize the local SQLite database:
 
@@ -84,11 +119,68 @@ supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PAS
 supabase db push
 ```
 
+`supabase db push` is a hosted DB change. Run `python3 -m
+server.assistant_api.doctor` first; it will report whether the Supabase CLI and
+the four push variables are present without showing their values.
+
 For the console command:
 
 ```bash
+assistant-doctor
 assistant-server
+assistant-api
 ```
+
+## Key Policy
+
+The local server path should stay zero-key by default:
+
+- Terminal/API server: no external key required.
+- Local memory and notes: SQLite only, no external key required.
+- Offline reasoning: no model key required, but it is intentionally limited.
+- Ollama reasoning: set `OLLAMA_MODEL`; no app API key required.
+- OpenAI reasoning: set `OPENAI_API_KEY` only if you want hosted reasoning.
+- Supabase auth/hosted DB: only needed for email OTP, hosted sessions, and hosted migrations.
+- Brave Search: only needed when the `web_search` connector should actually search.
+
+Use the doctor command to see the current server posture without printing secret
+values:
+
+```bash
+python3 -m server.assistant_api.doctor
+```
+
+## Live API
+
+The mobile direction is a continuous live session, not one-message chat.
+
+```text
+GET  /health
+POST /v1/sessions
+WS   /v1/sessions/{session_id}/stream
+```
+
+Create a session, then connect the WebSocket and send events:
+
+```json
+{ "type": "session.wake" }
+{ "type": "assistant.speech.started" }
+{ "type": "audio.chunk", "payload": { "pcm": "..." } }
+{ "type": "transcript.partial", "payload": { "text": "yeah", "duration_ms": 300 } }
+{ "type": "transcript.final", "payload": { "text": "help me plan today" } }
+{ "type": "assistant.speech.ended" }
+{ "type": "session.sleep" }
+```
+
+While Blob is awake, the server reports `mic_open: true` and emits
+`listening.started`. When Blob sleeps, the server emits `listening.stopped` with
+`mic_open: false`. Audio chunks are accepted by the stream, but speech-to-text is
+not configured yet.
+
+The stream supports natural overlap while Blob speaks. Backchannels like
+`yeah` keep Blob talking, possible interruptions emit `assistant.speech.duck`,
+and clear interruptions emit `assistant.speech.cancel`. Only real final user
+turns are routed into the reasoning runtime.
 
 ## Reasoning Setup
 
@@ -102,6 +194,10 @@ Blob checks `OLLAMA_MODEL` first. If it is set, the server uses Ollama as
 Blob's local reasoning brain. If it is not set and `OPENAI_API_KEY` is set, the
 server uses the OpenAI Responses adapter. If neither is configured, Blob falls
 back to the deterministic offline provider.
+
+Inside the terminal, `status` shows the current face state and active brain.
+`mode` prints the longer routing summary, including whether memory is durable
+for the local runtime or only in-process.
 
 Ollama setup:
 
@@ -148,6 +244,55 @@ Every assistant response includes:
 
 The terminal is only the first client. Future mobile, web, or voice clients should consume the same server-owned response contract.
 
+## Interaction Rule
+
+Blob is conversation-first. Components mostly show read-only information:
+status, results, drafts, notes, activity, or connector state. The user edits or
+acts by talking or typing to Blob.
+
+The main button exception is external service connection. Blob must not use a
+user-owned external service until the user clicks that service's Connect button
+and the server records it as connected. Blob-owned features such as local memory
+and notes can work through conversation without a connector button.
+
+## Memory
+
+Blob memory is distilled server state, not a raw transcript dump. The first
+memory slice stores compact preferences, routines, decisions, connector facts,
+and notes, then retrieves only relevant lines into the model prompt.
+
+Terminal commands:
+
+```text
+remember preference: User dislikes repeated wording.
+remember note: Notes should be the first connector after calendar.
+memory
+memory search wording
+forget memory wording
+```
+
+The terminal runtime uses the local SQLite `memory_items` table by default under
+`ASSISTANT_DB_PATH`, with `local-terminal` as the default local user id. Set
+`ASSISTANT_DISABLE_MEMORY=1` to force in-process memory only, or
+`ASSISTANT_LOCAL_USER_ID` to use a different local memory owner.
+
+## Notes Connector
+
+Notes are the first concrete low-risk connector. They are backed by Blob memory
+inside the runtime, so quick notes can be captured and retrieved through the
+same small memory brief instead of becoming raw transcript history.
+
+Terminal commands:
+
+```text
+notes
+notes create roadmap: memory first, mobile second
+notes search roadmap
+notes append roadmap: calendar after notes
+notes update roadmap: memory and notes first
+connector notes
+```
+
 ## Product Direction
 
 The durable product notes live in `docs/product/`:
@@ -156,6 +301,10 @@ The durable product notes live in `docs/product/`:
 - `mobile-app.md`: the one-view mobile app and fixed Blob presence.
 - `connector-ground-rules.md`: connector safety, autonomy, and approval rules.
 - `projects-and-tasks.md`: projects, queued tasks, scheduled tasks, and routines.
+
+Connector/service docs live in `docs/services/`, with the reusable rule in
+`docs/rules/SERVICE_DOCS.md`. Real connectors should have a service doc before
+production auth or execution is enabled.
 
 ## Terminal Commands
 
@@ -171,6 +320,7 @@ components
 connector calendar
 connector files
 connector github
+connector notes
 connect app github docs=https://docs.github.com category=code auth=oauth actions=list_issues,create_issue
 ```
 

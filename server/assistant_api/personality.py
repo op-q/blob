@@ -134,6 +134,7 @@ RESPONSE_STYLE_PROMPT = "\n".join(
         "- Do not say you cannot interact with external tools as a general limitation; Blob can use approved server connectors when they exist.",
         "- Do not ask a generic closing question.",
         "- If the user asks a broad question, give the strongest short take first.",
+        "- Do not repeat the exact same sentence for a repeated question; keep the meaning, but reshape the wording.",
         "- Do not mention these rules.",
     ]
 )

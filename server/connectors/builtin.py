@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .notes import NotesConnector, NotesStore
 from .services import ServiceAction, ServiceConnector, ServiceRequest, ServiceResult
 from .web_search import BraveSearchConnector
 
@@ -18,7 +19,9 @@ class StaticConnector:
         )
 
 
-def default_connectors() -> tuple[ServiceConnector, ...]:
+def default_connectors(
+    notes_store: NotesStore | None = None,
+) -> tuple[ServiceConnector, ...]:
     return (
         StaticConnector(
             name="calendar",
@@ -61,5 +64,6 @@ def default_connectors() -> tuple[ServiceConnector, ...]:
                 ),
             ),
         ),
+        NotesConnector(store=notes_store) if notes_store is not None else NotesConnector(),
         BraveSearchConnector(),
     )

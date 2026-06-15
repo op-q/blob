@@ -134,14 +134,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl
   },
   emailContextLabel: {
-    color: colors.textTertiary,
+    color: colors.textDark,
     fontSize: typography.sizeMicro,
     fontWeight: typography.weightMedium,
     letterSpacing: typography.letterSpacing,
+    opacity: 0.68,
     textTransform: "uppercase"
   },
   emailContextValue: {
-    color: colors.textPrimary,
+    color: colors.textDark,
     fontSize: typography.sizeSmall,
     fontWeight: typography.weightMedium
   },
