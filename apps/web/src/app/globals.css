@@ -1,0 +1,412 @@
+@font-face {
+  font-display: swap;
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300;
+  src: url("/fonts/space-grotesk/SpaceGrotesk-Light.woff2") format("woff2");
+}
+
+@font-face {
+  font-display: swap;
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 400;
+  src: url("/fonts/space-grotesk/SpaceGrotesk-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-display: swap;
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 500;
+  src: url("/fonts/space-grotesk/SpaceGrotesk-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-display: swap;
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 600;
+  src: url("/fonts/space-grotesk/SpaceGrotesk-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-display: swap;
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 700;
+  src: url("/fonts/space-grotesk/SpaceGrotesk-Bold.woff2") format("woff2");
+}
+
+:root {
+  --background: #ffffff;
+  --card: #252525;
+  --card-muted: #303030;
+  --text: #3a3a3a;
+  --text-strong: #202020;
+  --text-light: #f7f7f4;
+  --muted: #77756f;
+  --border: #dedbd4;
+  --danger: #b84040;
+  --success: #506852;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--background);
+  color: var(--text);
+  font-family:
+    "Space Grotesk", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+a {
+  color: inherit;
+}
+
+.web-shell {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  margin: 0 auto;
+  min-height: 100vh;
+  padding: 58px 18px 32px;
+  width: min(100%, 430px);
+}
+
+.logo-mark {
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 700;
+  left: 18px;
+  letter-spacing: 0;
+  line-height: 1;
+  position: fixed;
+  top: 18px;
+  z-index: 2;
+}
+
+.face-section {
+  align-items: center;
+  display: flex;
+  height: 212px;
+  justify-content: center;
+  width: 100%;
+}
+
+.blob-face {
+  height: 212px;
+  width: min(100%, 320px);
+}
+
+.blob-face--blank {
+  opacity: 0;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+}
+
+.account-chip {
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  display: flex;
+  font-size: 13px;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 18px;
+  width: 100%;
+}
+
+.account-chip--signed-in {
+  justify-content: space-between;
+}
+
+.account-chip button {
+  background: transparent;
+  border: 0;
+  color: var(--text-strong);
+  padding: 0;
+}
+
+.auth-panel,
+.invoice-section,
+.pricing-card {
+  border-radius: 8px;
+  width: 100%;
+}
+
+.auth-panel {
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field__label,
+.section-kicker {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.field input {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-strong);
+  font-size: 15px;
+  height: 50px;
+  outline: none;
+  padding: 0 18px;
+  width: 100%;
+}
+
+.field input:focus {
+  border-color: var(--text-strong);
+}
+
+.code-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.code-panel__sent {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill {
+  align-items: center;
+  border-radius: 999px;
+  display: inline-flex;
+  font-size: 14px;
+  font-weight: 600;
+  height: 48px;
+  justify-content: center;
+  min-width: 112px;
+  padding: 0 18px;
+}
+
+.pill--dark {
+  background: var(--card);
+  border: 1px solid var(--card);
+  color: var(--text-light);
+  width: 100%;
+}
+
+.pill--light {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-strong);
+}
+
+.pill:disabled {
+  opacity: 0.5;
+}
+
+.auth-actions {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 1fr;
+}
+
+.form-status {
+  font-size: 13px;
+  line-height: 18px;
+  margin: 0;
+  text-align: center;
+}
+
+.form-status--error {
+  color: var(--danger);
+}
+
+.pricing-card {
+  align-items: center;
+  background: var(--card);
+  color: var(--text-light);
+  display: flex;
+  justify-content: space-between;
+  min-height: 116px;
+  padding: 22px;
+}
+
+.pricing-card h2,
+.section-heading h2 {
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1;
+  margin: 6px 0 0;
+}
+
+.pricing-card .section-kicker {
+  color: rgba(247, 247, 244, 0.68);
+}
+
+.status-pill {
+  align-items: center;
+  border: 1px solid rgba(247, 247, 244, 0.28);
+  border-radius: 999px;
+  color: rgba(247, 247, 244, 0.78);
+  display: inline-flex;
+  font-size: 13px;
+  font-weight: 600;
+  height: 34px;
+  justify-content: center;
+  margin: 0;
+  padding: 0 14px;
+}
+
+.status-pill--active {
+  background: var(--text-light);
+  border-color: var(--text-light);
+  color: var(--card);
+}
+
+.invoice-section {
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 122px;
+  padding: 18px;
+}
+
+.section-heading h2 {
+  color: var(--text-strong);
+  font-size: 22px;
+  margin-top: 5px;
+}
+
+.empty-line {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 0;
+}
+
+.invoice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.invoice-row {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  display: grid;
+  font-size: 13px;
+  gap: 10px;
+  grid-template-columns: 1fr auto auto;
+  padding-top: 10px;
+}
+
+.public-reference {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 0;
+}
+
+.reference-actions {
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+}
+
+.reference-link {
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 6px 0;
+}
+
+.reference-link--active {
+  color: var(--text-strong);
+}
+
+.reference-panel {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  padding: 16px;
+}
+
+.reference-panel h2 {
+  color: var(--text-strong);
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+
+.reference-panel p {
+  font-size: 13px;
+  line-height: 19px;
+  margin: 0;
+}
+
+@media (max-width: 390px) {
+  .web-shell {
+    gap: 22px;
+    padding: 54px 14px 24px;
+  }
+
+  .logo-mark {
+    left: 14px;
+    top: 16px;
+  }
+
+  .face-section,
+  .blob-face {
+    height: 184px;
+  }
+
+  .pricing-card {
+    min-height: 104px;
+    padding: 18px;
+  }
+}

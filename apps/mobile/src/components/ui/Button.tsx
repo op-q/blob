@@ -84,8 +84,8 @@ const styles = StyleSheet.create({
     borderColor: colors.textLight
   },
   label: {
+    fontFamily: typography.family.bold,
     fontSize: typography.sizeBase,
-    fontWeight: typography.weightBold,
     letterSpacing: typography.letterSpacing
   },
   pressed: {

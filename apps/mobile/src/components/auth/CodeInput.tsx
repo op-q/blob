@@ -93,8 +93,8 @@ const styles = StyleSheet.create({
   input: {
     color: colors.textDark,
     flex: 1,
+    fontFamily: typography.family.bold,
     fontSize: 18,
-    fontWeight: typography.weightBold,
     height: 52,
     letterSpacing: 0,
     paddingBottom: 8,

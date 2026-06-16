@@ -11,6 +11,18 @@
     ],
     "plugins": [
       [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/space-grotesk/SpaceGrotesk-Light.ttf",
+            "./assets/fonts/space-grotesk/SpaceGrotesk-Regular.ttf",
+            "./assets/fonts/space-grotesk/SpaceGrotesk-Medium.ttf",
+            "./assets/fonts/space-grotesk/SpaceGrotesk-SemiBold.ttf",
+            "./assets/fonts/space-grotesk/SpaceGrotesk-Bold.ttf"
+          ]
+        }
+      ],
+      [
         "expo-audio",
         {
           "microphonePermission": "Allow Blob to listen when you wake him."
@@ -22,10 +34,17 @@
       "bundleIdentifier": "app.blob.mobile"
     },
     "android": {
-      "package": "app.blob.mobile"
+      "package": "app.blob.mobile",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ]
     },
     "extra": {
-      "blobApiUrl": ""
+      "blobApiUrl": "",
+      "eas": {
+        "projectId": "a62cee83-2d9d-4126-b71a-17de2d80a591"
+      }
     }
   }
 }

@@ -12,7 +12,7 @@ import {
 } from "react-native";
 
 import { BlobFaceSurface } from "../BlobFaceSurface";
-import { colors, spacing } from "../../theme/theme";
+import { colors, spacing, typography } from "../../theme/theme";
 import type { BlobFaceState } from "../../types/blob";
 
 type BlobScreenLayoutProps = {
@@ -130,7 +130,7 @@ const styles = StyleSheet.create({
   },
   logoutText: {
     color: colors.textLight,
-    fontSize: 13,
-    fontWeight: "700"
+    fontFamily: typography.family.bold,
+    fontSize: 13
   }
 });

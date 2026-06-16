@@ -42,8 +42,8 @@ const styles = StyleSheet.create({
   },
   label: {
     color: colors.textLight,
+    fontFamily: typography.family.bold,
     fontSize: typography.sizeSmall,
-    fontWeight: typography.weightBold,
     letterSpacing: typography.letterSpacingTight
   },
   red: {
@@ -62,6 +62,7 @@ const styles = StyleSheet.create({
   value: {
     color: colors.textLight,
     flex: 1,
+    fontFamily: typography.family.regular,
     fontSize: typography.sizeSmall
   }
 });

@@ -32,7 +32,16 @@ export const borders = {
   lg: 10
 } as const;
 
+export const fontFamily = {
+  light: "SpaceGrotesk-Light",
+  regular: "SpaceGrotesk-Regular",
+  medium: "SpaceGrotesk-Medium",
+  semiBold: "SpaceGrotesk-SemiBold",
+  bold: "SpaceGrotesk-Bold"
+} as const;
+
 export const typography = {
+  family: fontFamily,
   sizeMicro: 12,
   sizeSmall: 14,
   sizeBase: 16,

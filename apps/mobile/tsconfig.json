@@ -4,10 +4,6 @@
     "baseUrl": ".",
     "jsx": "react-native",
     "noEmit": true,
-    "paths": {
-      "react": ["node_modules/@types/react"],
-      "react/*": ["node_modules/@types/react/*"]
-    },
     "strict": true
   }
 }

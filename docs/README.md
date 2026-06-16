@@ -11,6 +11,7 @@ current, and tied to server behavior.
 - `services/`: external service and connector docs.
 - `rules/`: reusable engineering rules for future work.
 - `dev/`: local development notes for specific tools.
+- `dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
 - `checklist.md`: current milestone roadmap and practical next checkpoints.
 - `CODEX_COMMANDS.md`: short commands agents and humans can run.
 

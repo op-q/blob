@@ -23,17 +23,32 @@ jobs:
 
   mobile:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/mobile
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: apps/mobile/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Install mobile dependencies
         run: npm ci
       - name: Typecheck
-        run: npm run typecheck
+        run: npm run mobile:typecheck
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+      - name: Enable pnpm
+        run: corepack prepare pnpm@11.7.0 --activate
+      - name: Install web dependencies
+        run: pnpm --dir apps/web install --frozen-lockfile
+      - name: Typecheck
+        run: npm run web:typecheck
+      - name: Build
+        run: npm run web:build

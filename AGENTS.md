@@ -38,8 +38,8 @@ Reasoning can run in two modes:
 
 ```text
 apps/
-  mobile/          Future React Native app
-  web/             Future Next.js app
+  mobile/          React Native app
+  web/             Next.js SPA account/product surface
 server/
   assistant_api/   Session, runtime, terminal, live API composition boundary
   reasoning/       Hosted/local reasoning and speech adapter boundary
@@ -53,6 +53,7 @@ server/
   workflows/       Future durable approvals and tool workflows
 docs/
   architecture/    Server-first architecture notes
+  dev/             Local development setup notes
   personality/     Blob personality design source of truth
   product/         Product behavior and UX notes
 infra/             Future deployment and observability
@@ -84,6 +85,10 @@ home.
   awareness, and personality talk.
 - `docs/README.md`: where documentation belongs.
 - `docs/CODEX_COMMANDS.md`: short commands for common validation and setup.
+- `docs/dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
+- `apps/web/README.md`: web SPA setup and account/product surface rules.
+- `apps/web/pnpm-workspace.yaml`: pnpm v11 settings for the web app, including
+  explicit dependency build approvals.
 - `docs/rules/SERVICE_DOCS.md`: required shape for external service docs.
 - `docs/services/`: compact service docs for real connectors and providers.
 - `server/assistant_api/session.py`: wake/sleep state and terminal message parsing.
@@ -126,11 +131,32 @@ home.
 - Keep privacy, terms, help, billing, docs, and product links off the signed-in
   Blob surface. The web app owns canonical public/account pages; Blob may pull
   them up as temporary read-only reference components.
+- Keep the web app as a minimal account/product SPA unless product docs change.
+  It may show the idle Rive face, auth, pricing, invoices, downloads, and public
+  reference pages, but it must not grow a duplicate assistant brain.
+- Keep `apps/web` on pnpm. The root package remains npm-owned for mobile and
+  repo scripts, while web dependencies and `apps/web/pnpm-lock.yaml` are managed
+  with pnpm.
+- Keep the web dev script on `next dev --webpack` until the local Next
+  16.2/Turbopack request hang is resolved. Production builds can keep using the
+  normal Next build path.
+- Use Space Grotesk as the product font across all apps. Native/mobile apps use
+  static `.ttf` or `.otf` files; web apps use static `.woff2` files. Keep the
+  five current weights aligned: light, regular, medium, semibold, and bold.
 - Keep the mobile app light-mode only until product docs say otherwise. Do not
   add system theme switching or a dark-mode toggle.
 - Keep the mobile palette tiny: white background, one dark card/action color,
   dark text, light text, one border color, and danger red. Connector accents
   should be server-owned metadata, not base theme creep.
+- Keep the mobile face Rive-only. If no real `.riv` file is configured or Rive
+  fails, render reserved blank space instead of falling back to a code-driven
+  SVG face.
+- For mobile development, prefer Metro/dev-client reloads for normal
+  TypeScript, React, layout, theme, API, and face-state mapping changes. Only
+  rebuild the Android/iOS development app for native dependency changes, Expo
+  config plugins, permissions, package/scheme/icon/splash changes, or
+  Expo/React Native/Rive native upgrades. See
+  `docs/dev/mobile-rive-dev-build.md`.
 - Logout is an escape hatch and must remain available even when Blob is slow,
   busy, offline, or knocked out.
 - Do not use a user-owned external service until the user has clicked Connect
@@ -212,6 +238,12 @@ Run the live FastAPI/WebSocket API:
 python3 -m server.assistant_api.http
 ```
 
+Run the API for a physical phone on the same Wi-Fi:
+
+```bash
+ASSISTANT_API_HOST=0.0.0.0 python3 -m server.assistant_api.http
+```
+
 Run tests:
 
 ```bash
@@ -222,6 +254,22 @@ Run the root repo check:
 
 ```bash
 npm run check
+```
+
+Install and check the mobile app:
+
+```bash
+npm install
+npm run mobile:typecheck
+```
+
+Run and check the web app:
+
+```bash
+corepack prepare pnpm@11.7.0 --activate
+pnpm --dir apps/web dev
+pnpm --dir apps/web typecheck
+pnpm --dir apps/web build
 ```
 
 Run with hosted reasoning:

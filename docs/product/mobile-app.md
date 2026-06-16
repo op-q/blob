@@ -120,14 +120,14 @@ once the interaction rhythm feels right.
 Blob's face language is documented in
 [`blob-face-language.md`](./blob-face-language.md). The mobile face should stay
 asymmetric and characterful: tall vertical left eye, flat horizontal right eye,
-wide spacing, and a high mouth. The code-driven SVG face is a prototype
-fallback; the intended production animation path is Rive once the face direction
-is ready for art-directed motion.
+wide spacing, and a high mouth. The code-driven SVG prototype is removed from
+the app. The intended animation path is Rive once the face direction is ready
+for art-directed motion.
 
-The first implementation keeps Rive behind an explicit renderer switch. Use the
-SVG fallback for quick Expo Go checks, `none` when the face is distracting, and
-`rive` once a real `.riv` file is available. The app should not show a broken or
-half-designed character just because a renderer exists.
+The first implementation supports `rive` and `none` only. Use `none` when the
+face is distracting or no real `.riv` file exists, and `rive` once a real Rive
+file is available. The app should not show a broken or half-designed character
+just because a renderer exists.
 
 ## Interaction Rule
 

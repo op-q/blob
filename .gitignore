@@ -1,8 +1,11 @@
 .DS_Store
 .expo
+.next
 .turbo
 dist
 node_modules
+apps/mobile/package-lock.json
+apps/web/package-lock.json
 coverage
 *.log
 *.tsbuildinfo

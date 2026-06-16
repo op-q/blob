@@ -27,12 +27,13 @@ const styles = StyleSheet.create({
   },
   body: {
     color: colors.textLight,
+    fontFamily: typography.family.regular,
     fontSize: 15,
     lineHeight: 21
   },
   title: {
     color: colors.textLight,
-    fontSize: typography.sizeBase,
-    fontWeight: typography.weightBold
+    fontFamily: typography.family.bold,
+    fontSize: typography.sizeBase
   }
 });

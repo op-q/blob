@@ -48,10 +48,10 @@ icon. The face needs art-directed transitions, state machines, held poses,
 blinks, micro-reactions, and mouth movement that can be tuned visually instead
 of only through code constants.
 
-The current React Native SVG face is a prototyping fallback only. It is useful
-for testing proportions and server-driven face states, but it should not be
-treated as the final character system if it keeps feeling stiff, boring, or
-visually wrong.
+The old React Native SVG prototype is removed from the mobile app. The app
+should use Rive for the face, or draw no face when a real Rive file is missing
+or broken. Do not reintroduce a code-driven face fallback just to avoid blank
+space; a bad Blob face hurts the product more than an empty reserved area.
 
 Expected Rive state machine inputs:
 
@@ -68,9 +68,8 @@ inside those states.
 
 ## First Rive Contract
 
-The first mobile implementation supports three face renderers:
+The first mobile implementation supports two face renderer modes:
 
-- `svg`: current code-driven prototype fallback.
 - `rive`: production animation path.
 - `none`: reserve Blob's space but draw no face.
 
@@ -84,8 +83,8 @@ EXPO_PUBLIC_BLOB_RIVE_STATE_MACHINE=BlobFace
 ```
 
 Rive is a native React Native dependency, so it requires an Expo development
-build. Expo Go is still useful while the renderer stays `svg` or `none`, but it
-should not be treated as the production Rive test surface.
+build. Expo Go can still be useful for blank-face layout checks, but it should
+not be treated as the production Rive test surface.
 
 The first `.riv` file should be built from vector shapes in Rive. It does not
 need PNG image assets. Blob's face is graphic: two blocky eyes and one mouth.

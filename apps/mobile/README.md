@@ -31,14 +31,17 @@ color, and red for danger. Connector accents can come from connector metadata
 later; do not add them to the base app palette. Do not add dark mode, system
 theme switching, or a theme toggle until the core Blob loop is stable.
 
-The face is code-driven SVG only as a prototyping fallback: two eyes and one
-mouth that reshape by `face_state`. If the SVG face feels stiff or visually
-wrong, prefer no final face over shipping a bad one. The production character
-animation direction is Rive, with the server still owning broad face states.
+The face renderer is Rive-only. If a Rive file is not configured or cannot
+render, the app reserves Blob's layout space and draws no face. Do not re-add a
+code-driven SVG fallback; no face is better than showing a bad character.
+
+Typography is Space Grotesk across the app. Mobile uses the five static `.ttf`
+files under `assets/fonts/space-grotesk/` and embeds them through the
+`expo-font` config plugin. Because this is native config, changing those files
+or plugin entries requires a new development build.
 
 The mobile app now has a small face renderer boundary:
 
-- `EXPO_PUBLIC_BLOB_FACE_RENDERER=svg` uses the prototype SVG face.
 - `EXPO_PUBLIC_BLOB_FACE_RENDERER=none` keeps Blob's layout space empty.
 - `EXPO_PUBLIC_BLOB_FACE_RENDERER=rive` loads a `.riv` file from
   `EXPO_PUBLIC_BLOB_RIVE_URL`.
@@ -94,13 +97,16 @@ conversational instead of jumpy.
 
 ## Setup
 
+For the full fresh-computer path, Android dev builds, Rive, and troubleshooting,
+see `../../docs/dev/mobile-rive-dev-build.md`.
+
 Create `apps/mobile/.env.local` from `.env.example`:
 
 ```bash
 EXPO_PUBLIC_SUPABASE_URL="https://your-project-ref.supabase.co"
 EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY="sb_publishable_..."
 EXPO_PUBLIC_BLOB_API_URL="http://127.0.0.1:8000"
-EXPO_PUBLIC_BLOB_FACE_RENDERER="svg"
+EXPO_PUBLIC_BLOB_FACE_RENDERER="rive"
 EXPO_PUBLIC_BLOB_RIVE_URL=""
 EXPO_PUBLIC_BLOB_RIVE_ARTBOARD="Blob"
 EXPO_PUBLIC_BLOB_RIVE_STATE_MACHINE="BlobFace"
@@ -117,8 +123,9 @@ ASSISTANT_API_HOST=0.0.0.0 python3 -m server.assistant_api.http
 Install and run:
 
 ```bash
-cd apps/mobile
 npm install
+npm run mobile:typecheck
+cd apps/mobile
 npm run start
 ```
 
@@ -130,16 +137,19 @@ of Expo Go:
 
 ```bash
 cd apps/mobile
-npx expo prebuild
-npx expo run:android
+eas build --platform android --profile development
+npx expo start --dev-client
 ```
 
-Use `npx expo run:ios` for iOS when the iOS native toolchain is available.
+Use the installed development client, not Expo Go, after the build finishes.
+Use `npx expo run:ios` for local iOS builds when the iOS native toolchain is
+available.
 
-Voice dependencies:
+Voice dependencies are already listed in `package.json`. If Expo cannot resolve
+`expo-audio`, install dependencies again from the repo root:
 
 ```bash
-npx expo install expo-audio expo-speech
+npm install
 ```
 
 ## Notes

@@ -6,13 +6,16 @@
     "apps/mobile"
   ],
   "scripts": {
-    "check": "npm run server:test && npm run mobile:typecheck --if-present",
+    "check": "npm run server:test && npm run mobile:typecheck --if-present && npm run web:typecheck --if-present",
     "doctor": "python3 -m server.assistant_api.doctor",
     "server:test": "python3 -m unittest discover -s tests",
     "server:test:venv": ".venv/bin/python -m unittest discover -s tests",
     "server:api": "python3 -m server.assistant_api.http",
     "server:terminal": "python3 -m server.assistant_api",
-    "mobile:typecheck": "npm --workspace apps/mobile run typecheck"
+    "mobile:typecheck": "npm --workspace apps/mobile run typecheck",
+    "web:build": "pnpm --dir apps/web run build",
+    "web:dev": "pnpm --dir apps/web run dev",
+    "web:typecheck": "pnpm --dir apps/web run typecheck"
   },
   "engines": {
     "node": "22"

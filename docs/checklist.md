@@ -28,6 +28,9 @@ which brain is active.
 - [x] Add a server doctor command for local DB, optional keys, and Supabase push readiness.
 - [x] Add root monorepo scripts for server checks and mobile typecheck.
 - [x] Add GitHub Actions split validation for server and mobile.
+- [x] Add a minimal Next.js web SPA for account, pricing, invoices, and idle Rive face.
+- [x] Add web typecheck/build commands and CI validation.
+- [x] Move the web SPA to pnpm while keeping mobile on npm.
 - [x] Add Ponchii-style service-doc rules and first service docs.
 - [x] Fall back to offline reasoning when hosted/local model output is unusable.
 - [ ] Add request timeout handling with a friendly server-owned response.
@@ -92,7 +95,10 @@ Goal: connect the one-view mobile app to the server-owned live session.
 - [x] Define privacy/legal/help as web-owned and Blob-summoned in the app.
 - [x] Lock the mobile app direction to light mode only.
 - [x] Reduce the mobile base palette to a small fixed set of colors.
+- [x] Adopt Space Grotesk across mobile and web with native TTF and web WOFF2 assets.
 - [x] Add an opt-in Rive face renderer boundary and face-state contract.
+- [x] Remove the mobile SVG face fallback; missing Rive now renders blank space.
+- [x] Document fresh-computer mobile, Rive, and EAS dev-build setup.
 - [x] Wire React Native wake/listen/sleep state to the live WebSocket API.
 - [x] Render the knocked-out face state with mic closed and content preserved.
 - [x] Close the mic immediately on app background and sleep after about 15 minutes backgrounded.

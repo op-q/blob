@@ -135,16 +135,16 @@ const styles = StyleSheet.create({
   },
   emailContextLabel: {
     color: colors.textDark,
+    fontFamily: typography.family.medium,
     fontSize: typography.sizeMicro,
-    fontWeight: typography.weightMedium,
     letterSpacing: typography.letterSpacing,
     opacity: 0.68,
     textTransform: "uppercase"
   },
   emailContextValue: {
     color: colors.textDark,
-    fontSize: typography.sizeSmall,
-    fontWeight: typography.weightMedium
+    fontFamily: typography.family.medium,
+    fontSize: typography.sizeSmall
   },
   helpRow: {
     alignItems: "center",
@@ -153,6 +153,7 @@ const styles = StyleSheet.create({
   },
   inlineStatus: {
     color: colors.danger,
+    fontFamily: typography.family.regular,
     fontSize: 13,
     lineHeight: 18,
     paddingHorizontal: spacing.xl,

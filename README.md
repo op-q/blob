@@ -37,8 +37,8 @@ Rust or .NET can still be added later for narrow services if they earn their pla
 
 ```text
 apps/
-  mobile/          Future React Native app
-  web/             Future Next.js app
+  mobile/          React Native app
+  web/             Next.js SPA account/product surface
 server/
   assistant_api/   Session, runtime, terminal, future HTTP/websocket API boundary
   reasoning/       Replaceable reasoning and speech adapter boundary
@@ -95,8 +95,23 @@ npm run server:test
 npm run check
 ```
 
-`npm run check` runs the server test suite and the mobile typecheck when mobile
-dependencies are installed.
+`npm run check` runs the server test suite, mobile typecheck, and web
+typecheck when frontend dependencies are installed.
+
+Mobile setup, Rive development builds, EAS, and new-computer troubleshooting
+live in `docs/dev/mobile-rive-dev-build.md`.
+
+Run the web SPA:
+
+```bash
+pnpm --dir apps/web dev
+```
+
+Build the web SPA:
+
+```bash
+pnpm --dir apps/web build
+```
 
 Initialize the local SQLite database:
 

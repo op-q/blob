@@ -26,8 +26,8 @@ Python environment has not installed API dependencies.
 npm run check
 ```
 
-Runs the root monorepo check: server tests and mobile typecheck. Requires Node
-and mobile dependencies.
+Runs the root monorepo check: server tests, mobile typecheck, and web
+typecheck. Requires Node and frontend dependencies.
 
 ## Full Server Check
 
@@ -65,3 +65,89 @@ python3 -m server.assistant_api.http
 ```
 
 Runs the FastAPI/WebSocket server.
+
+## API Run For Phone
+
+```bash
+ASSISTANT_API_HOST=0.0.0.0 python3 -m server.assistant_api.http
+```
+
+Runs the API on a network-visible host for a physical phone on the same Wi-Fi.
+
+## Mobile Install
+
+```bash
+npm install
+```
+
+Installs workspace dependencies from the repo root. This creates the root
+`node_modules` folder Metro expects.
+
+## Mobile Typecheck
+
+```bash
+npm run mobile:typecheck
+```
+
+Runs the mobile TypeScript check.
+
+## Mobile Expo Go
+
+```bash
+cd apps/mobile
+npm run start
+```
+
+Starts Expo for blank-face layout checks. Expo Go does not support the native
+Rive renderer.
+
+## Mobile Dev Client
+
+```bash
+cd apps/mobile
+npx expo start --dev-client
+```
+
+Starts the Metro server for an installed development build.
+
+## Android Dev Build
+
+```bash
+cd apps/mobile
+eas build --platform android --profile development
+```
+
+Creates an installable Android development client through EAS. Required for the
+native Rive face renderer.
+
+## Mobile Setup Guide
+
+```text
+docs/dev/mobile-rive-dev-build.md
+```
+
+Full fresh-computer setup, env, Rive, EAS, and troubleshooting notes.
+
+## Web Dev
+
+```bash
+pnpm --dir apps/web dev
+```
+
+Runs the Next.js web SPA.
+
+## Web Typecheck
+
+```bash
+pnpm --dir apps/web typecheck
+```
+
+Runs the web TypeScript check.
+
+## Web Build
+
+```bash
+pnpm --dir apps/web build
+```
+
+Builds the Next.js web SPA.
