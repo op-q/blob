@@ -19,6 +19,9 @@ component backed by the same canonical web content.
 - No duplicate assistant brain in the browser
 - Tiny upper-left Blob logo
 - Top idle Blob Rive face, non-interactive
+- Desktop split layout: fixed Blob face on the left, account/product content on
+  the right
+- Mobile stacked layout: Blob face above content, no fixed face while scrolling
 - Email-code login/register matching the mobile flow
 - One pricing box at EUR 20/month
 - Subscription state reads `active` when signed in

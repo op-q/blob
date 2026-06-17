@@ -1,7 +1,9 @@
+import Link from 'next/link'
+
 export function LogoMark() {
   return (
     <div aria-label="Blob" className="logo-mark">
-      blob
+      <Link href='/'>blob</Link>
     </div>
   );
 }

@@ -165,34 +165,38 @@ export function BlobWebApp() {
         <BlobFace />
       </section>
 
-      <section className="stack" aria-label="Account">
-        <AccountChip email={sessionEmail} isSignedIn={isSignedIn} onSignOut={handleSignOut} />
+      <section className="content-section" aria-label="Account">
+        <div className="stack">
+          {isSignedIn ? (
+            <AccountChip email={sessionEmail} onSignOut={handleSignOut} />
+          ) : null}
 
-        {!isSignedIn ? (
-          <AuthPanel
-            authStep={authStep}
-            code={code}
-            cooldownSeconds={codeCooldown}
-            email={email}
-            error={authError}
-            hasSupabaseConfig={hasSupabaseConfig}
-            isSubmitting={isSubmitting}
-            onBack={() => {
-              setAuthError(null);
-              setAuthStep("email");
-            }}
-            onChangeCode={(value) => setCodeDigits(value.slice(0, 6).split(""))}
-            onChangeEmail={setEmail}
-            onResend={resendCode}
-            onSubmit={authStep === "email" ? startEmailCode : verifyCode}
-          />
-        ) : authError ? (
-          <p className="form-status form-status--error">{authError}</p>
-        ) : null}
+          {!isSignedIn ? (
+            <AuthPanel
+              authStep={authStep}
+              code={code}
+              cooldownSeconds={codeCooldown}
+              email={email}
+              error={authError}
+              hasSupabaseConfig={hasSupabaseConfig}
+              isSubmitting={isSubmitting}
+              onBack={() => {
+                setAuthError(null);
+                setAuthStep("email");
+              }}
+              onChangeCode={(value) => setCodeDigits(value.slice(0, 6).split(""))}
+              onChangeEmail={setEmail}
+              onResend={resendCode}
+              onSubmit={authStep === "email" ? startEmailCode : verifyCode}
+            />
+          ) : authError ? (
+            <p className="form-status form-status--error">{authError}</p>
+          ) : null}
 
-        <PricingCard isActive={isSignedIn} />
-        <InvoiceList invoices={[...invoices]} isSignedIn={isSignedIn} />
-        <PublicReference />
+          <PricingCard isActive={isSignedIn} />
+          <InvoiceList invoices={[...invoices]} isSignedIn={isSignedIn} />
+          <PublicReference />
+        </div>
       </section>
     </main>
   );
