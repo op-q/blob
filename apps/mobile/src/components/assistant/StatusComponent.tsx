@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 
-import { borders, colors, spacing, typography } from "../../theme/theme";
+import { colors, radius, spacing, typography } from "../../theme/theme";
 import type { AssistantComponent, ButtonTone } from "../../types/blob";
 
 type StatusComponentProps = {
@@ -42,7 +42,7 @@ const styles = StyleSheet.create({
   },
   label: {
     color: colors.textLight,
-    fontFamily: typography.family.bold,
+    fontFamily: typography.family.semiBold,
     fontSize: typography.sizeSmall,
     letterSpacing: typography.letterSpacingTight
   },
@@ -52,9 +52,7 @@ const styles = StyleSheet.create({
   row: {
     alignItems: "center",
     backgroundColor: colors.card,
-    borderColor: colors.card,
-    borderRadius: 8,
-    borderWidth: borders.xs,
+    borderRadius: radius.primary,
     flexDirection: "row",
     gap: spacing.sm,
     padding: spacing.xl

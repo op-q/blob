@@ -61,14 +61,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     alignSelf: "flex-start",
     borderColor: "transparent",
-    borderWidth: borders.xs,
-    borderRadius: radius.pill,
+    borderRadius: radius.secondary,
+    borderWidth: 0,
     flexDirection: "row",
     gap: spacing.sm,
-    height: 52,
+    height: 58,
     justifyContent: "center",
     minWidth: 132,
-    paddingHorizontal: spacing.xxl
+    paddingHorizontal: spacing.xl
   },
   disabled: {
     opacity: 0.62
@@ -81,10 +81,11 @@ const styles = StyleSheet.create({
     color: colors.textLight
   },
   inverseOutline: {
-    borderColor: colors.textLight
+    borderColor: colors.textLight,
+    borderWidth: borders.xs
   },
   label: {
-    fontFamily: typography.family.bold,
+    fontFamily: typography.family.semiBold,
     fontSize: typography.sizeBase,
     letterSpacing: typography.letterSpacing
   },
@@ -96,8 +97,8 @@ const styles = StyleSheet.create({
 
 const toneStyles = StyleSheet.create({
   grey: {
-    backgroundColor: "transparent",
-    borderColor: colors.border
+    backgroundColor: colors.field,
+    borderColor: "transparent"
   },
   green: {
     backgroundColor: colors.card,

@@ -1,6 +1,7 @@
 "use client";
 
 import type { FormEvent } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 
 type AuthPanelProps = {
   authStep: "email" | "code";
@@ -10,6 +11,7 @@ type AuthPanelProps = {
   error: string | null;
   hasSupabaseConfig: boolean;
   isSubmitting: boolean;
+  prompt: string | null;
   onBack: () => void;
   onChangeCode: (value: string) => void;
   onChangeEmail: (value: string) => void;
@@ -25,6 +27,7 @@ export function AuthPanel({
   error,
   hasSupabaseConfig,
   isSubmitting,
+  prompt,
   onBack,
   onChangeCode,
   onChangeEmail,
@@ -33,6 +36,9 @@ export function AuthPanel({
 }: AuthPanelProps) {
   const submitLabel = authStep === "email" ? "continue" : "verify";
   const resendLabel = cooldownSeconds > 0 ? `resend ${cooldownSeconds}` : "resend";
+  const configError = !hasSupabaseConfig ? "missing Supabase env" : null;
+  const status = error ?? configError ?? prompt;
+  const isError = Boolean(error ?? configError);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -40,61 +46,88 @@ export function AuthPanel({
   }
 
   return (
-    <form className="auth-panel" onSubmit={handleSubmit}>
-      {authStep === "email" ? (
-        <label className="field">
-          <span className="field__label">email</span>
-          <input
-            autoComplete="email"
-            inputMode="email"
-            onChange={(event) => onChangeEmail(event.target.value)}
-            placeholder="you@example.com"
-            type="email"
-            value={email}
-          />
-        </label>
-      ) : (
-        <div className="code-panel">
-          <p className="code-panel__sent">code sent to {maskEmail(email)}</p>
-          <label className="field">
-            <span className="field__label">code</span>
-            <input
-              autoComplete="one-time-code"
-              inputMode="numeric"
-              maxLength={6}
-              onChange={(event) => onChangeCode(event.target.value.replace(/\D/g, ""))}
-              placeholder="000000"
-              type="text"
-              value={code}
-            />
-          </label>
-        </div>
-      )}
+    <form className="auth-panel" noValidate onSubmit={handleSubmit}>
+      <AnimatePresence initial={false} mode="wait">
+        <motion.div
+          animate={{ opacity: 1, y: 0 }}
+          className="auth-panel__body"
+          exit={{ opacity: 0, y: -8 }}
+          initial={{ opacity: 0, y: 10 }}
+          key={authStep}
+          transition={{ duration: 0.22, ease: "easeOut" }}
+        >
+          <div className="auth-heading">
+            <h2>{authStep === "email" ? "enter email" : "check email"}</h2>
+          </div>
 
-      {error ? <p className="form-status form-status--error">{error}</p> : null}
-      {!hasSupabaseConfig ? (
-        <p className="form-status form-status--error">missing Supabase env</p>
-      ) : null}
+          {authStep === "email" ? (
+            <label className="field">
+              <span className="field__label visually-hidden">email</span>
+              <input
+                autoComplete="email"
+                inputMode="email"
+                onChange={(event) => onChangeEmail(event.target.value)}
+                placeholder="you@example.com"
+                type="text"
+                value={email}
+              />
+            </label>
+          ) : (
+            <div className="code-panel">
+              <p className="code-panel__sent">code sent to {maskEmail(email)}</p>
+              <label className="field">
+                <span className="field__label visually-hidden">code</span>
+                <input
+                  autoComplete="one-time-code"
+                  inputMode="numeric"
+                  maxLength={6}
+                  onChange={(event) => onChangeCode(event.target.value.replace(/\D/g, ""))}
+                  placeholder="000000"
+                  type="text"
+                  value={code}
+                />
+              </label>
+            </div>
+          )}
 
-      <button className="pill pill--dark" disabled={isSubmitting} type="submit">
-        {isSubmitting ? "wait" : submitLabel}
-      </button>
-
-      {authStep === "code" ? (
-        <div className="auth-actions">
-          <button className="pill pill--light" disabled={isSubmitting} onClick={onBack} type="button">
-            back
+          <button className="auth-submit" disabled={isSubmitting} type="submit">
+            {isSubmitting ? "wait" : submitLabel}
           </button>
-          <button
-            className="pill pill--light"
-            disabled={isSubmitting || cooldownSeconds > 0}
-            onClick={onResend}
-            type="button"
-          >
-            {resendLabel}
-          </button>
-        </div>
-      ) : null}
+
+          {authStep === "code" ? (
+            <div className="auth-actions">
+              <button
+                className="auth-secondary"
+                disabled={isSubmitting}
+                onClick={onBack}
+                type="button"
+              >
+                back
+              </button>
+              <button
+                className="auth-secondary"
+                disabled={isSubmitting || cooldownSeconds > 0}
+                onClick={onResend}
+                type="button"
+              >
+                {resendLabel}
+              </button>
+            </div>
+          ) : null}
+        </motion.div>
+      </AnimatePresence>
+
+      <div className="form-status-slot">
+        {status ? (
+          <p className={isError ? "form-status form-status--error" : "form-status"}>
+            {status}
+          </p>
+        ) : (
+          <p className="form-status form-status--empty" aria-hidden="true">
+            ready
+          </p>
+        )}
+      </div>
     </form>
   );
 }

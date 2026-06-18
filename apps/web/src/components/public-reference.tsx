@@ -21,32 +21,48 @@ const referenceCopy: Record<ReferenceKey, { body: string; title: string }> = {
 
 const referenceKeys: ReferenceKey[] = ["privacy", "terms", "help"];
 
-export function PublicReference() {
+type PublicReferenceProps = {
+  isOpen: boolean;
+  onOpenChange: (isOpen: boolean) => void;
+};
+
+export function PublicReference({ isOpen, onOpenChange }: PublicReferenceProps) {
   const [activeKey, setActiveKey] = useState<ReferenceKey | null>(null);
   const activeReference = activeKey ? referenceCopy[activeKey] : null;
 
   return (
-    <section aria-label="Public reference" className="public-reference">
-      <div className="reference-actions">
-        {referenceKeys.map((key) => (
-          <button
-            aria-expanded={activeKey === key}
-            className={activeKey === key ? "reference-link reference-link--active" : "reference-link"}
-            key={key}
-            onClick={() => setActiveKey((current) => (current === key ? null : key))}
-            type="button"
-          >
-            {referenceCopy[key].title}
-          </button>
-        ))}
-      </div>
+    <details
+      aria-label="Public reference"
+      className="public-reference utility-panel"
+      onToggle={(event) => onOpenChange(event.currentTarget.open)}
+      open={isOpen}
+    >
+      <summary>
+        <span>policies</span>
+        <small>privacy / terms / help</small>
+      </summary>
+      <div className="reference-body">
+        <div className="reference-actions">
+          {referenceKeys.map((key) => (
+            <button
+              aria-expanded={activeKey === key}
+              className={activeKey === key ? "reference-link reference-link--active" : "reference-link"}
+              key={key}
+              onClick={() => setActiveKey((current) => (current === key ? null : key))}
+              type="button"
+            >
+              {referenceCopy[key].title}
+            </button>
+          ))}
+        </div>
 
-      {activeReference ? (
-        <article className="reference-panel">
-          <h2>{activeReference.title}</h2>
-          <p>{activeReference.body}</p>
-        </article>
-      ) : null}
-    </section>
+        {activeReference ? (
+          <article className="reference-panel">
+            <h2>{activeReference.title}</h2>
+            <p>{activeReference.body}</p>
+          </article>
+        ) : null}
+      </div>
+    </details>
   );
 }

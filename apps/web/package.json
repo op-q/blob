@@ -12,6 +12,7 @@
   "dependencies": {
     "@rive-app/react-canvas": "4.29.1",
     "@supabase/supabase-js": "^2.45.0",
+    "framer-motion": "^12.40.0",
     "next": "16.2.9",
     "react": "19.2.7",
     "react-dom": "19.2.7"

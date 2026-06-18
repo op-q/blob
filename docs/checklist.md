@@ -28,9 +28,15 @@ which brain is active.
 - [x] Add a server doctor command for local DB, optional keys, and Supabase push readiness.
 - [x] Add root monorepo scripts for server checks and mobile typecheck.
 - [x] Add GitHub Actions split validation for server and mobile.
-- [x] Add a minimal Next.js web SPA for account, pricing, invoices, and idle Rive face.
+- [x] Add a minimal Next.js web SPA for account, pricing, subscription
+  management, and idle Rive face.
 - [x] Add web typecheck/build commands and CI validation.
 - [x] Move the web SPA to pnpm while keeping mobile on npm.
+- [x] Keep the web SPA to one account view with profile upload, subscription
+  card, connector status, downloads, and a clear collapsed policy row.
+- [x] Add a small web delete-account flow with email-code verification and a
+  server-only Supabase Admin route.
+- [x] Add Framer Motion transitions for email, code, and signed-in account shifts.
 - [x] Add Ponchii-style service-doc rules and first service docs.
 - [x] Fall back to offline reasoning when hosted/local model output is unusable.
 - [ ] Add request timeout handling with a friendly server-owned response.
@@ -39,6 +45,8 @@ which brain is active.
 - [ ] Add a simple transcript/history view command for local testing.
 - [ ] Install Supabase CLI locally before the first hosted DB push.
 - [ ] Push Supabase migrations and seed changes to the hosted project when ready.
+- [ ] Define full account deletion cleanup for billing records, connector
+  grants, memory, notes, and audit retention.
 
 ## Milestone 2: Durable Memory + Notes
 
@@ -119,6 +127,8 @@ Goal: add more useful tools without letting model text bypass policy.
 - [x] Add central connector executor/policy gate for registered actions and approvals.
 - [x] Require external connectors to be connected before execution.
 - [x] Keep connector UI prompts connect-only; normal edits happen through conversation.
+- [x] Document that external connectors must be directly reversible from the account surface.
+- [x] Add one web account connector status row with a disconnect-all escape hatch.
 - [ ] Define connector permission levels.
 - [ ] Define connector approval requirements.
 - [ ] Add connector execution result types.
@@ -126,6 +136,7 @@ Goal: add more useful tools without letting model text bypass policy.
 - [ ] Add activity events for connector reads and writes.
 - [ ] Add approval request objects for connector writes.
 - [ ] Store connector connection status in the DB during terminal/API flows.
+- [ ] Wire the web connector status row to DB-backed connection status and disconnect-all.
 - [ ] Build Calendar as the second real connector after Notes.
 
 ## Milestone 6: ChatGPT / MCP Bridge

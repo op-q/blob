@@ -1,10 +1,12 @@
 export const colors = {
   background: "#FFFFFF",
-  border: "#D7DCE2",
-  card: "#3F454D",
-  danger: "#C43E4A",
-  textDark: "#4B535C",
-  textLight: "#F7F8FA"
+  border: "#DEDBD4",
+  card: "#252525",
+  danger: "#B84040",
+  field: "#EFEFEF",
+  muted: "#77756F",
+  textDark: "#202020",
+  textLight: "#F7F7F4"
 } as const;
 
 export const spacing = {
@@ -18,9 +20,8 @@ export const spacing = {
 } as const;
 
 export const radius = {
-  primary: 5,
-  secondary: 20,
-  pill: 28.5,
+  primary: 8,
+  secondary: 12,
   circle: 9999
 } as const;
 
@@ -48,6 +49,6 @@ export const typography = {
   weightRegular: "400",
   weightMedium: "500",
   weightBold: "700",
-  letterSpacing: 1,
-  letterSpacingTight: 0.5
+  letterSpacing: 0,
+  letterSpacingTight: 0
 } as const;

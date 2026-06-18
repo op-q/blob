@@ -253,6 +253,18 @@ cd apps/mobile
 npx expo start --dev-client --clear
 ```
 
+### `Unable to resolve "../../App" from "node_modules/expo/AppEntry.js"`
+
+Metro resolved Expo's generic entry file from the wrong workspace location.
+The mobile app should use its own explicit entry point:
+
+```json
+"main": "index.js"
+```
+
+`apps/mobile/index.js` registers `apps/mobile/App.tsx` directly, so Expo does
+not need to infer the app file from `node_modules/expo/AppEntry.js`.
+
 ### `Expected version "22". Got "20..."`
 
 Use Node 22 locally:

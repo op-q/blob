@@ -132,14 +132,18 @@ home.
   Blob surface. The web app owns canonical public/account pages; Blob may pull
   them up as temporary read-only reference components.
 - Keep the web app as a minimal account/product SPA unless product docs change.
-  It may show the idle Rive face, auth, pricing, invoices, downloads, and public
-  reference pages, but it must not grow a duplicate assistant brain.
+  It may show the idle Rive face, auth, pricing, billing, downloads, connector
+  status, and public reference pages, but it must not grow a duplicate
+  assistant brain.
 - Keep `apps/web` on pnpm. The root package remains npm-owned for mobile and
   repo scripts, while web dependencies and `apps/web/pnpm-lock.yaml` are managed
   with pnpm.
 - Keep the web dev script on `next dev --webpack` until the local Next
   16.2/Turbopack request hang is resolved. Production builds can keep using the
   normal Next build path.
+- Do not start localhost/dev servers automatically. Validate web changes with
+  typecheck/build and only run a local server if the user explicitly reverses
+  this rule.
 - Use Space Grotesk as the product font across all apps. Native/mobile apps use
   static `.ttf` or `.otf` files; web apps use static `.woff2` files. Keep the
   five current weights aligned: light, regular, medium, semibold, and bold.

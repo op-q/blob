@@ -1,6 +1,6 @@
 # Supabase Service
 
-Last checked: 2026-06-15
+Last checked: 2026-06-18
 
 ## Official Docs
 
@@ -17,8 +17,8 @@ Last checked: 2026-06-15
 - `SUPABASE_URL`: Supabase project URL for auth calls.
 - `SUPABASE_PUBLISHABLE_KEY`: client-safe publishable key for auth calls.
 - `SUPABASE_ANON_KEY`: legacy fallback for older projects.
-- `SUPABASE_SERVICE_ROLE_KEY`: server-only future service-role key; not needed
-  in the current terminal auth slice.
+- `SUPABASE_SERVICE_ROLE_KEY`: server-only service-role key for narrow admin
+  actions, currently the web account deletion route.
 
 ## Boundaries
 
@@ -33,6 +33,8 @@ Last checked: 2026-06-15
 - Hosted DB mutations must go through server repositories or narrow RPC paths.
 - RLS should protect user-owned state.
 - Service-role operations stay server-only.
+- Web account deletion must verify the signed-in bearer token and a fresh email
+  OTP before using the service-role client.
 - Hosted DB push is a deliberate operation, not part of normal local startup.
 
 ## Failure Modes

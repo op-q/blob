@@ -1,7 +1,7 @@
 import { StyleSheet, TextInput } from "react-native";
 import type { TextInputProps } from "react-native";
 
-import { borders, colors, radius, typography } from "../../theme/theme";
+import { colors, radius, typography } from "../../theme/theme";
 
 type InputProps = TextInputProps & {
   compact?: boolean;
@@ -10,7 +10,7 @@ type InputProps = TextInputProps & {
 export function Input({ compact = false, style, ...props }: InputProps) {
   return (
     <TextInput
-      placeholderTextColor={colors.textDark}
+      placeholderTextColor={colors.muted}
       style={[compact ? styles.compact : styles.base, style]}
       {...props}
     />
@@ -19,28 +19,24 @@ export function Input({ compact = false, style, ...props }: InputProps) {
 
 const styles = StyleSheet.create({
   base: {
-    backgroundColor: "transparent",
-    borderColor: colors.border,
-    borderRadius: radius.pill,
-    borderWidth: borders.xs + borders.xs,
+    backgroundColor: colors.field,
+    borderRadius: radius.secondary,
     color: colors.textDark,
     fontFamily: typography.family.regular,
-    fontSize: typography.sizeBase,
-    height: 52,
+    fontSize: 18,
+    height: 58,
     letterSpacing: typography.letterSpacingTight,
     paddingHorizontal: 20
   },
   compact: {
-    backgroundColor: "transparent",
-    borderColor: colors.border,
-    borderRadius: radius.pill,
-    borderWidth: borders.xs + borders.xs,
+    backgroundColor: colors.field,
+    borderRadius: radius.secondary,
     color: colors.textDark,
     fontFamily: typography.family.regular,
     fontSize: typography.sizeBase,
     letterSpacing: typography.letterSpacingTight,
     maxHeight: 110,
-    minHeight: 52,
+    minHeight: 58,
     paddingHorizontal: 18,
     paddingVertical: 12
   }

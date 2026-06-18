@@ -24,12 +24,13 @@ user asks, Blob can pull up a temporary read-only reference component backed by
 that web content.
 
 The app is light-mode only for now. `app.json` pins `userInterfaceStyle` to
-`light`, and `src/theme/theme.ts` is the single light palette. The base
-background is pure white. The palette should stay tiny: dark muted grey for
-cards/primary action, dark grey text, light text for dark cards, one border
-color, and red for danger. Connector accents can come from connector metadata
-later; do not add them to the base app palette. Do not add dark mode, system
-theme switching, or a theme toggle until the core Blob loop is stable.
+`light`, and `src/theme/theme.ts` is the single light palette. Keep it aligned
+with the web account surface: pure white background, `#252525` for dark cards
+and primary actions, `#EFEFEF` for soft fields/actions, muted grey body text,
+light text for dark cards, one quiet border color, and red for danger.
+Connector accents can come from connector metadata later; do not add them to
+the base app palette. Do not add dark mode, system theme switching, or a theme
+toggle until the core Blob loop is stable.
 
 The face renderer is Rive-only. If a Rive file is not configured or cannot
 render, the app reserves Blob's layout space and draws no face. Do not re-add a
@@ -53,9 +54,10 @@ the inputs documented in `docs/product/blob-face-language.md`.
 
 Reusable UI components live in their own files under `src/components/`.
 
-- `ui/Input.tsx`: fat 52px pill input with a 3px border.
-- `ui/Button.tsx`: fat 52px pill button; current transport tones map visually
-  to outline, dark filled, or danger.
+- `ui/Input.tsx`: soft grey rounded input using the shared mobile/web light
+  styling language.
+- `ui/Button.tsx`: rounded action button; current transport tones map visually
+  to soft grey, dark filled, or danger.
 - `assistant/*Component.tsx`: Blob-renderable dynamic components.
 - `auth/LoginPanel.tsx`: strict login exception.
 - `features/voice/useBlobVoice.ts`: first local mic permission and TTS layer.

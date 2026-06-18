@@ -36,9 +36,14 @@ export function LoginPanel({
 }: LoginPanelProps) {
   const submitLabel = authStep === "email" ? "continue" : "verify";
   const resendLabel = cooldownSeconds > 0 ? `resend ${cooldownSeconds}` : "resend";
+  const status = error ?? (!hasSupabaseConfig ? "missing Supabase env" : null);
 
   return (
     <View style={styles.panel}>
+      <View style={styles.heading}>
+        <Text style={styles.title}>{authStep === "email" ? "enter email" : "check email"}</Text>
+      </View>
+
       {authStep === "email" ? (
         <Input
           autoCapitalize="none"
@@ -68,11 +73,15 @@ export function LoginPanel({
         </View>
       )}
 
-      {error ? (
-        <Text accessibilityLiveRegion="polite" style={styles.inlineStatus}>
-          {error}
-        </Text>
-      ) : null}
+      <View style={styles.statusSlot}>
+        {status ? (
+          <Text accessibilityLiveRegion="polite" style={styles.inlineStatus}>
+            {status}
+          </Text>
+        ) : (
+          <Text style={styles.inlineStatusEmpty}>ready</Text>
+        )}
+      </View>
 
       <Button
         accessibilityLabel={submitLabel}
@@ -100,10 +109,6 @@ export function LoginPanel({
             tone="grey"
           />
         </View>
-      ) : null}
-
-      {!hasSupabaseConfig ? (
-        <Text style={styles.inlineStatus}>missing Supabase env</Text>
       ) : null}
     </View>
   );
@@ -134,11 +139,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl
   },
   emailContextLabel: {
-    color: colors.textDark,
+    color: colors.muted,
     fontFamily: typography.family.medium,
     fontSize: typography.sizeMicro,
     letterSpacing: typography.letterSpacing,
-    opacity: 0.68,
     textTransform: "uppercase"
   },
   emailContextValue: {
@@ -149,7 +153,11 @@ const styles = StyleSheet.create({
   helpRow: {
     alignItems: "center",
     flexDirection: "row",
+    gap: spacing.sm,
     justifyContent: "space-between"
+  },
+  heading: {
+    marginBottom: spacing.lg
   },
   inlineStatus: {
     color: colors.danger,
@@ -159,8 +167,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     textAlign: "center"
   },
+  inlineStatusEmpty: {
+    color: "transparent",
+    fontFamily: typography.family.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    paddingHorizontal: spacing.xl,
+    textAlign: "center"
+  },
   panel: {
     gap: spacing.lg,
     marginTop: 10
+  },
+  statusSlot: {
+    minHeight: 18
+  },
+  title: {
+    color: colors.textDark,
+    fontFamily: typography.family.bold,
+    fontSize: 26,
+    lineHeight: 32
   }
 });

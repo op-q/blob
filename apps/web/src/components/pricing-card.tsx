@@ -1,18 +1,39 @@
 type PricingCardProps = {
-  isActive: boolean;
+  billingPortalUrl: string;
+  isSignedIn: boolean;
+  onRequireLogin: () => void;
 };
 
-export function PricingCard({ isActive }: PricingCardProps) {
+export function PricingCard({ billingPortalUrl, isSignedIn, onRequireLogin }: PricingCardProps) {
+  const canManage = isSignedIn && Boolean(billingPortalUrl);
+  const content = (
+    <>
+      <span>
+        <span className="section-kicker">blob</span>
+        <span className="pricing-card__price">€20</span>
+      </span>
+      <span className={isSignedIn ? "status-pill status-pill--active" : "status-pill"}>
+        {isSignedIn ? "active" : "inactive"}
+      </span>
+    </>
+  );
+
+  if (canManage) {
+    return (
+      <a className="pricing-card pricing-card--interactive" href={billingPortalUrl} aria-label="Manage subscription">
+        {content}
+      </a>
+    );
+  }
+
   return (
-    <section className="pricing-card" aria-label="Pricing">
-      <div>
-        <p className="section-kicker">blob</p>
-        <h2>€20</h2>
-      </div>
-      <p className={isActive ? "status-pill status-pill--active" : "status-pill"}>
-        {isActive ? "active" : "monthly"}
-      </p>
-    </section>
+    <button
+      className="pricing-card pricing-card--interactive"
+      disabled={isSignedIn}
+      onClick={onRequireLogin}
+      type="button"
+    >
+      {content}
+    </button>
   );
 }
-  

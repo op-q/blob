@@ -41,9 +41,10 @@ Use a very small palette:
 
 - pure white app background (`#FFFFFF`)
 - one dark muted grey card/action surface
+- one soft grey field/action surface
 - one dark muted grey text color
 - one light text color for dark cards
-- one quiet border color for transparent pills and inputs
+- one quiet border color only where a real divider or boundary is needed
 - one red danger color
 
 Do not add extra accent colors to normal mobile chrome. If a connector later
@@ -60,7 +61,7 @@ Blob is visible and sleeping at the top.
 Below Blob:
 
 - email input
-- pill button to continue
+- rounded continue button
 - email code input after the email is submitted
 
 The same email code flow signs in existing users and creates new users. After a

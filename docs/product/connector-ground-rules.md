@@ -12,6 +12,13 @@ external service until the user explicitly clicks that service's Connect button
 and the server records the connection. Talking about a service, suggesting a
 connector, or detecting likely service intent is not connection consent.
 
+External connectors must also be reversible. Individual connector management
+should happen inside Blob apps through conversation, with Blob pulling up the
+relevant connector prompt and explaining the consequence. The web account
+surface should keep connector status in one account row and expose only a
+disconnect-all escape hatch that works without Blob conversation, speech, or
+model latency.
+
 Blob-owned features are different. Local memory, notes, face state, wake/sleep,
 and other first-party server behavior can run through conversation because they
 do not grant access to an external account.

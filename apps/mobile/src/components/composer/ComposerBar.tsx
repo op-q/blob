@@ -1,6 +1,6 @@
 import { StyleSheet, View } from "react-native";
 
-import { borders, colors, spacing } from "../../theme/theme";
+import { colors, spacing } from "../../theme/theme";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 
@@ -36,8 +36,6 @@ const styles = StyleSheet.create({
   bar: {
     alignItems: "flex-end",
     backgroundColor: colors.background,
-    borderTopColor: colors.border,
-    borderTopWidth: borders.xs,
     flexDirection: "row",
     gap: spacing.md,
     padding: spacing.lg

@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 
-import { borders, colors, spacing, typography } from "../../theme/theme";
+import { colors, radius, spacing, typography } from "../../theme/theme";
 import { OTP_LENGTH } from "../../features/auth/auth.service";
 
 type CodeInputProps = {
@@ -93,21 +93,20 @@ const styles = StyleSheet.create({
   input: {
     color: colors.textDark,
     flex: 1,
-    fontFamily: typography.family.bold,
+    fontFamily: typography.family.semiBold,
     fontSize: 18,
-    height: 52,
+    height: 58,
     letterSpacing: 0,
-    paddingBottom: 8,
     textAlign: "center"
   },
   slot: {
-    borderBottomColor: colors.border,
-    borderBottomWidth: borders.md,
+    backgroundColor: colors.field,
+    borderRadius: radius.secondary,
     flex: 1,
-    height: 52,
+    height: 58,
     justifyContent: "center"
   },
   slotFilled: {
-    borderBottomColor: colors.card
+    backgroundColor: colors.field
   }
 });

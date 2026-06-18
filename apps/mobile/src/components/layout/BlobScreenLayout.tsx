@@ -12,7 +12,7 @@ import {
 } from "react-native";
 
 import { BlobFaceSurface } from "../BlobFaceSurface";
-import { colors, spacing, typography } from "../../theme/theme";
+import { colors, radius, spacing, typography } from "../../theme/theme";
 import type { BlobFaceState } from "../../types/blob";
 
 type BlobScreenLayoutProps = {
@@ -118,14 +118,14 @@ const styles = StyleSheet.create({
   },
   logoutButton: {
     alignItems: "center",
-    backgroundColor: colors.textDark,
-    borderRadius: 999,
+    backgroundColor: colors.card,
+    borderRadius: radius.secondary,
     height: 38,
     justifyContent: "center",
     left: spacing.lg,
     position: "absolute",
     top: spacing.lg,
-    width: 50,
+    width: 46,
     zIndex: 4
   },
   logoutText: {

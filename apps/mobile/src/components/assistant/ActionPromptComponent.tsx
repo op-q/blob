@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 
-import { borders, colors, spacing, typography } from "../../theme/theme";
+import { colors, radius, spacing, typography } from "../../theme/theme";
 import type { AssistantComponent } from "../../types/blob";
 import { Button } from "../ui/Button";
 
@@ -33,9 +33,7 @@ export function ActionPromptComponent({
 const styles = StyleSheet.create({
   block: {
     backgroundColor: colors.card,
-    borderColor: colors.card,
-    borderRadius: 8,
-    borderWidth: borders.xs,
+    borderRadius: radius.primary,
     gap: spacing.xl,
     padding: spacing.xxxl
   },

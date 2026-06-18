@@ -76,7 +76,11 @@ export async function getCurrentSession(): Promise<Session | null> {
   return data.session;
 }
 
-export async function sendEmailCode(email: string) {
+type SendEmailCodeOptions = {
+  createUser?: boolean;
+};
+
+export async function sendEmailCode(email: string, options: SendEmailCodeOptions = {}) {
   const normalizedEmail = normalizeEmail(email);
   const emailError = validateEmail(normalizedEmail);
 
@@ -86,7 +90,7 @@ export async function sendEmailCode(email: string) {
 
   try {
     await supabaseAuthRequest("/auth/v1/otp", {
-      create_user: true,
+      create_user: options.createUser ?? true,
       email: normalizedEmail
     });
   } catch (error) {
@@ -97,6 +101,42 @@ export async function sendEmailCode(email: string) {
   return {
     cooldownSeconds: 60
   };
+}
+
+export async function deleteAccountWithCode(email: string, code: string, accessToken: string) {
+  const normalizedEmail = normalizeEmail(email);
+  const emailError = validateEmail(normalizedEmail);
+  const codeError = validateCode(code);
+
+  if (emailError) {
+    throw new Error(emailError);
+  }
+
+  if (codeError) {
+    throw new Error(codeError);
+  }
+
+  if (!accessToken) {
+    throw new Error("Sign in again before deleting this account.");
+  }
+
+  const response = await fetch("/api/account/delete", {
+    body: JSON.stringify({
+      code: String(code).trim(),
+      email: normalizedEmail
+    }),
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json"
+    },
+    method: "POST"
+  });
+  const text = await response.text();
+  const data = parseJsonObject(text);
+
+  if (!response.ok) {
+    throw new Error(errorMessageFromPayload(data, response.status));
+  }
 }
 
 export async function verifyEmailCode(email: string, code: string) {
