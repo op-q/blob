@@ -18,7 +18,7 @@ class PlatformStructureTests(unittest.TestCase):
 
     def test_future_import_paths_expose_current_contracts(self) -> None:
         runtime = AssistantRuntime()
-        response = runtime.respond(TerminalMessage(text="connectors"))
+        response = runtime.respond(TerminalMessage(text="/connectors"))
 
         self.assertIn("connector.calendar", response.speech)
 

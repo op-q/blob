@@ -8,7 +8,7 @@ from server.reasoning.models import (
     ReasoningRequest,
     ReasoningResponse,
 )
-from server.assistant_api.runtime import AssistantRuntime
+from server.assistant_api.runtime import AssistantRuntime, freshen_repeated_speech
 from server.assistant_api.session import FaceState, TerminalMessage
 from server.connectors.services import (
     ServiceAction,
@@ -17,6 +17,7 @@ from server.connectors.services import (
     ServiceResult,
 )
 from server.storage import (
+    ConnectorRepository,
     MemoryRepository,
     UserRecord,
     UserRepository,
@@ -99,17 +100,16 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(response.speech, "Let us discuss it.")
 
-    def test_runtime_reuses_cached_open_prompt_without_exact_repeat(self) -> None:
+    def test_runtime_regenerates_repeated_open_prompt(self) -> None:
         provider = CountingReasoningProvider()
         runtime = AssistantRuntime(reasoning_provider=provider)
 
         first = runtime.respond(TerminalMessage(text="why is this hard?"))
         second = runtime.respond(TerminalMessage(text="why is this hard?"))
 
-        self.assertEqual(len(provider.requests), 1)
+        self.assertEqual(len(provider.requests), 2)
         self.assertEqual(first.speech, "Answer number 1.")
-        self.assertNotEqual(second.speech, first.speech)
-        self.assertIn("answer number 1", second.speech.lower())
+        self.assertEqual(second.speech, "Answer number 2.")
 
     def test_runtime_does_not_cache_greeting_pings(self) -> None:
         provider = SequenceReasoningProvider(("Tiny hello.", "Again hello."))
@@ -219,7 +219,7 @@ class RuntimeTests(unittest.TestCase):
 
         response = runtime.respond(TerminalMessage(text="why is this hard?"))
 
-        self.assertIn("offline discussion provider", response.speech)
+        self.assertIn("too many pieces are trying to enter one door", response.speech)
         self.assertNotIn("Ollama returned an empty response", response.speech)
 
     def test_runtime_falls_back_when_reasoning_provider_raises(self) -> None:
@@ -227,7 +227,7 @@ class RuntimeTests(unittest.TestCase):
 
         response = runtime.respond(TerminalMessage(text="why is this hard?"))
 
-        self.assertIn("offline discussion provider", response.speech)
+        self.assertIn("too many pieces are trying to enter one door", response.speech)
 
     def test_directed_reflex_uses_fallback_when_provider_returns_empty_boilerplate(self) -> None:
         provider = FixedReasoningProvider(
@@ -357,7 +357,7 @@ class RuntimeTests(unittest.TestCase):
             TerminalMessage(text="idk just behave like a fun bot. i hate the boring LLM")
         )
 
-        self.assertEqual(response.speech, "Yeah. Less LLM sludge. Small robot mode.")
+        self.assertEqual(response.speech, "Yeah. Less polished mush. More actual Blob.")
         self.assertIsNotNone(provider.last_request)
 
     def test_runtime_handles_bland_wall_complaint(self) -> None:
@@ -416,7 +416,8 @@ class RuntimeTests(unittest.TestCase):
 
         response = runtime.respond(TerminalMessage(text="gi"))
 
-        self.assertEqual(response.speech, "Tiny input. I missed it.")
+        self.assertIn("sideways", response.speech)
+        self.assertNotIn("missed it", response.speech)
         self.assertIsNone(provider.last_request)
 
     def test_runtime_handles_response_praise(self) -> None:
@@ -568,6 +569,58 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("docs, scopes, and risk", response.speech)
         self.assertIsNone(provider.last_request)
 
+    def test_runtime_slash_connect_shows_connector_commands(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Fallback sludge."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="/connect"))
+
+        self.assertEqual(response.face_state, FaceState.FOCUSED)
+        self.assertIn("/connect connector <name>", response.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_runtime_treats_natural_model_question_as_chat(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Yes. The model is active."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="are you using a model"))
+
+        self.assertEqual(response.speech, "Yes. The model is active.")
+        self.assertIsNotNone(provider.last_request)
+
+    def test_runtime_handles_frustration_without_repeated_fallback_sludge(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(
+                speech=(
+                    "I am not sure yet, but I can work with that. Give me one more "
+                    "detail or tell me what outcome you want, and I will help shape it."
+                )
+            )
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        first = runtime.respond(TerminalMessage(text="idk"))
+        frustrated = runtime.respond(TerminalMessage(text="fuck you"))
+        next_response = runtime.respond(TerminalMessage(text="but you are using a model"))
+
+        self.assertIn("Then I will pick", first.speech)
+        self.assertNotIn("I am not sure yet", first.speech)
+        self.assertNotIn("Give me one more detail", first.speech)
+        self.assertEqual(frustrated.face_state, FaceState.CONCERNED)
+        self.assertIn("pamphlet-brain", frustrated.speech)
+        self.assertNotIn("Same shape", frustrated.speech)
+        self.assertNotIn("Same idea", next_response.speech)
+        self.assertNotEqual(next_response.caption, "Mode")
+
+    def test_repeat_freshening_does_not_expose_meta_labels(self) -> None:
+        speech = "I will pick the nearest edge and work from there."
+
+        freshened = freshen_repeated_speech(speech, seen_count=1)
+
+        self.assertEqual(freshened, speech)
+        self.assertNotIn("Same shape", freshened)
+        self.assertNotIn("Same idea", freshened)
+
     def test_runtime_guides_onboarding_routine_choice_without_project(self) -> None:
         runtime = AssistantRuntime(
             reasoning_provider=FixedReasoningProvider(ReasoningResponse(speech="Nope."))
@@ -655,9 +708,22 @@ class RuntimeTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="are you stuck?"))
 
         self.assertEqual(response.caption, "Stuck")
-        self.assertIn("Offline mode", response.speech)
-        self.assertIn("news connector", response.speech)
-        self.assertIn("urgency", response.speech)
+        self.assertIn("missing piece", response.speech)
+        self.assertIn("connector", response.speech)
+        self.assertIn("activity log", response.speech)
+
+    def test_runtime_capability_answer_names_current_working_surfaces(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="I can do anything."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="what can you do"))
+
+        self.assertEqual(response.caption, "Capability")
+        self.assertIn("active model", response.speech)
+        self.assertIn("local notes", response.speech)
+        self.assertIn("connector status", response.speech)
+        self.assertIn("activity logs and approvals", response.speech)
+        self.assertIsNone(provider.last_request)
 
     def test_runtime_explains_terminal_context_without_offline_essay(self) -> None:
         runtime = AssistantRuntime(
@@ -1119,7 +1185,7 @@ class RuntimeTests(unittest.TestCase):
             )
         )
 
-        self.assertIn("I am not sure yet", response.speech)
+        self.assertIn("First cut", response.speech)
         self.assertNotEqual(response.speech, "make this better")
 
     def test_offline_reasoning_handles_greetings_naturally(self) -> None:
@@ -1186,7 +1252,7 @@ class RuntimeTests(unittest.TestCase):
     def test_runtime_lists_connector_components(self) -> None:
         runtime = AssistantRuntime()
 
-        response = runtime.respond(TerminalMessage(text="connectors"))
+        response = runtime.respond(TerminalMessage(text="/connectors"))
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertIn("connector.calendar", response.speech)
@@ -1198,7 +1264,7 @@ class RuntimeTests(unittest.TestCase):
     def test_runtime_shows_connector_component_detail(self) -> None:
         runtime = AssistantRuntime()
 
-        response = runtime.respond(TerminalMessage(text="connector github"))
+        response = runtime.respond(TerminalMessage(text="/connector github"))
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertIn("Github Connector", response.speech)
@@ -1209,7 +1275,7 @@ class RuntimeTests(unittest.TestCase):
     def test_unknown_connector_component_returns_confused_state(self) -> None:
         runtime = AssistantRuntime()
 
-        response = runtime.respond(TerminalMessage(text="connector slack"))
+        response = runtime.respond(TerminalMessage(text="/connector slack"))
 
         self.assertEqual(response.face_state, FaceState.CONFUSED)
         self.assertIn("slack", response.speech)
@@ -1232,6 +1298,114 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNotNone(connector.last_request)
         self.assertEqual(connector.last_request.action_name, "search_pages")
         self.assertEqual(connector.last_request.parameters["query"], "Blob docs")
+
+    def test_runtime_uses_db_backed_connector_connection_status(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+
+        registry = ServiceRegistry()
+        connector = FakeSearchConnector()
+        registry.register(connector)
+        connector_repository.seed_from_registry(registry)
+        connector_repository.create_connection(
+            user_id="user-1",
+            connector_name="web_search",
+            status="connected",
+        )
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+
+        response = runtime.respond(TerminalMessage(text="search Blob docs"))
+
+        self.assertEqual(response.face_state, FaceState.FOCUSED)
+        self.assertIn("I searched", response.speech)
+        self.assertIsNotNone(connector.last_request)
+
+    def test_runtime_ignores_db_connector_rows_that_are_not_connected(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+
+        registry = ServiceRegistry()
+        connector = FakeSearchConnector()
+        registry.register(connector)
+        connector_repository.seed_from_registry(registry)
+        connector_repository.create_connection(
+            user_id="user-1",
+            connector_name="web_search",
+            status="not_connected",
+        )
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+
+        response = runtime.respond(TerminalMessage(text="search Blob docs"))
+
+        self.assertEqual(response.face_state, FaceState.CONCERNED)
+        self.assertIn("web_search is not connected", response.speech)
+        self.assertIsNone(connector.last_request)
+
+    def test_runtime_connects_and_disconnects_connector_with_stored_status(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+
+        registry = ServiceRegistry()
+        connector = FakeSearchConnector()
+        registry.register(connector)
+        connector_repository.seed_from_registry(registry)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+
+        status_before = runtime.respond(TerminalMessage(text="/connector status"))
+        connected = runtime.respond(TerminalMessage(text="/connect connector web_search"))
+        status_after_connect = runtime.respond(TerminalMessage(text="/connector status"))
+        searched = runtime.respond(TerminalMessage(text="search Blob docs"))
+        disconnected = runtime.respond(
+            TerminalMessage(text="/disconnect connector web_search")
+        )
+        status_after_disconnect = runtime.respond(TerminalMessage(text="/connector status"))
+
+        self.assertIn("web_search: not_connected", status_before.speech)
+        self.assertEqual(connected.face_state, FaceState.DONE)
+        self.assertIn("web_search is now connected", connected.speech)
+        self.assertIn("web_search: connected", status_after_connect.speech)
+        self.assertEqual(searched.face_state, FaceState.FOCUSED)
+        self.assertEqual(disconnected.face_state, FaceState.DONE)
+        self.assertIn("web_search is now disconnected", disconnected.speech)
+        self.assertIn("web_search: not_connected", status_after_disconnect.speech)
+
+    def test_runtime_does_not_connect_internal_connector(self) -> None:
+        runtime = AssistantRuntime()
+
+        response = runtime.respond(TerminalMessage(text="/connect connector notes"))
+
+        self.assertEqual(response.face_state, FaceState.FOCUSED)
+        self.assertIn("built in", response.speech)
 
     def test_runtime_search_command_reports_missing_query(self) -> None:
         runtime = AssistantRuntime()

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 class FaceState(StrEnum):
     SLEEPING = "sleeping"
+    KNOCKED_OUT = "knocked_out"
     WAKING = "waking"
     IDLE = "idle"
     LISTENING = "listening"
@@ -50,6 +51,7 @@ class TerminalMessage:
 @dataclass
 class AssistantSession:
     awake: bool = False
+    knocked_out: bool = False
     face_state: FaceState = FaceState.SLEEPING
     auth_service: "EmailOtpAuthService | None" = None
     runtime: "AssistantRuntime | None" = None
@@ -77,11 +79,43 @@ class AssistantSession:
         if auth_response is not None:
             return self._remember(auth_response)
 
+        if self.knocked_out:
+            if is_wake_command(command):
+                self.knocked_out = False
+                self.awake = True
+                return self._remember(
+                    AssistantResponse(
+                        face_state=FaceState.WAKING,
+                        caption="Waking",
+                        speech="I am awake.",
+                    )
+                )
+
+            return self._remember(
+                AssistantResponse(
+                    face_state=FaceState.KNOCKED_OUT,
+                    caption="Knocked out",
+                    speech='Quiet pause. Type "blob" to wake me.',
+                )
+            )
+
         if not self.awake:
             return self._respond_while_sleeping(command)
 
+        if is_knockout_command(command):
+            self.awake = False
+            self.knocked_out = True
+            return self._remember(
+                AssistantResponse(
+                    face_state=FaceState.KNOCKED_OUT,
+                    caption="Knocked out",
+                    speech="Knocked out. I am quiet, but I did not clear the context.",
+                )
+            )
+
         if command in {"sleep", "go to sleep", "goodnight"}:
             self.awake = False
+            self.knocked_out = False
             return self._remember(
                 AssistantResponse(
                     face_state=FaceState.SLEEPING,
@@ -90,7 +124,7 @@ class AssistantSession:
                 )
             )
 
-        if command in {"status", "state", "face"}:
+        if command in {"/status", "/state", "/face"}:
             brain = ""
             if self.runtime is not None:
                 brain = f" Brain: {self.runtime.brain_label()}."
@@ -102,7 +136,15 @@ class AssistantSession:
                 )
             )
 
-        if command in {"mode", "runtime", "brain", "reasoning", "provider"}:
+        if command in {
+            "/mode",
+            "/runtime",
+            "/brain",
+            "/reasoning",
+            "/provider",
+            "/model",
+            "/models",
+        }:
             if self.runtime is None:
                 speech = (
                     "No runtime attached. Terminal shell is awake, but no reasoning "
@@ -119,7 +161,7 @@ class AssistantSession:
                 )
             )
 
-        if command in {"help", "?"}:
+        if command in {"/help", "/?"}:
             return self._remember(
                 AssistantResponse(
                     face_state=FaceState.IDLE,
@@ -167,8 +209,9 @@ class AssistantSession:
         )
 
     def _respond_while_sleeping(self, command: str) -> AssistantResponse:
-        if command == WAKE_WORD:
+        if is_wake_command(command):
             self.awake = True
+            self.knocked_out = False
             return self._remember(
                 AssistantResponse(
                     face_state=FaceState.WAKING,
@@ -331,6 +374,20 @@ def command_argument(value: str) -> str:
     if len(parts) == 1:
         return ""
     return parts[1].strip()
+
+
+def is_wake_command(command: str) -> bool:
+    return command in {WAKE_WORD, "wake", "wake up"}
+
+
+def is_knockout_command(command: str) -> bool:
+    compact = command.replace("-", " ").strip(" .!?")
+    return compact in {
+        "knock out",
+        "knockout",
+        "knock me out",
+        "knock ouy",
+    }
 
 
 def includes_any(value: str, needles: list[str]) -> bool:

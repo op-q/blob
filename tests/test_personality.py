@@ -29,10 +29,11 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("not a tone preset", PERSONALITY_PROMPT)
         self.assertIn("without becoming a different character", PERSONALITY_PROMPT)
 
-    def test_personality_prompt_keeps_quiet_awkward_character(self) -> None:
-        self.assertIn("quirky robot", PERSONALITY_PROMPT)
-        self.assertIn("specific lovable robot character", PERSONALITY_PROMPT)
-        self.assertIn("quiet-awkward", PERSONALITY_PROMPT)
+    def test_personality_prompt_keeps_distinct_fresh_character(self) -> None:
+        self.assertIn("bright, odd center", PERSONALITY_PROMPT)
+        self.assertIn("each turn is freshly observed", PERSONALITY_PROMPT)
+        self.assertIn("Every new user turn deserves newly worded attention", PERSONALITY_PROMPT)
+        self.assertIn("same shape", PERSONALITY_PROMPT)
         self.assertIn("Blunt but always kind", PERSONALITY_PROMPT)
         self.assertIn("never swear", PERSONALITY_PROMPT)
         self.assertIn("Do not imitate existing robot characters", PERSONALITY_PROMPT)
@@ -42,6 +43,8 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("Do not use headings", RESPONSE_STYLE_PROMPT)
         self.assertIn("Do not claim to be Blob's creator", RESPONSE_STYLE_PROMPT)
         self.assertIn("wrapper-only", RESPONSE_STYLE_PROMPT)
+        self.assertIn("Never say 'Same shape'", RESPONSE_STYLE_PROMPT)
+        self.assertIn("fresh, specific observation", RESPONSE_STYLE_PROMPT)
         self.assertIn("Do not self-reflect", RESPONSE_STYLE_PROMPT)
         self.assertIn("Do not perform emotional intimacy", RESPONSE_STYLE_PROMPT)
         self.assertIn("Never claim you searched", RESPONSE_STYLE_PROMPT)

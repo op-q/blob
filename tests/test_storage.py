@@ -5,6 +5,7 @@ from server.connectors.builtin import default_connectors
 from server.connectors.services import ServiceRegistry
 from server.storage import (
     AssistantSessionRepository,
+    ConnectorConnectionRecord,
     ConnectorRepository,
     MemoryRepository,
     UserRecord,
@@ -77,6 +78,34 @@ class StorageTests(unittest.TestCase):
         )
 
         self.assertTrue(connection_id)
+        self.assertEqual(
+            repository.get_connection("user-1", "github"),
+            ConnectorConnectionRecord(
+                id=connection_id,
+                user_id="user-1",
+                connector_name="github",
+                status="connected",
+                external_account_label="octo",
+            ),
+        )
+        self.assertEqual(repository.connected_service_names("user-1"), {"github"})
+
+        repository.create_connection(
+            user_id="user-1",
+            connector_name="calendar",
+            status="not_connected",
+        )
+
+        self.assertEqual(repository.connected_service_names("user-1"), {"github"})
+
+        updated_connection_id = repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            status="not_connected",
+        )
+
+        self.assertEqual(updated_connection_id, connection_id)
+        self.assertEqual(repository.connected_service_names("user-1"), set())
 
     def test_assistant_session_repository_creates_session_for_user(self) -> None:
         UserRepository(self.connection).upsert(

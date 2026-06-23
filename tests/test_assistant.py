@@ -39,7 +39,7 @@ class AssistantSessionTests(unittest.TestCase):
         session = AssistantSession()
         session.respond(parse_terminal_message("blob"))
 
-        response = session.respond(parse_terminal_message("status"))
+        response = session.respond(parse_terminal_message("/status"))
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertIn("waking", response.speech)
@@ -50,18 +50,29 @@ class AssistantSessionTests(unittest.TestCase):
         session = AssistantSession(runtime=AssistantRuntime())
         session.respond(parse_terminal_message("blob"))
 
-        response = session.respond(parse_terminal_message("mode"))
+        response = session.respond(parse_terminal_message("/mode"))
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertEqual(response.caption, "Mode")
         self.assertIn("offline deterministic provider", response.speech)
         self.assertIn("Open-ended conversation uses the reasoning provider", response.speech)
 
+    def test_slash_model_reports_runtime_provider(self) -> None:
+        from server.assistant_api.runtime import AssistantRuntime
+
+        session = AssistantSession(runtime=AssistantRuntime())
+        session.respond(parse_terminal_message("blob"))
+
+        response = session.respond(parse_terminal_message("/model"))
+
+        self.assertEqual(response.caption, "Mode")
+        self.assertIn("offline deterministic provider", response.speech)
+
     def test_mode_reports_missing_runtime(self) -> None:
         session = AssistantSession()
         session.respond(parse_terminal_message("blob"))
 
-        response = session.respond(parse_terminal_message("mode"))
+        response = session.respond(parse_terminal_message("/mode"))
 
         self.assertEqual(response.caption, "Mode")
         self.assertIn("No runtime attached", response.speech)
@@ -81,13 +92,37 @@ class AssistantSessionTests(unittest.TestCase):
         self.assertFalse(session.awake)
         self.assertEqual(response.face_state, FaceState.SLEEPING)
 
+    def test_knockout_is_distinct_from_sleep(self) -> None:
+        session = AssistantSession()
+        session.respond(parse_terminal_message("blob"))
+
+        knocked_out = session.respond(parse_terminal_message("knock out"))
+        ignored = session.respond(parse_terminal_message("yo"))
+        waking = session.respond(parse_terminal_message("blob"))
+
+        self.assertFalse(session.knocked_out)
+        self.assertTrue(session.awake)
+        self.assertEqual(knocked_out.face_state, FaceState.KNOCKED_OUT)
+        self.assertIn("did not clear the context", knocked_out.speech)
+        self.assertEqual(ignored.face_state, FaceState.KNOCKED_OUT)
+        self.assertIn("Quiet pause", ignored.speech)
+        self.assertEqual(waking.face_state, FaceState.WAKING)
+
+    def test_knockout_accepts_common_typo(self) -> None:
+        session = AssistantSession()
+        session.respond(parse_terminal_message("blob"))
+
+        response = session.respond(parse_terminal_message("knock ouy"))
+
+        self.assertEqual(response.face_state, FaceState.KNOCKED_OUT)
+
     def test_awake_session_routes_connector_commands_to_runtime(self) -> None:
         from server.assistant_api.runtime import AssistantRuntime
 
         session = AssistantSession(runtime=AssistantRuntime())
         session.respond(parse_terminal_message("blob"))
 
-        response = session.respond(parse_terminal_message("connectors"))
+        response = session.respond(parse_terminal_message("/connectors"))
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertIn("connector.calendar", response.speech)
@@ -105,7 +140,7 @@ class AssistantSessionTests(unittest.TestCase):
         session = AssistantSession(runtime=FakeRuntime())
         session.respond(parse_terminal_message("blob"))
 
-        response = session.respond(parse_terminal_message("help"))
+        response = session.respond(parse_terminal_message("/help"))
 
         self.assertEqual(response.face_state, FaceState.IDLE)
         self.assertIn("draft email", response.speech)

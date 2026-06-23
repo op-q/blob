@@ -210,8 +210,8 @@ Blob's local reasoning brain. If it is not set and `OPENAI_API_KEY` is set, the
 server uses the OpenAI Responses adapter. If neither is configured, Blob falls
 back to the deterministic offline provider.
 
-Inside the terminal, `status` shows the current face state and active brain.
-`mode` prints the longer routing summary, including whether memory is durable
+Inside the terminal, `/status` shows the current face state and active brain.
+`/mode` prints the longer routing summary, including whether memory is durable
 for the local runtime or only in-process.
 
 Ollama setup:
@@ -305,7 +305,7 @@ notes create roadmap: memory first, mobile second
 notes search roadmap
 notes append roadmap: calendar after notes
 notes update roadmap: memory and notes first
-connector notes
+/connector notes
 ```
 
 ## Product Direction
@@ -330,14 +330,23 @@ login you@example.com
 otp 123456
 whoami
 logout
-connectors
-components
-connector calendar
-connector files
-connector github
-connector notes
+/mode
+/status
+/connectors
+/components
+/connector calendar
+/connector files
+/connector github
+/connector notes
+/connector status
+/connect connector web_search
+/disconnect connector web_search
 connect app github docs=https://docs.github.com category=code auth=oauth actions=list_issues,create_issue
 ```
+
+Slash commands are terminal controls. Plain words stay available for normal
+conversation so phrases like "are you using a model" do not hijack the chat into
+diagnostics.
 
 Connector components are declarative server definitions. They describe available connector actions in a way the terminal can print now and a future UI can render later.
 

@@ -11,9 +11,13 @@ current, and tied to server behavior.
 - `services/`: external service and connector docs.
 - `rules/`: reusable engineering rules for future work.
 - `dev/`: local development notes for specific tools.
+- `../saves/`: lightweight save files for cross-agent handoff, current work
+  history, and agent continuity.
 - `dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
 - `checklist.md`: current milestone roadmap and practical next checkpoints.
 - `CODEX_COMMANDS.md`: short commands agents and humans can run.
+- `product/blob-v1-goals.md`: the current V1 target and small goals.
+- `product/roadmap.md`: narrative roadmap, phase order, and V1 definition of done.
 
 Do not hide product rules in prompts only. If behavior changes, update code,
 tests, and the relevant docs together.

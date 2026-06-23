@@ -25,6 +25,15 @@ class ConnectorDefinitionRecord:
 
 
 @dataclass(frozen=True)
+class ConnectorConnectionRecord:
+    id: str
+    user_id: str
+    connector_name: str
+    status: str = "not_connected"
+    external_account_label: str | None = None
+
+
+@dataclass(frozen=True)
 class WorkerDefinitionRecord:
     name: str
     description: str
@@ -219,7 +228,67 @@ class ConnectorRepository:
                     external_account_label,
                 ),
         )
-        return connection_id
+        stored_connection = self.get_connection(user_id, connector_name)
+        if stored_connection is None:
+            return connection_id
+
+        return stored_connection.id
+
+    def get_connection(
+        self,
+        user_id: str,
+        connector_name: str,
+    ) -> ConnectorConnectionRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT id, user_id, connector_name, status, external_account_label
+            FROM user_connector_connections
+            WHERE user_id = ? AND connector_name = ?
+            """,
+            (user_id, connector_name),
+        ).fetchone()
+        if row is None:
+            return None
+
+        return connector_connection_from_row(row)
+
+    def list_connections_for_user(
+        self,
+        user_id: str,
+        *,
+        status: str | None = None,
+    ) -> list[ConnectorConnectionRecord]:
+        if status is None:
+            rows = self.connection.execute(
+                """
+                SELECT id, user_id, connector_name, status, external_account_label
+                FROM user_connector_connections
+                WHERE user_id = ?
+                ORDER BY connector_name
+                """,
+                (user_id,),
+            ).fetchall()
+        else:
+            rows = self.connection.execute(
+                """
+                SELECT id, user_id, connector_name, status, external_account_label
+                FROM user_connector_connections
+                WHERE user_id = ? AND status = ?
+                ORDER BY connector_name
+                """,
+                (user_id, status),
+            ).fetchall()
+
+        return [connector_connection_from_row(row) for row in rows]
+
+    def connected_service_names(self, user_id: str) -> set[str]:
+        return {
+            connection.connector_name
+            for connection in self.list_connections_for_user(
+                user_id,
+                status="connected",
+            )
+        }
 
 
 class AssistantSessionRepository:
@@ -459,4 +528,14 @@ def memory_item_from_row(row: sqlite3.Row) -> MemoryItemRecord:
         confidence=float(row["confidence"]),
         source=row["source"],
         status=row["status"],
+    )
+
+
+def connector_connection_from_row(row: sqlite3.Row) -> ConnectorConnectionRecord:
+    return ConnectorConnectionRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        connector_name=row["connector_name"],
+        status=row["status"],
+        external_account_label=row["external_account_label"],
     )

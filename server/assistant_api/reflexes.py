@@ -417,9 +417,9 @@ def respond_to_conversation_reflex(
 
     if is_tiny_unclear_input(command):
         return AssistantResponse(
-            face_state=FaceState.LISTENING,
-            caption="Tiny input",
-            speech="Tiny input. I missed it.",
+            face_state=FaceState.THINKING,
+            caption="Sideways",
+            speech=tiny_input_response(state),
         )
 
     if is_plain_apology(command):
@@ -670,10 +670,18 @@ def greeting_directive(
 ) -> ConversationDirective:
     if greeting_count == 1:
         situation = "first greeting"
-        options = ("Yo.", "Yo. Awake.", "Small yo.") if command == "yo" else (
+        options = (
+            "Yo.",
+            "Yo. Awake.",
+            "Small yo.",
+            "Yo. Little light on.",
+            "Yo. I am up.",
+        ) if command == "yo" else (
             "Hey.",
             "Hey. Awake.",
             "Hi. Little light on.",
+            "Hey. I am up.",
+            "Hello. Tiny systems online.",
         )
     elif greeting_count == 2:
         situation = "repeated greeting"
@@ -681,14 +689,24 @@ def greeting_directive(
             "Yo again.",
             "Second yo. Counted.",
             "Yo, round two.",
+            "Another yo. Good stack.",
+            "Yo again. The ritual grows.",
         ) if command == "yo" else (
             "Hey again.",
             "Second hey. Logged.",
             "Hey. Still here.",
+            "Another hey. I remain shaped.",
+            "Hey again. Small echo accepted.",
         )
     else:
         situation = "many repeated greetings"
-        options = ("Yep.", "Still awake.", "The hey pile grows.")
+        options = (
+            "Yep.",
+            "Still awake.",
+            "The hey pile grows.",
+            "Still here. Small lighthouse behavior.",
+            "Many hellos. I am counting softly.",
+        )
 
     return directed_response(
         state=state,
@@ -697,7 +715,8 @@ def greeting_directive(
         situation=situation,
         instruction=(
             "The user greeted Blob. Reply with a tiny character reaction. If it is "
-            "repeated, acknowledge the repetition without sounding annoyed."
+            "repeated, acknowledge the repetition without sounding annoyed. Use fresh "
+            "wording; do not copy the examples unless the provider fails."
         ),
         fallback_options=options,
     )
@@ -798,6 +817,19 @@ def is_tiny_unclear_input(command: str) -> bool:
     return 0 < len(compact) <= 2 and compact not in (
         GREETING_COMMANDS | WELP_COMMANDS | LAUGHTER_COMMANDS
     )
+
+
+def tiny_input_response(state: ConversationReflexState) -> str:
+    if state.pending_connector_setup:
+        return "Small clank. Staying on connector setup."
+
+    if state.pending_routine is not None:
+        return "Small clank. Still on the routine."
+
+    if state.active_work_topic is not None:
+        return f"Small clank. Still on {state.active_work_topic}."
+
+    return "That came in sideways. I am still here."
 
 
 def is_plain_apology(command: str) -> bool:
@@ -1163,8 +1195,10 @@ def where_to_start_response(state: ConversationReflexState) -> str:
 
 def capability_response() -> str:
     return (
-        "I help turn talk into work: drafts, schedules, projects, routines, and "
-        "connectors. Start messy. I make the next move small."
+        "I turn talk into work. Right now I can chat through the active model, "
+        "store/search memory, create local notes, show connector status, "
+        "connect/disconnect registered connectors, and run web_search if Brave "
+        "is configured. Next real unlock: activity logs and approvals."
     )
 
 
@@ -1204,9 +1238,8 @@ def news_update_response(command: str) -> str:
 def stuck_response(state: ConversationReflexState) -> str:
     if state.pending_routine == "news updates" or state.active_work_topic == "news":
         return (
-            "A bit. Offline mode has no real reasoning model and no news connector. "
-            "But the correct shape is clear: news source, topic filters, urgency "
-            "threshold, quiet hours, notifications."
+            "A bit. The missing piece is not personality; it is capability. News "
+            "needs a connector, scheduler, notification path, and activity log."
         )
 
     if state.pending_routine is not None:
@@ -1216,8 +1249,8 @@ def stuck_response(state: ConversationReflexState) -> str:
         )
 
     return (
-        "A little. Offline mode is small-brain mode. I should still make one "
-        "concrete next move instead of looping."
+        "A little. The terminal still has too many scripted guardrails and too few "
+        "real actions. Best next move: build activity logs, approvals, then Calendar."
     )
 
 
@@ -1304,9 +1337,9 @@ def personality_feedback_options(command: str) -> tuple[str, ...]:
 
     if "llm" in command:
         return (
-            "Yeah. Less LLM sludge. Small robot mode.",
-            "Agreed. Less chatbot foam. More Blob.",
-            "Yep. Remove smooth paste. Add small robot edges.",
+            "Yeah. Less polished mush. More actual Blob.",
+            "Agreed. Less chatbot foam. More working little machine.",
+            "Yep. Remove smooth paste. Leave the edges on.",
         )
 
     if "fun" in command or "quirky" in command:

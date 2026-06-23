@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 
-from server.storage.repositories import MemoryRepository
+from server.storage.repositories import ConnectorRepository, MemoryRepository
 from server.reasoning.models import (
     ConversationMessage,
     MessageRole,
@@ -11,12 +11,14 @@ from server.reasoning.models import (
     ReasoningProvider,
     ReasoningRequest,
     ReasoningResponse,
+    best_effort_response,
 )
 from server.connectors.builtin import default_connectors
 from server.connectors.execution import (
     ConnectorExecution,
     ConnectorExecutionStatus,
     ConnectorExecutor,
+    ConnectorPolicyGate,
 )
 from server.connectors.policy import (
     ConnectorAdmissionDecision,
@@ -74,6 +76,8 @@ class AssistantRuntime:
     service_registry: ServiceRegistry = field(default_factory=ServiceRegistry)
     memory_repository: MemoryRepository | None = None
     memory_user_id: str | None = None
+    connector_repository: ConnectorRepository | None = None
+    connector_user_id: str | None = None
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -101,10 +105,6 @@ class AssistantRuntime:
         component_response = self.respond_to_component_command(text, command)
         if component_response is not None:
             return component_response
-
-        cached_response = self.respond_from_cache(text, command)
-        if cached_response is not None:
-            return self.finalize_response(text, command, cached_response)
 
         intent = analyze_intent(text, self.service_registry.names())
         memory_lines = self.memory_book.brief_for(text)
@@ -152,8 +152,12 @@ class AssistantRuntime:
         )
         model_response = self.generate_with_offline_fallback(request)
         speech = guard_product_boundary_speech(
-            guard_unsupported_tool_claim(
-                compact_conversation_speech(model_response.speech)
+            guard_generic_dead_end_speech(
+                guard_unsupported_tool_claim(
+                    compact_conversation_speech(model_response.speech)
+                ),
+                user_text=text,
+                history=self.history,
             ),
             user_text=text,
         )
@@ -338,7 +342,7 @@ class AssistantRuntime:
             "Server-owned replies handle wake, sleep, status, auth, connector "
             "commands, safety/product reflexes, and known work lanes. Open-ended "
             "conversation uses the reasoning provider. Directed Blob reflexes use "
-            "a real provider when configured; offline mode uses server fallback lines."
+            "a real provider when configured; offline mode uses server-owned safety replies."
         )
 
     def brain_label(self) -> str:
@@ -351,6 +355,16 @@ class AssistantRuntime:
         text: str,
         command: str,
     ) -> AssistantResponse | None:
+        if is_frustrated_or_hostile(command):
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Rough edge",
+                speech=(
+                    "Yeah. That was pamphlet-brain. I need sharper ears and "
+                    "fewer form letters."
+                ),
+            )
+
         memory_search_query = parse_memory_search_command(text, command)
         if memory_search_query is not None:
             return AssistantResponse(
@@ -406,20 +420,55 @@ class AssistantRuntime:
         if notes_request is not None:
             return self.respond_with_notes(notes_request)
 
-        if command in {"components", "component list", "list components"}:
+        if command in {"/components", "/component list", "/list components"}:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Components",
                 speech=format_component_list(self.component_registry.list()),
             )
 
-        if command in {"connectors", "connector list", "list connectors"}:
+        if command in {"/connectors", "/connector list", "/list connectors"}:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Connectors",
                 speech=format_component_list(
                     self.component_registry.list(ComponentKind.CONNECTOR)
                 ),
+            )
+
+        if command in {"/connect", "/connector", "/connect tool"}:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connectors",
+                speech=connector_command_help(),
+            )
+
+        if command in {
+            "/connector status",
+            "/connector statuses",
+            "/connector connections",
+            "/connections",
+        }:
+            return self.respond_with_connector_status()
+
+        connector_connect_name = parse_connector_connection_command(
+            command,
+            prefixes=("/connect connector ",),
+        )
+        if connector_connect_name is not None:
+            return self.respond_to_connector_connection_change(
+                connector_connect_name,
+                status="connected",
+            )
+
+        connector_disconnect_name = parse_connector_connection_command(
+            command,
+            prefixes=("/disconnect connector ", "/remove connector "),
+        )
+        if connector_disconnect_name is not None:
+            return self.respond_to_connector_connection_change(
+                connector_disconnect_name,
+                status="not_connected",
             )
 
         admission_prefixes = (
@@ -444,7 +493,7 @@ class AssistantRuntime:
         if web_search_query is not None:
             return self.respond_with_web_search(web_search_query)
 
-        connector_prefixes = ("connector ", "show connector ")
+        connector_prefixes = ("/connector ", "/show connector ")
         for prefix in connector_prefixes:
             if command.startswith(prefix):
                 connector_name = command.removeprefix(prefix).strip()
@@ -462,7 +511,7 @@ class AssistantRuntime:
 
         execution = ConnectorExecutor(
             self.service_registry,
-            connected_services=self.connected_services,
+            connected_services=self.current_connected_services(),
         ).execute(
             ServiceRequest(
                 service_name="web_search",
@@ -485,7 +534,7 @@ class AssistantRuntime:
     def respond_with_notes(self, request: ServiceRequest) -> AssistantResponse:
         execution = ConnectorExecutor(
             self.service_registry,
-            connected_services=self.connected_services,
+            connected_services=self.current_connected_services(),
         ).execute(request)
         if execution.result is None:
             return response_for_connector_execution(execution, caption="Notes")
@@ -510,7 +559,113 @@ class AssistantRuntime:
         return AssistantResponse(
             face_state=FaceState.FOCUSED,
             caption=component.title,
-            speech="\n".join(component.detail_lines()),
+            speech="\n".join(
+                [
+                    *component.detail_lines(),
+                    f"connection: {self.connector_status_for(connector_name)}",
+                ]
+            ),
+        )
+
+    def current_connected_services(self) -> set[str]:
+        if self.connector_repository is None or self.connector_user_id is None:
+            return set(self.connected_services)
+
+        return self.connector_repository.connected_service_names(self.connector_user_id)
+
+    def connector_statuses(self) -> list[dict[str, object]]:
+        connected_services = self.current_connected_services()
+        statuses: list[dict[str, object]] = []
+        for connector in self.service_registry.all():
+            status = self.connector_status_for(
+                connector.name,
+                connected_services=connected_services,
+            )
+            statuses.append(
+                {
+                    "name": connector.name,
+                    "status": status,
+                    "auth_type": auth_type_for_runtime_connector(connector.name),
+                    "action_count": len(connector.actions),
+                }
+            )
+        return statuses
+
+    def connector_status_for(
+        self,
+        connector_name: str,
+        *,
+        connected_services: set[str] | None = None,
+    ) -> str:
+        if connector_name in ConnectorPolicyGate.internal_services:
+            return "internal"
+
+        connected = connected_services
+        if connected is None:
+            connected = self.current_connected_services()
+
+        if connector_name in connected:
+            return "connected"
+
+        if self.connector_repository is None or self.connector_user_id is None:
+            return "not_connected"
+
+        connection = self.connector_repository.get_connection(
+            self.connector_user_id,
+            connector_name,
+        )
+        if connection is None:
+            return "not_connected"
+        return connection.status
+
+    def respond_with_connector_status(self) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Connector status",
+            speech=format_connector_statuses(self.connector_statuses()),
+        )
+
+    def respond_to_connector_connection_change(
+        self,
+        connector_name: str,
+        *,
+        status: str,
+    ) -> AssistantResponse:
+        connector = self.service_registry.get(connector_name)
+        if connector is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Connector not found",
+                speech=f'No connector named "{connector_name}" is registered.',
+            )
+
+        if connector_name in ConnectorPolicyGate.internal_services:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector built in",
+                speech=f"{connector_name} is built in and does not need connection.",
+            )
+
+        if self.connector_repository is None or self.connector_user_id is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Connector storage unavailable",
+                speech=(
+                    "Connector storage is not attached, so I cannot record "
+                    f"{connector_name} as {status}."
+                ),
+            )
+
+        self.connector_repository.create_connection(
+            user_id=self.connector_user_id,
+            connector_name=connector_name,
+            status=status,
+        )
+        verb = "connected" if status == "connected" else "disconnected"
+        return AssistantResponse(
+            face_state=FaceState.DONE,
+            caption="Connector updated",
+            speech=f"{connector_name} is now {verb}.",
         )
 
 
@@ -585,6 +740,9 @@ def can_use_reply_cache(command: str) -> bool:
     if not compact:
         return False
 
+    if is_frustrated_or_hostile(compact):
+        return False
+
     if can_repeat_exactly(compact):
         return False
 
@@ -605,7 +763,13 @@ def can_use_reply_cache(command: str) -> bool:
         "brain",
         "reasoning",
         "provider",
+        "model",
+        "models",
         "connectors",
+        "connector",
+        "connect",
+        "connect app",
+        "connect tool",
         "components",
         "help",
         "?",
@@ -619,6 +783,18 @@ def normalize_reply_cache_key(text: str) -> str:
     normalized = text.lower().strip()
     normalized = re.sub(r"[^a-z0-9'\s]+", " ", normalized)
     return re.sub(r"\s+", " ", normalized).strip()
+
+
+def is_frustrated_or_hostile(command: str) -> bool:
+    compact = command.strip().lower()
+    return compact in {
+        "fuck you",
+        "wtf",
+        "what the fuck",
+        "this sucks",
+        "you suck",
+        "stupid",
+    }
 
 
 def replace_response_speech(
@@ -647,12 +823,7 @@ def freshen_repeated_speech(speech: str, seen_count: int) -> str:
     if variants:
         return variants[seen_count % len(variants)]
 
-    prefix = (
-        "Same shape, cleaner: "
-        if seen_count % 2
-        else "Same idea, new words: "
-    )
-    return prefix + lowercase_first(speech)
+    return speech
 
 
 def cached_speech_variants(speech: str) -> tuple[str, ...]:
@@ -733,6 +904,47 @@ def format_component_list(components: list[ComponentDefinition]) -> str:
     return "\n".join(component.summary_line() for component in components)
 
 
+def format_connector_statuses(statuses: list[dict[str, object]]) -> str:
+    if not statuses:
+        return "No connectors registered yet."
+
+    lines = ["Connector status:"]
+    lines.extend(f"- {item['name']}: {item['status']}" for item in statuses)
+    return "\n".join(lines)
+
+
+def connector_command_help() -> str:
+    return "\n".join(
+        [
+            "Connector commands:",
+            "- /connectors",
+            "- /connector status",
+            "- /connector <name>",
+            "- /connect connector <name>",
+            "- /disconnect connector <name>",
+        ]
+    )
+
+
+def parse_connector_connection_command(
+    command: str,
+    *,
+    prefixes: tuple[str, ...],
+) -> str | None:
+    for prefix in prefixes:
+        if command.startswith(prefix):
+            return command.removeprefix(prefix).strip()
+    return None
+
+
+def auth_type_for_runtime_connector(connector_name: str) -> str:
+    if connector_name in {"github", "calendar"}:
+        return "oauth"
+    if connector_name == "web_search":
+        return "api_key"
+    return "manual"
+
+
 def directed_conversation_prompt(
     directive: ConversationDirective,
     intent_lines: list[str],
@@ -747,6 +959,8 @@ def directed_conversation_prompt(
             "Server intent analysis:",
             *intent_lines,
             "Write one short Blob reply. Stay under 18 words. No lists. No generic closing question.",
+            "Make it freshly worded for this turn. Do not copy examples, fallback lines, or prior replies.",
+            "Keep Blob distinct: compact, useful, warm, and a little odd around the edges.",
         ]
     )
 
@@ -1094,6 +1308,46 @@ def guard_product_boundary_speech(speech: str, user_text: str) -> str:
         "Blob can connect tools through server connectors. This one is not set "
         "up yet. First we need docs, scopes, and approval rules."
     )
+
+
+def guard_generic_dead_end_speech(
+    speech: str,
+    *,
+    user_text: str,
+    history: list[ConversationMessage],
+) -> str:
+    if not is_generic_dead_end_speech(speech):
+        return speech
+
+    return best_effort_response(user_text, history=history)
+
+
+def is_generic_dead_end_speech(speech: str) -> bool:
+    normalized = " ".join(speech.lower().split())
+    if not normalized:
+        return True
+
+    dead_end_markers = (
+        "i am not sure yet, but i can work with that",
+        "i'm not sure yet, but i can work with that",
+        "give me one more detail",
+        "tell me what outcome you want",
+        "help shape it",
+        "can you provide more details",
+        "could you provide more details",
+        "can you tell me more",
+        "could you tell me more",
+        "please clarify",
+        "need more information",
+        "i need more information",
+        "not enough context",
+        "tiny input",
+        "whole instruction",
+        "as a nudge",
+        "my best guess",
+        "provide more context",
+    )
+    return any(marker in normalized for marker in dead_end_markers)
 
 
 def mentions_connector_or_work_tool(normalized_text: str) -> bool:

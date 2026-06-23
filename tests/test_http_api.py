@@ -1,9 +1,22 @@
 import unittest
 import importlib.util
+import sqlite3
 
 from server.assistant_api.app import create_app
 from server.assistant_api.http import create_fastapi_app
 from server.assistant_api.runtime import AssistantRuntime
+from server.connectors.services import (
+    ServiceAction,
+    ServiceRegistry,
+    ServiceRequest,
+    ServiceResult,
+)
+from server.storage import (
+    ConnectorRepository,
+    UserRecord,
+    UserRepository,
+    initialize_database,
+)
 
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "FastAPI is optional")
@@ -26,12 +39,73 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(payload["events"][0]["type"], "session.created")
         self.assertEqual(payload["events"][0]["payload"]["mic_open"], False)
 
+    def test_connector_routes_read_and_update_stored_connection_status(self) -> None:
+        runtime, connection = runtime_with_connector_repository()
+        self.addCleanup(connection.close)
+        app = create_fastapi_app(create_app(runtime=runtime))
+
+        list_route = route_endpoint(app, "/v1/connectors")
+        connect_route = route_endpoint(app, "/v1/connectors/{connector_name}/connect")
+        disconnect_route = route_endpoint(
+            app,
+            "/v1/connectors/{connector_name}/disconnect",
+        )
+
+        before = list_route()
+        connected = connect_route("web_search")
+        after_connect = list_route()
+        disconnected = disconnect_route("web_search")
+        after_disconnect = list_route()
+
+        self.assertEqual(before["connectors"][0]["status"], "not_connected")
+        self.assertEqual(connected["status"], "connected")
+        self.assertEqual(connected["response"]["face_state"], "done")
+        self.assertEqual(after_connect["connectors"][0]["status"], "connected")
+        self.assertEqual(disconnected["status"], "not_connected")
+        self.assertEqual(after_disconnect["connectors"][0]["status"], "not_connected")
+
 
 def route_endpoint(app, path):  # type: ignore[no-untyped-def]
     for route in app.routes:
         if getattr(route, "path", None) == path:
             return route.endpoint
     raise AssertionError(f"No route registered for {path}")
+
+
+def runtime_with_connector_repository() -> tuple[AssistantRuntime, sqlite3.Connection]:
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_database(connection)
+
+    UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+    connector_repository = ConnectorRepository(connection)
+
+    registry = ServiceRegistry()
+    registry.register(FakeSearchConnector())
+    connector_repository.seed_from_registry(registry)
+
+    return (
+        AssistantRuntime(
+            service_registry=registry,
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        ),
+        connection,
+    )
+
+
+class FakeSearchConnector:
+    name = "web_search"
+    actions = (
+        ServiceAction(
+            "search_pages",
+            "Search pages.",
+        ),
+    )
+
+    def run(self, request: ServiceRequest) -> ServiceResult:
+        return ServiceResult("ok")
 
 
 if __name__ == "__main__":

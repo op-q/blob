@@ -60,6 +60,7 @@ infra/             Future deployment and observability
 native/            Future Rust/native modules only when justified
 tests/             Unit tests for current behavior
 supabase/          Supabase config, migrations, and seed data
+saves/             Lightweight save/history files for continuity across work
 ```
 
 There is no legacy `assistant_backend/` package. `server/` is the canonical code
@@ -81,10 +82,15 @@ home.
   approval rules.
 - `docs/product/projects-and-tasks.md`: projects, queued tasks, scheduled tasks,
   and standalone routines.
+- `docs/product/blob-v1-goals.md`: current V1 target and small goals.
+- `docs/product/roadmap.md`: narrative roadmap, phase order, and V1 definition of done.
 - `docs/product/discussion-behavior.md`: rules for always answering, connector
   awareness, and personality talk.
 - `docs/README.md`: where documentation belongs.
 - `docs/CODEX_COMMANDS.md`: short commands for common validation and setup.
+- `saves/blob-version-history.md`: cross-agent handoff save for Codex, Claude,
+  and future agents; includes current save, message-level work history, small
+  goals, and V1 continuity notes.
 - `docs/dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
 - `apps/web/README.md`: web SPA setup and account/product surface rules.
 - `apps/web/pnpm-workspace.yaml`: pnpm v11 settings for the web app, including
@@ -217,6 +223,9 @@ Keep personality grounded:
 - Add tests for behavior changes.
 - Keep docs in sync with architecture changes.
 - Update `docs/checklist.md` when work adds or completes a checkpoint.
+- Update `saves/blob-version-history.md` after meaningful work sessions so
+  Codex, Claude, or future agents can recover the current save, message-level
+  work history, small goals, and V1 direction when tokens run out.
 - Keep Supabase migrations and local storage schema conceptually aligned until
   SQLite is removed.
 - Add or update a service doc before enabling a real external connector.
@@ -287,12 +296,17 @@ python3 -m server.assistant_api
 Useful terminal commands after waking with `blob`:
 
 ```text
-connectors
-components
-connector calendar
-connector files
-connector github
-connector notes
+/mode
+/status
+/connectors
+/components
+/connector calendar
+/connector files
+/connector github
+/connector notes
+/connector status
+/connect connector web_search
+/disconnect connector web_search
 memory
 memory search <words>
 forget memory <words>
@@ -301,7 +315,6 @@ notes
 notes create <title>: <body>
 notes search <words>
 notes append <note id or words>: <body>
-status
 sleep
 quit
 ```

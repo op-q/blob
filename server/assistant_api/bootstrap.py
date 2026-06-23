@@ -4,9 +4,12 @@ import os
 
 from server.auth.services import EmailOtpAuthService
 from server.auth.supabase import SupabaseAuthClient, SupabaseTerminalAuthService
+from server.connectors.builtin import default_connectors
+from server.connectors.services import ServiceRegistry
 from server.reasoning.ollama_provider import OllamaReasoningProvider
 from server.reasoning.openai_provider import OpenAIResponsesProvider
 from server.storage import (
+    ConnectorRepository,
     MemoryRepository,
     UserRecord,
     UserRepository,
@@ -23,23 +26,42 @@ def build_runtime_from_environment() -> AssistantRuntime:
         OllamaReasoningProvider.from_environment()
         or OpenAIResponsesProvider.from_environment()
     )
-    memory_repository, memory_user_id = build_memory_store_from_environment()
+    (
+        memory_repository,
+        memory_user_id,
+        connector_repository,
+        connector_user_id,
+    ) = build_local_repositories_from_environment()
     if reasoning_provider is None:
         return AssistantRuntime(
             memory_repository=memory_repository,
             memory_user_id=memory_user_id,
+            connector_repository=connector_repository,
+            connector_user_id=connector_user_id,
         )
 
     return AssistantRuntime(
         reasoning_provider=reasoning_provider,
         memory_repository=memory_repository,
         memory_user_id=memory_user_id,
+        connector_repository=connector_repository,
+        connector_user_id=connector_user_id,
     )
 
 
 def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str | None]:
+    memory_repository, memory_user_id, _, _ = build_local_repositories_from_environment()
+    return memory_repository, memory_user_id
+
+
+def build_local_repositories_from_environment() -> tuple[
+    MemoryRepository | None,
+    str | None,
+    ConnectorRepository | None,
+    str | None,
+]:
     if os.environ.get("ASSISTANT_DISABLE_MEMORY", "").lower() in {"1", "true", "yes"}:
-        return None, None
+        return None, None, None, None
 
     connection = connect()
     initialize_database(connection)
@@ -50,7 +72,12 @@ def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str 
             display_name=os.environ.get("ASSISTANT_LOCAL_DISPLAY_NAME", "Local Terminal"),
         )
     )
-    return MemoryRepository(connection), user_id
+    connector_repository = ConnectorRepository(connection)
+    registry = ServiceRegistry()
+    for connector in default_connectors():
+        registry.register(connector)
+    connector_repository.seed_from_registry(registry)
+    return MemoryRepository(connection), user_id, connector_repository, user_id
 
 
 def build_auth_service_from_environment() -> EmailOtpAuthService | None:

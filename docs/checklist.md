@@ -3,6 +3,9 @@
 This is the living checklist for Blob. Keep it practical: small checkpoints,
 clear done criteria, and server-first behavior over roadmap theater.
 
+For the phase narrative and definition of done, read
+`docs/product/roadmap.md`. This file is the tactical checklist.
+
 Use it like this:
 
 - Check items off with `[x]` when done.
@@ -21,8 +24,8 @@ which brain is active.
 - [x] Add structured personality docs and prompt rules.
 - [x] Add a reasoning adapter boundary in `server/reasoning/`.
 - [x] Add FastAPI health, session creation, and live WebSocket endpoints.
-- [x] Add a terminal `mode` command that explains provider routing.
-- [x] Make terminal `status` show face state plus the active brain.
+- [x] Add a terminal `/mode` command that explains provider routing.
+- [x] Make terminal `/status` show face state plus the active brain.
 - [x] Document offline, OpenAI hosted, and Ollama modes in `README.md`.
 - [x] Define the zero-key local server path and optional-key policy.
 - [x] Add a server doctor command for local DB, optional keys, and Supabase push readiness.
@@ -38,6 +41,8 @@ which brain is active.
   server-only Supabase Admin route.
 - [x] Add Framer Motion transitions for email, code, and signed-in account shifts.
 - [x] Add Ponchii-style service-doc rules and first service docs.
+- [x] Add Blob V1 goals and a lightweight Codex-to-Claude handoff save file for
+  continuity.
 - [x] Fall back to offline reasoning when hosted/local model output is unusable.
 - [ ] Add request timeout handling with a friendly server-owned response.
 - [ ] Add OpenAI provider HTTP failure tests.
@@ -135,7 +140,10 @@ Goal: add more useful tools without letting model text bypass policy.
 - [x] Add a policy gate before connector actions currently executed by runtime.
 - [ ] Add activity events for connector reads and writes.
 - [ ] Add approval request objects for connector writes.
-- [ ] Store connector connection status in the DB during terminal/API flows.
+- [x] Store connector connection status in the DB during terminal/API flows.
+- [x] Add explicit terminal/API connect and disconnect handlers backed by stored
+  connector connection status.
+- [x] Add API connector status, connect, and disconnect routes.
 - [ ] Wire the web connector status row to DB-backed connection status and disconnect-all.
 - [ ] Build Calendar as the second real connector after Notes.
 
@@ -153,6 +161,9 @@ wrapper around them.
 
 ## Standing Hygiene
 
+- [ ] Keep `saves/blob-version-history.md` updated after meaningful work sessions
+  so Codex-to-Claude handoff stays cheap.
+- [ ] Keep `docs/product/blob-v1-goals.md` aligned with roadmap changes.
 - [ ] Keep `AGENTS.md` updated when architecture or commands change.
 - [ ] Keep `README.md` focused on running and understanding the project.
 - [ ] Keep personality decisions in `docs/personality/blob.md`.

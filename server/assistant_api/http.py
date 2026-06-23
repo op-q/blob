@@ -45,6 +45,36 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             "events": events_to_dicts(session.opening_events()),
         }
 
+    @fastapi_app.get("/v1/connectors")
+    def list_connectors() -> dict[str, object]:
+        return {
+            "connectors": application.runtime.connector_statuses(),
+        }
+
+    @fastapi_app.post("/v1/connectors/{connector_name}/connect")
+    def connect_connector(connector_name: str) -> dict[str, object]:
+        response = application.runtime.respond_to_connector_connection_change(
+            connector_name,
+            status="connected",
+        )
+        return {
+            "connector": connector_name,
+            "status": application.runtime.connector_status_for(connector_name),
+            "response": assistant_response_to_dict(response),
+        }
+
+    @fastapi_app.post("/v1/connectors/{connector_name}/disconnect")
+    def disconnect_connector(connector_name: str) -> dict[str, object]:
+        response = application.runtime.respond_to_connector_connection_change(
+            connector_name,
+            status="not_connected",
+        )
+        return {
+            "connector": connector_name,
+            "status": application.runtime.connector_status_for(connector_name),
+            "response": assistant_response_to_dict(response),
+        }
+
     @fastapi_app.websocket("/v1/sessions/{session_id}/stream")
     async def live_session_stream(websocket: WebSocket, session_id: str) -> None:
         session = application.live_sessions.get(session_id)
@@ -102,6 +132,16 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
 
 def events_to_dicts(events: list[LiveServerEvent]) -> list[dict[str, object]]:
     return [event.to_dict() for event in events]
+
+
+def assistant_response_to_dict(response: Any) -> dict[str, object]:
+    return {
+        "face_state": response.face_state.value,
+        "caption": response.caption,
+        "speech": response.speech,
+        "user_id": response.user_id,
+        "session_id": response.session_id,
+    }
 
 
 def main() -> None:
