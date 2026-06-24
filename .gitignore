@@ -2,6 +2,8 @@
 .expo
 .next
 .turbo
+.build/*
+!.build/.gitkeep
 dist
 node_modules
 apps/mobile/package-lock.json
@@ -12,7 +14,9 @@ coverage
 .env
 .env.*
 !.env.example
+!.env.supabase.example
 data/*.sqlite3
 __pycache__
 .pytest_cache
 .venv
+*.egg-info

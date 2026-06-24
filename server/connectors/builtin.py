@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .calendar import GoogleCalendarConnector
 from .notes import NotesConnector, NotesStore
 from .services import ServiceAction, ServiceConnector, ServiceRequest, ServiceResult
 from .web_search import BraveSearchConnector
@@ -23,20 +24,7 @@ def default_connectors(
     notes_store: NotesStore | None = None,
 ) -> tuple[ServiceConnector, ...]:
     return (
-        StaticConnector(
-            name="calendar",
-            actions=(
-                ServiceAction(
-                    name="list_events",
-                    description="Read upcoming calendar events.",
-                ),
-                ServiceAction(
-                    name="create_event",
-                    description="Create a new calendar event.",
-                    requires_approval=True,
-                ),
-            ),
-        ),
+        GoogleCalendarConnector(),
         StaticConnector(
             name="files",
             actions=(

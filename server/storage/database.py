@@ -22,6 +22,12 @@ SCHEMA_STATEMENTS = (
         description TEXT NOT NULL,
         auth_type TEXT NOT NULL DEFAULT 'manual',
         status TEXT NOT NULL DEFAULT 'available',
+        status_message TEXT NOT NULL DEFAULT '',
+        source_type TEXT NOT NULL DEFAULT 'built_in',
+        source_locator TEXT NOT NULL DEFAULT '',
+        verification_status TEXT NOT NULL DEFAULT 'trusted',
+        verification_message TEXT NOT NULL DEFAULT '',
+        metadata_json TEXT NOT NULL DEFAULT '{}',
         icon TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -33,6 +39,8 @@ SCHEMA_STATEMENTS = (
         name TEXT NOT NULL,
         description TEXT NOT NULL,
         requires_approval INTEGER NOT NULL DEFAULT 0,
+        input_schema_json TEXT NOT NULL DEFAULT '{}',
+        risk_level TEXT NOT NULL DEFAULT 'read',
         PRIMARY KEY (connector_name, name),
         FOREIGN KEY (connector_name)
             REFERENCES connector_definitions (name)
@@ -146,3 +154,70 @@ def initialize_database(connection: sqlite3.Connection) -> None:
     with connection:
         for statement in SCHEMA_STATEMENTS:
             connection.execute(statement)
+        ensure_column(
+            connection,
+            table_name="connector_definitions",
+            column_name="status_message",
+            definition="TEXT NOT NULL DEFAULT ''",
+        )
+        ensure_column(
+            connection,
+            table_name="connector_definitions",
+            column_name="source_type",
+            definition="TEXT NOT NULL DEFAULT 'built_in'",
+        )
+        ensure_column(
+            connection,
+            table_name="connector_definitions",
+            column_name="source_locator",
+            definition="TEXT NOT NULL DEFAULT ''",
+        )
+        ensure_column(
+            connection,
+            table_name="connector_definitions",
+            column_name="verification_status",
+            definition="TEXT NOT NULL DEFAULT 'trusted'",
+        )
+        ensure_column(
+            connection,
+            table_name="connector_definitions",
+            column_name="verification_message",
+            definition="TEXT NOT NULL DEFAULT ''",
+        )
+        ensure_column(
+            connection,
+            table_name="connector_definitions",
+            column_name="metadata_json",
+            definition="TEXT NOT NULL DEFAULT '{}'",
+        )
+        ensure_column(
+            connection,
+            table_name="connector_actions",
+            column_name="input_schema_json",
+            definition="TEXT NOT NULL DEFAULT '{}'",
+        )
+        ensure_column(
+            connection,
+            table_name="connector_actions",
+            column_name="risk_level",
+            definition="TEXT NOT NULL DEFAULT 'read'",
+        )
+
+
+def ensure_column(
+    connection: sqlite3.Connection,
+    *,
+    table_name: str,
+    column_name: str,
+    definition: str,
+) -> None:
+    columns = {
+        row["name"] if isinstance(row, sqlite3.Row) else row[1]
+        for row in connection.execute(f"PRAGMA table_info({table_name})").fetchall()
+    }
+    if column_name in columns:
+        return
+
+    connection.execute(
+        f"ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}"
+    )

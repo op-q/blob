@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import uuid4
 
-from .services import ServiceAction, ServiceRequest, ServiceResult
+from .services import ServiceAction, ServiceRequest, ServiceResult, ServiceResultStatus
 
 
 @dataclass(frozen=True)
@@ -182,6 +182,7 @@ class NotesConnector:
         return ServiceResult(
             summary=f"notes.{request.action_name} is not implemented.",
             data={"error": "unknown_action"},
+            status=ServiceResultStatus.UNSUPPORTED_ACTION,
         )
 
 
@@ -203,7 +204,11 @@ def notes_result(summary: str, notes: list[NoteRecord]) -> ServiceResult:
 
 
 def missing_note_input(summary: str) -> ServiceResult:
-    return ServiceResult(summary=summary, data={"error": "missing_input"})
+    return ServiceResult(
+        summary=summary,
+        data={"error": "missing_input"},
+        status=ServiceResultStatus.MISSING_INPUT,
+    )
 
 
 def format_note_count(prefix: str, notes: list[NoteRecord]) -> str:

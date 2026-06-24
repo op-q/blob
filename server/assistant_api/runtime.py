@@ -3,7 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 
-from server.storage.repositories import ConnectorRepository, MemoryRepository
+from server.storage.repositories import (
+    ConnectorDefinitionRecord,
+    ConnectorRepository,
+    MemoryRepository,
+)
 from server.reasoning.models import (
     ConversationMessage,
     MessageRole,
@@ -15,6 +19,7 @@ from server.reasoning.models import (
 )
 from server.connectors.builtin import default_connectors
 from server.connectors.execution import (
+    ApprovalRequest,
     ConnectorExecution,
     ConnectorExecutionStatus,
     ConnectorExecutor,
@@ -22,11 +27,15 @@ from server.connectors.execution import (
 )
 from server.connectors.policy import (
     ConnectorAdmissionDecision,
+    ConnectorAdmissionRequest,
     ConnectorAdmissionStatus,
     evaluate_connector_candidate,
     parse_connector_candidate,
+    validate_docs_url,
 )
 from server.connectors.services import (
+    ServiceAction,
+    ServiceActivityEvent,
     ServiceConnector,
     ServiceRegistry,
     ServiceRequest,
@@ -85,6 +94,8 @@ class AssistantRuntime:
     memory_book: MemoryBook = field(default_factory=MemoryBook)
     reply_cache: dict[str, list[CachedReply]] = field(default_factory=dict)
     seen_speech_counts: dict[str, int] = field(default_factory=dict)
+    pending_approvals: dict[str, ServiceRequest] = field(default_factory=dict)
+    activity_events: list[ServiceActivityEvent] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.memory_repository is not None and self.memory_user_id is not None:
@@ -420,6 +431,21 @@ class AssistantRuntime:
         if notes_request is not None:
             return self.respond_with_notes(notes_request)
 
+        approval_response = self.respond_to_approval_command(text, command)
+        if approval_response is not None:
+            return approval_response
+
+        if command in {"/activity", "/connector activity", "/activity log"}:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Activity",
+                speech=format_activity_events(self.activity_events),
+            )
+
+        calendar_request = parse_calendar_command(text, command)
+        if calendar_request is not None:
+            return self.respond_with_calendar(calendar_request)
+
         if command in {"/components", "/component list", "/list components"}:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
@@ -480,13 +506,16 @@ class AssistantRuntime:
         for prefix in admission_prefixes:
             if command.startswith(prefix):
                 raw_candidate = text[len(prefix) :].strip()
-                decision = evaluate_connector_candidate(
-                    parse_connector_candidate(raw_candidate)
-                )
+                candidate = parse_connector_candidate(raw_candidate)
+                decision = evaluate_connector_candidate(candidate)
+                proposal = self.persist_connector_admission(candidate, decision)
+                speech = format_connector_admission(decision)
+                if proposal is not None:
+                    speech = f"{speech}\n\nSaved connector: {proposal.name} ({proposal.status})"
                 return AssistantResponse(
                     face_state=face_state_for_admission(decision),
                     caption=caption_for_admission(decision),
-                    speech=format_connector_admission(decision),
+                    speech=speech,
                 )
 
         web_search_query = parse_web_search_command(text, command)
@@ -509,10 +538,7 @@ class AssistantRuntime:
                 speech="Search needs words.",
             )
 
-        execution = ConnectorExecutor(
-            self.service_registry,
-            connected_services=self.current_connected_services(),
-        ).execute(
+        execution = self.execute_connector(
             ServiceRequest(
                 service_name="web_search",
                 action_name="search_pages",
@@ -532,10 +558,7 @@ class AssistantRuntime:
         )
 
     def respond_with_notes(self, request: ServiceRequest) -> AssistantResponse:
-        execution = ConnectorExecutor(
-            self.service_registry,
-            connected_services=self.current_connected_services(),
-        ).execute(request)
+        execution = self.execute_connector(request)
         if execution.result is None:
             return response_for_connector_execution(execution, caption="Notes")
 
@@ -543,6 +566,128 @@ class AssistantRuntime:
             face_state=face_state_for_note_result(execution.result),
             caption="Notes",
             speech=format_notes_result(execution.result),
+        )
+
+    def respond_with_calendar(self, request: ServiceRequest) -> AssistantResponse:
+        execution = self.execute_connector(request)
+        if execution.approval_request is not None:
+            self.pending_approvals[execution.approval_request.id] = request
+            return response_for_connector_execution(execution, caption="Calendar")
+
+        if execution.result is None:
+            return response_for_connector_execution(execution, caption="Calendar")
+
+        return AssistantResponse(
+            face_state=face_state_for_service_result(execution.result),
+            caption="Calendar",
+            speech=format_calendar_result(execution.result),
+        )
+
+    def execute_connector(self, request: ServiceRequest) -> ConnectorExecution:
+        execution = ConnectorExecutor(
+            self.service_registry,
+            connected_services=self.current_connected_services(),
+        ).execute(request)
+        if execution.activity_event is not None:
+            self.activity_events.append(execution.activity_event)
+            del self.activity_events[:-50]
+        return execution
+
+    def persist_connector_admission(
+        self,
+        candidate: ConnectorAdmissionRequest,
+        decision: ConnectorAdmissionDecision,
+    ) -> ConnectorDefinitionRecord | None:
+        if (
+            self.connector_repository is None
+            or not should_persist_connector_candidate(candidate)
+        ):
+            return None
+
+        source_name = normalize_connector_source_name(candidate.name)
+        lifecycle_status = connector_lifecycle_status(decision)
+        status_message = connector_status_message(decision)
+        display_name = f"{candidate.name.strip().title()} Connector"
+        self.connector_repository.upsert_definition(
+            ConnectorDefinitionRecord(
+                name=source_name,
+                display_name=display_name,
+                description=candidate.description or f"Connect and use {candidate.name.strip()}.",
+                auth_type=candidate.auth_method or "unknown",
+                status=lifecycle_status,
+                status_message=status_message,
+                source_type=source_type_for_candidate(candidate),
+                source_locator=candidate.docs_url or "",
+                verification_status=verification_status_for_admission(decision),
+                verification_message=status_message,
+                icon=source_name,
+            ),
+            tuple(
+                ServiceAction(
+                    name=action,
+                    description=f"{display_name} action: {action}.",
+                    requires_approval=action_requires_approval(action),
+                )
+                for action in candidate.actions
+            ),
+        )
+
+        return next(
+            (
+                definition
+                for definition in self.connector_repository.list_definitions()
+                if definition.name == source_name
+            ),
+            None,
+        )
+
+    def respond_to_approval_command(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if command in {"/approvals", "/pending approvals"}:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Approvals",
+                speech=format_pending_approvals(self.pending_approvals),
+            )
+
+        prefixes = ("/approve ", "approve ")
+        approval_id = None
+        for prefix in prefixes:
+            if command.startswith(prefix):
+                approval_id = text[len(prefix) :].strip()
+                break
+
+        if approval_id is None:
+            return None
+
+        request = self.pending_approvals.pop(approval_id, None)
+        if request is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Approval missing",
+                speech=f'No pending approval matched "{approval_id}".',
+            )
+
+        approved_request = ServiceRequest(
+            service_name=request.service_name,
+            action_name=request.action_name,
+            parameters=request.parameters,
+            approved=True,
+        )
+        if request.service_name == "calendar":
+            return self.respond_with_calendar(approved_request)
+
+        execution = self.execute_connector(approved_request)
+        if execution.result is None:
+            return response_for_connector_execution(execution, caption="Approval")
+
+        return AssistantResponse(
+            face_state=face_state_for_service_result(execution.result),
+            caption="Approved",
+            speech=execution.result.summary,
         )
 
     def respond_with_connector(self, connector_name: str) -> AssistantResponse:
@@ -913,6 +1058,32 @@ def format_connector_statuses(statuses: list[dict[str, object]]) -> str:
     return "\n".join(lines)
 
 
+def format_pending_approvals(approvals: dict[str, ServiceRequest]) -> str:
+    if not approvals:
+        return "No pending approvals."
+
+    lines = ["Pending approvals:"]
+    for approval_id, request in approvals.items():
+        lines.append(
+            f"- {approval_id}: {request.service_name}.{request.action_name} "
+            f"{request.parameters}"
+        )
+    return "\n".join(lines)
+
+
+def format_activity_events(events: list[ServiceActivityEvent]) -> str:
+    if not events:
+        return "No connector activity yet."
+
+    lines = ["Recent connector activity:"]
+    for event in events[-10:]:
+        lines.append(
+            f"- {event.service_name}.{event.action_name}: "
+            f"{event.status} - {event.summary}"
+        )
+    return "\n".join(lines)
+
+
 def connector_command_help() -> str:
     return "\n".join(
         [
@@ -1050,6 +1221,96 @@ def parse_notes_command(text: str, command: str) -> ServiceRequest | None:
     return None
 
 
+def parse_calendar_command(text: str, command: str) -> ServiceRequest | None:
+    if command in {"calendar", "calendar list", "/calendar", "/calendar list"}:
+        return ServiceRequest(service_name="calendar", action_name="list_events")
+
+    prefix = ""
+    if command.startswith("calendar "):
+        prefix = "calendar "
+    elif command.startswith("/calendar "):
+        prefix = "/calendar "
+    else:
+        return None
+
+    raw = text[len(prefix) :].strip()
+    raw_command = raw.lower()
+
+    if raw_command == "list":
+        return ServiceRequest(service_name="calendar", action_name="list_events")
+
+    if raw_command == "add" or raw_command.startswith("add "):
+        payload = raw[len("add") :].strip()
+        parameters = parse_calendar_event_payload(payload)
+        return ServiceRequest(
+            service_name="calendar",
+            action_name="create_event",
+            parameters=parameters,
+        )
+
+    if raw_command == "delete" or raw_command.startswith("delete "):
+        event_id = raw[len("delete") :].strip()
+        return ServiceRequest(
+            service_name="calendar",
+            action_name="delete_event",
+            parameters={"event_id": event_id},
+        )
+
+    if raw_command == "update" or raw_command.startswith("update "):
+        payload = raw[len("update") :].strip()
+        event_id, event_payload = split_calendar_update_payload(payload)
+        parameters = parse_calendar_event_payload(event_payload)
+        parameters["event_id"] = event_id
+        return ServiceRequest(
+            service_name="calendar",
+            action_name="update_event",
+            parameters=parameters,
+        )
+
+    return None
+
+
+def split_calendar_update_payload(payload: str) -> tuple[str, str]:
+    if ":" in payload:
+        event_id, event_payload = payload.split(":", maxsplit=1)
+        return event_id.strip(), event_payload.strip()
+
+    parts = payload.split(maxsplit=1)
+    if len(parts) == 2:
+        return parts[0].strip(), parts[1].strip()
+    return payload.strip(), ""
+
+
+def parse_calendar_event_payload(payload: str) -> dict[str, object]:
+    title_part = payload
+    start = ""
+    end = ""
+    if " from " in payload.lower() and " to " in payload.lower():
+        before_from, after_from = split_on_lower(payload, " from ")
+        start_part, end_part = split_on_lower(after_from, " to ")
+        title_part = before_from
+        start = start_part.strip()
+        end = end_part.strip()
+    elif " at " in payload.lower():
+        before_at, after_at = split_on_lower(payload, " at ")
+        title_part = before_at
+        start = after_at.strip()
+
+    parameters: dict[str, object] = {"summary": title_part.strip()}
+    if start:
+        parameters["start"] = start
+    if end:
+        parameters["end"] = end
+    return parameters
+
+
+def split_on_lower(value: str, separator: str) -> tuple[str, str]:
+    index = value.lower().find(separator)
+    if index < 0:
+        return value, ""
+    return value[:index], value[index + len(separator) :]
+
+
 def split_note_command_payload(payload: str) -> tuple[str, str]:
     if ":" in payload:
         left, right = payload.split(":", maxsplit=1)
@@ -1083,6 +1344,12 @@ def response_for_connector_execution(
 ) -> AssistantResponse:
     decision = execution.decision
     if decision.status == ConnectorExecutionStatus.APPROVAL_REQUIRED:
+        if execution.approval_request is not None:
+            return AssistantResponse(
+                face_state=FaceState.WAITING_FOR_APPROVAL,
+                caption="Approval needed",
+                speech=format_approval_request(execution.approval_request),
+            )
         return AssistantResponse(
             face_state=FaceState.CONCERNED,
             caption="Approval needed",
@@ -1216,6 +1483,40 @@ def format_web_search_result(result: ServiceResult) -> str:
     return "\n".join(lines)
 
 
+def format_calendar_result(result: ServiceResult) -> str:
+    if result.data.get("error") or result.data.get("configured") is False:
+        return result.summary
+
+    raw_events = result.data.get("events")
+    if isinstance(raw_events, list):
+        if not raw_events:
+            return result.summary
+
+        lines = [result.summary]
+        for raw_event in raw_events[:10]:
+            if not isinstance(raw_event, dict):
+                continue
+            event_id = str(raw_event.get("id") or "").strip()
+            summary = str(raw_event.get("summary") or "").strip()
+            start = str(raw_event.get("start") or "").strip()
+            label = summary or event_id
+            if start:
+                label = f"{label} @ {start}"
+            if event_id:
+                label = f"{event_id}: {label}"
+            lines.append(f"- {label}")
+        return "\n".join(lines)
+
+    raw_event = result.data.get("event")
+    if isinstance(raw_event, dict):
+        event_id = str(raw_event.get("id") or "").strip()
+        summary = str(raw_event.get("summary") or "").strip()
+        if event_id and summary:
+            return f'{result.summary}\n- {event_id}: {summary}'
+
+    return result.summary
+
+
 def format_notes_result(result: ServiceResult) -> str:
     raw_notes = result.data.get("notes")
     if not isinstance(raw_notes, list) or not raw_notes:
@@ -1230,6 +1531,18 @@ def format_notes_result(result: ServiceResult) -> str:
             lines.append(f"- {summary}")
 
     return "\n".join(lines)
+
+
+def format_approval_request(approval: ApprovalRequest) -> str:
+    return "\n".join(
+        [
+            "Approval needed before I touch the connector.",
+            f"id: {approval.id}",
+            f"action: {approval.service_name}.{approval.action_name}",
+            f"parameters: {approval.parameters}",
+            f"approve: /approve {approval.id}",
+        ]
+    )
 
 
 def guard_unsupported_tool_claim(speech: str) -> str:
@@ -1403,3 +1716,68 @@ def format_connector_admission(decision: ConnectorAdmissionDecision) -> str:
         lines.extend(f"- {note}" for note in decision.action_notes)
 
     return "\n".join(lines)
+
+
+def normalize_connector_source_name(name: str) -> str:
+    normalized = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_")
+    return normalized or "unnamed_connector"
+
+
+def should_persist_connector_candidate(candidate: ConnectorAdmissionRequest) -> bool:
+    if not candidate.name.strip() or not candidate.docs_url:
+        return False
+
+    return not validate_docs_url(candidate.name, candidate.docs_url)
+
+
+def connector_lifecycle_status(decision: ConnectorAdmissionDecision) -> str:
+    if decision.status == ConnectorAdmissionStatus.GREENLIT:
+        return "accepted"
+    if decision.status == ConnectorAdmissionStatus.BLOCKED:
+        return "rejected"
+    return "pending"
+
+
+def verification_status_for_admission(decision: ConnectorAdmissionDecision) -> str:
+    if decision.status == ConnectorAdmissionStatus.GREENLIT:
+        return "passed"
+    if decision.status == ConnectorAdmissionStatus.BLOCKED:
+        return "failed"
+    return "unverified"
+
+
+def connector_status_message(decision: ConnectorAdmissionDecision) -> str:
+    details = decision.reasons or decision.requirements or (decision.title,)
+    return " ".join(details)
+
+
+def action_requires_approval(action_name: str) -> bool:
+    normalized = action_name.lower().replace("_", " ")
+    write_markers = (
+        "assign",
+        "change",
+        "comment",
+        "create",
+        "delete",
+        "deploy",
+        "insert",
+        "invite",
+        "merge",
+        "message",
+        "overwrite",
+        "post",
+        "publish",
+        "send",
+        "update",
+        "write",
+    )
+    return any(marker in normalized for marker in write_markers)
+
+
+def source_type_for_candidate(candidate: ConnectorAdmissionRequest) -> str:
+    docs_url = (candidate.docs_url or "").lower()
+    if "mcp" in docs_url:
+        return "mcp"
+    if "openapi" in docs_url or "discovery" in docs_url:
+        return "openapi"
+    return "discovery"

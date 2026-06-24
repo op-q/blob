@@ -1,3 +1,0 @@
-[console_scripts]
-assistant-api = server.assistant_api.http:main
-assistant-server = server.assistant_api.terminal:main

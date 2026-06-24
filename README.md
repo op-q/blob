@@ -122,11 +122,12 @@ python3 -m server.storage
 Supabase migrations live in `supabase/migrations/`; use `supabase db reset`
 when working with the Supabase CLI.
 
-To push migrations to a hosted project, fill `.env.supabase` with
-`SUPABASE_PROJECT_REF`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, and
-`DATABASE_URL`, then run:
+To push migrations to a hosted project, copy `.env.supabase.example` to
+`.env.supabase` in the repository root, fill `SUPABASE_PROJECT_REF`,
+`SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, and `DATABASE_URL`, then run:
 
 ```bash
+cp .env.supabase.example .env.supabase
 set -a
 . ./.env.supabase
 set +a
@@ -221,6 +222,16 @@ ollama serve
 ollama pull llama3.2:3b
 export OLLAMA_MODEL="llama3.2:3b"
 python3 -m server.assistant_api
+```
+
+On this Ubuntu dev machine, Ollama is currently installed user-local and should
+run on CPU until the NVIDIA driver path is fixed:
+
+```bash
+CUDA_VISIBLE_DEVICES=-1 OLLAMA_LLM_LIBRARY=cpu \
+  OLLAMA_HOST=127.0.0.1:11434 \
+  OLLAMA_MODELS=/home/user/.ollama/models \
+  ollama serve
 ```
 
 For shorter or slower local responses, tune:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib import error, request
@@ -84,7 +85,8 @@ class OllamaReasoningProvider(ReasoningProvider):
 
         speech = extract_ollama_message_text(payload)
         return ReasoningResponse(
-            speech=speech or "I am here, but Ollama returned an empty response.",
+            speech=strip_thinking(speech)
+            or "I am here, but Ollama returned an empty response.",
             suggested_face_state=FaceState.SPEAKING,
         )
 
@@ -103,6 +105,7 @@ class OllamaReasoningProvider(ReasoningProvider):
                 "temperature": self.temperature,
             },
             "stream": False,
+            "think": False,
         }
 
 
@@ -123,6 +126,11 @@ def extract_ollama_message_text(payload: dict[str, Any]) -> str:
         return ""
 
     return content.strip()
+
+
+def strip_thinking(content: str) -> str:
+    content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
+    return content
 
 
 def env_int(name: str, default: int) -> int:

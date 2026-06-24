@@ -59,6 +59,32 @@ class ConnectorPolicyTests(unittest.TestCase):
         self.assertEqual(decision.status, ConnectorAdmissionStatus.GREENLIT)
         self.assertEqual(decision.allowed_autonomy, "Level 1: Read")
 
+    def test_placeholder_docs_need_more_information(self) -> None:
+        decision = evaluate_connector_candidate(
+            ConnectorAdmissionRequest(
+                name="calendar",
+                docs_url="https://example.com/fake-calendar-docs",
+                auth_method="oauth",
+                actions=("list_events",),
+            )
+        )
+
+        self.assertEqual(decision.status, ConnectorAdmissionStatus.NEEDS_MORE_INFO)
+        self.assertIn("placeholder", decision.requirements[0])
+
+    def test_mismatched_docs_need_more_information(self) -> None:
+        decision = evaluate_connector_candidate(
+            ConnectorAdmissionRequest(
+                name="calendar",
+                docs_url="https://docs.github.com",
+                auth_method="oauth",
+                actions=("list_events",),
+            )
+        )
+
+        self.assertEqual(decision.status, ConnectorAdmissionStatus.NEEDS_MORE_INFO)
+        self.assertIn("clearly match", decision.requirements[0])
+
     def test_write_actions_require_approval_notes(self) -> None:
         decision = evaluate_connector_candidate(
             ConnectorAdmissionRequest(

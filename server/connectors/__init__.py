@@ -1,7 +1,9 @@
 """External service connector boundary."""
 
 from .builtin import StaticConnector, default_connectors
+from .calendar import CalendarEvent, GoogleCalendarConnector
 from .execution import (
+    ApprovalRequest,
     ConnectorExecution,
     ConnectorExecutionDecision,
     ConnectorExecutionStatus,
@@ -11,29 +13,36 @@ from .execution import (
 from .notes import InMemoryNotesStore, NoteRecord, NotesConnector, NotesStore
 from .services import (
     ServiceAction,
+    ServiceActivityEvent,
     ServiceConnector,
     ServiceRegistry,
     ServiceRequest,
     ServiceResult,
+    ServiceResultStatus,
 )
 from .web_search import BraveSearchConnector, WebSearchResult
 
 __all__ = [
     "BraveSearchConnector",
+    "ApprovalRequest",
+    "CalendarEvent",
     "ConnectorExecution",
     "ConnectorExecutionDecision",
     "ConnectorExecutionStatus",
     "ConnectorExecutor",
     "ConnectorPolicyGate",
+    "GoogleCalendarConnector",
     "InMemoryNotesStore",
     "NoteRecord",
     "NotesConnector",
     "NotesStore",
     "ServiceAction",
+    "ServiceActivityEvent",
     "ServiceConnector",
     "ServiceRegistry",
     "ServiceRequest",
     "ServiceResult",
+    "ServiceResultStatus",
     "StaticConnector",
     "WebSearchResult",
     "default_connectors",

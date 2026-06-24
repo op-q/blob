@@ -46,7 +46,10 @@ which brain is active.
 - [x] Fall back to offline reasoning when hosted/local model output is unusable.
 - [ ] Add request timeout handling with a friendly server-owned response.
 - [ ] Add OpenAI provider HTTP failure tests.
-- [ ] Add provider-selection tests for `OPENAI_API_KEY` and `OLLAMA_MODEL`.
+- [x] Add provider-selection tests for `OPENAI_API_KEY` and `OLLAMA_MODEL`.
+- [x] Install local Ollama on the fresh Ubuntu machine and pull small local
+  models for no-token reasoning work, with `llama3.2:3b` as today's default.
+- [x] Keep Ollama thinking/scratchpad output out of Blob's visible speech.
 - [ ] Add a simple transcript/history view command for local testing.
 - [ ] Install Supabase CLI locally before the first hosted DB push.
 - [ ] Push Supabase migrations and seed changes to the hosted project when ready.
@@ -136,16 +139,47 @@ Goal: add more useful tools without letting model text bypass policy.
 - [x] Add one web account connector status row with a disconnect-all escape hatch.
 - [ ] Define connector permission levels.
 - [ ] Define connector approval requirements.
-- [ ] Add connector execution result types.
+- [x] Add connector execution result types.
 - [x] Add a policy gate before connector actions currently executed by runtime.
-- [ ] Add activity events for connector reads and writes.
-- [ ] Add approval request objects for connector writes.
+- [x] Add activity events for connector reads and writes.
+- [x] Add approval request objects for connector writes.
+- [ ] Persist activity events and approval requests in SQLite/Postgres instead
+  of keeping them only in the active runtime.
+- [ ] Add approval expiration, cancellation, and replay protection.
+- [ ] Encrypt external connector tokens at rest before production OAuth.
+- [ ] Add connector token refresh and revoke paths.
 - [x] Store connector connection status in the DB during terminal/API flows.
 - [x] Add explicit terminal/API connect and disconnect handlers backed by stored
   connector connection status.
 - [x] Add API connector status, connect, and disconnect routes.
 - [ ] Wire the web connector status row to DB-backed connection status and disconnect-all.
-- [ ] Build Calendar as the second real connector after Notes.
+- [x] Add Google Calendar service doc with scopes, actions, approvals, and
+  failure modes.
+- [x] Scaffold Calendar as the second real connector after Notes.
+- [x] Document the dynamic connector runtime direction so Blob does not grow one
+  bespoke backend API per service.
+- [x] Add source/provenance metadata for built-in, MCP, OpenAPI/discovery, and
+  thin-adapter connectors onto the global connector catalog.
+- [x] Add action schema and risk metadata onto the global connector action rows.
+- [x] Store dynamic admission state on the global connector catalog before any
+  dynamic source can run.
+- [x] Dedupe dynamic connector candidates through the global connector catalog.
+- [x] Add accepted, rejected, and pending status messages to global connector
+  definitions and source provenance records.
+- [x] Keep user-specific connector state in `user_connector_connections`, not in
+  the global available connector catalog.
+- [x] Add first-pass realness checks for connector docs URLs before accepting a
+  dynamic connector candidate.
+- [ ] Add a dynamic connector listing command for the global catalog, statuses,
+  source metadata, and action risk/schema metadata.
+- [ ] Add production Google OAuth connect, refresh, and disconnect flow.
+- [x] Add Calendar read command backed by the Google Calendar connector boundary.
+- [x] Add Calendar create/update/delete commands backed by approval requests.
+- [ ] Replace temporary `GOOGLE_CALENDAR_ACCESS_TOKEN` auth with stored connected-account auth.
+- [ ] Rework Calendar onto a dynamic MCP or Google discovery-doc source instead
+  of a permanent service-specific runtime path.
+- [ ] Add Calendar natural-language date parsing with server-owned validation.
+- [ ] Add Calendar conflict checks before approved writes.
 
 ## Milestone 6: ChatGPT / MCP Bridge
 
@@ -155,9 +189,34 @@ wrapper around them.
 - [x] Decide that ChatGPT/MCP is a connector path, not Blob's core brain.
 - [x] Document that models are replaceable reasoning adapters behind server policy.
 - [ ] Define ChatGPT/MCP connector docs, scopes, actions, and approval rules.
-- [ ] Decide whether the first bridge is MCP, CLI, or hosted API.
+- [x] Decide that the first bridge should be dynamic MCP/OpenAPI-style connector
+  ingestion before more hand-written service APIs.
 - [ ] Prevent reasoning output from directly triggering connector execution.
 - [ ] Add audit log objects for future security-sensitive bridge behavior.
+- [ ] Add MCP connector admission rules for local, remote, authenticated, and
+  untrusted servers.
+- [ ] Add MCP tool allowlists and per-tool approval requirements.
+- [ ] Add sandboxing rules for connector-provided code, files, and tool output.
+- [ ] Add connector-result provenance so Blob can cite which MCP/API produced a
+  result.
+
+## Milestone 7: Autonomy + Routines
+
+Goal: make Blob able to keep working over time without silently exceeding user
+permission.
+
+- [ ] Define autonomy modes for discuss, read, draft, approved write, and
+  delegated routine.
+- [ ] Add durable task/routine records with owner, objective, scope, status,
+  schedule, approval policy, and recent run log.
+- [ ] Add a scheduler worker for narrow local routines.
+- [ ] Add budget and rate limits per routine and connector.
+- [ ] Add user-visible "what are you doing / waiting on" activity summaries.
+- [ ] Add stop/pause controls for any autonomous routine.
+- [ ] Add audit retention rules for connector reads, writes, approvals, and
+  routine runs.
+- [ ] Add prompt-injection handling for connector/tool results before MCP or web
+  content can influence actions.
 
 ## Standing Hygiene
 

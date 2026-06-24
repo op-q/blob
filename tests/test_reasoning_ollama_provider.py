@@ -5,6 +5,7 @@ from server.reasoning.models import ConversationMessage, MessageRole, ReasoningR
 from server.reasoning.ollama_provider import (
     OllamaReasoningProvider,
     extract_ollama_message_text,
+    strip_thinking,
 )
 
 
@@ -28,6 +29,7 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertEqual(payload["stream"], False)
         self.assertEqual(payload["options"]["num_predict"], 56)
         self.assertEqual(payload["options"]["temperature"], 0.7)
+        self.assertFalse(payload["think"])
         self.assertEqual(
             payload["messages"],
             [
@@ -61,6 +63,12 @@ class OllamaProviderTests(unittest.TestCase):
                 {"message": {"role": "assistant", "content": "  Hello.  "}}
             ),
             "Hello.",
+        )
+
+    def test_strip_thinking_removes_qwen_think_blocks(self) -> None:
+        self.assertEqual(
+            strip_thinking("<think>private scratchpad</think>\nVisible answer."),
+            "Visible answer.",
         )
 
 

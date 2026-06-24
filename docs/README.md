@@ -16,6 +16,8 @@ current, and tied to server behavior.
 - `dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
 - `checklist.md`: current milestone roadmap and practical next checkpoints.
 - `CODEX_COMMANDS.md`: short commands agents and humans can run.
+- `architecture/dynamic-connectors.md`: dynamic connector runtime rules for
+  MCP, OpenAPI/discovery docs, built-ins, and thin adapters.
 - `product/blob-v1-goals.md`: the current V1 target and small goals.
 - `product/roadmap.md`: narrative roadmap, phase order, and V1 definition of done.
 

@@ -21,6 +21,11 @@ class ConnectorDefinitionRecord:
     description: str
     auth_type: str = "manual"
     status: str = "available"
+    status_message: str = ""
+    source_type: str = "built_in"
+    source_locator: str = ""
+    verification_status: str = "trusted"
+    verification_message: str = ""
     icon: str | None = None
 
 
@@ -106,13 +111,22 @@ class ConnectorRepository:
             self.connection.execute(
                 """
                 INSERT INTO connector_definitions
-                    (name, display_name, description, auth_type, status, icon)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (
+                        name, display_name, description, auth_type, status,
+                        status_message, source_type, source_locator,
+                        verification_status, verification_message, icon
+                    )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
                     auth_type = excluded.auth_type,
                     status = excluded.status,
+                    status_message = excluded.status_message,
+                    source_type = excluded.source_type,
+                    source_locator = excluded.source_locator,
+                    verification_status = excluded.verification_status,
+                    verification_message = excluded.verification_message,
                     icon = excluded.icon,
                     updated_at = CURRENT_TIMESTAMP
                 """,
@@ -122,6 +136,11 @@ class ConnectorRepository:
                     connector.description,
                     connector.auth_type,
                     connector.status,
+                    connector.status_message,
+                    connector.source_type,
+                    connector.source_locator,
+                    connector.verification_status,
+                    connector.verification_message,
                     connector.icon,
                 ),
             )
@@ -132,8 +151,11 @@ class ConnectorRepository:
             self.connection.executemany(
                 """
                 INSERT INTO connector_actions
-                    (connector_name, name, description, requires_approval)
-                VALUES (?, ?, ?, ?)
+                    (
+                        connector_name, name, description, requires_approval,
+                        risk_level
+                    )
+                VALUES (?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -141,6 +163,7 @@ class ConnectorRepository:
                         action.name,
                         action.description,
                         int(action.requires_approval),
+                        risk_level_for_action(action),
                     )
                     for action in actions
                 ],
@@ -165,7 +188,10 @@ class ConnectorRepository:
     def list_definitions(self) -> list[ConnectorDefinitionRecord]:
         rows = self.connection.execute(
             """
-            SELECT name, display_name, description, auth_type, status, icon
+            SELECT
+                name, display_name, description, auth_type, status,
+                status_message, source_type, source_locator, verification_status,
+                verification_message, icon
             FROM connector_definitions
             ORDER BY name
             """
@@ -177,6 +203,11 @@ class ConnectorRepository:
                 description=row["description"],
                 auth_type=row["auth_type"],
                 status=row["status"],
+                status_message=row["status_message"],
+                source_type=row["source_type"],
+                source_locator=row["source_locator"],
+                verification_status=row["verification_status"],
+                verification_message=row["verification_message"],
                 icon=row["icon"],
             )
             for row in rows
@@ -289,7 +320,6 @@ class ConnectorRepository:
                 status="connected",
             )
         }
-
 
 class AssistantSessionRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -539,3 +569,10 @@ def connector_connection_from_row(row: sqlite3.Row) -> ConnectorConnectionRecord
         status=row["status"],
         external_account_label=row["external_account_label"],
     )
+
+
+def risk_level_for_action(action: ServiceAction) -> str:
+    if action.requires_approval:
+        return "write"
+
+    return "read"

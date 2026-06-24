@@ -10,16 +10,18 @@ is continuity, not release history.
 
 ## Current Save
 
-- Date: 2026-06-23
+- Date: 2026-06-24
 - Why this file exists: preserve enough working context that Claude or a fresh
   Codex session can continue smoothly when the active agent runs out of tokens.
-- Current focus: turn Blob from a prototype with connectors into a helper with
-  durable goals, operating state, a distinct personality, and a tracked path
-  toward V1.
-- Current small goal: make terminal conversation feel less scripted while
-  keeping server-owned truthfulness and slash-only diagnostics.
-- Next likely engineering checkpoint: activity events for connector reads and
-  writes, then approval request objects.
+- Current focus: keep Blob on a no-token local Ollama brain while turning
+  connectors into a dynamic runtime rather than one hand-written backend API per
+  service.
+- Current small goal: add a dynamic connector listing/import flow so the global
+  connector catalog, source metadata, and action metadata are visible before
+  execution.
+- Next likely engineering checkpoint: dynamic connector listing command,
+  MCP/OpenAPI discovery loader, then Calendar OAuth through the dynamic
+  connector path.
 
 ## Handoff Instructions For The Next Agent
 
@@ -49,12 +51,12 @@ prompt.
    transcript, mic state, knockout, and guarded sleep behavior.
 2. Persist connector connection status so terminal, API, web, and mobile agree
    about what Blob can access.
-3. Add approval request objects and activity events before giving connectors
-   more power.
+3. Persist approval request objects and activity events before giving
+   connectors more power.
 4. Add compact task/routine records so future scheduled work can resume without
    replaying huge chat history.
-5. Build Calendar only after connector status, approvals, and activity are
-   honest.
+5. Build Calendar OAuth/token storage only after connector status, approvals,
+   and activity are honest.
 
 ## Message Log
 
@@ -76,6 +78,11 @@ prompt.
 | 2026-06-23 | Moved terminal diagnostics and connector controls to slash commands. | `/model`, `/mode`, `/status`, `/connectors`, and connector control commands are slash-only so normal words like "model" or "but you are using a model" stay in conversation. Also removed the misleading "offline discussion provider" fallback wording. Full backend suite passed: 196 tests, 3 skipped. |
 | 2026-06-23 | Removed dead-end clarification fallbacks. | Offline and guarded model replies now make a concrete move instead of saying "give me one more detail"; tiny fragments get short character reactions, generic provider sludge is replaced, and personality docs/tests enforce the rule. Full backend suite passed: 196 tests, 3 skipped. |
 | 2026-06-23 | Removed AI-talk from fallback personality replies. | Replaced process-language like "input", "instruction", "nudge", "best guess", and spec-writer personality talk with more direct character reactions; added prompt/docs rules against exposing parser language in normal replies. Full backend suite passed: 196 tests, 3 skipped. |
+| 2026-06-24 | Set up a fresh Ubuntu machine for Blob development. | Installed user-local Node 22, npm, pnpm 11.7.0, uv, project `.venv`, backend dependencies, mobile dependencies, web dependencies, and initialized local SQLite. Activated-venv `npm run check` passed with 196 backend tests plus mobile and web typechecks. |
+| 2026-06-24 | Removed root `assistant_server.egg-info` clutter. | Deleted tracked generated egg-info metadata, ignored future egg-info output, and added `setup.cfg` so editable installs place metadata under hidden `.build/`. Full backend suite passed: 196 tests. |
+| 2026-06-24 | Moved Blob toward no-token local reasoning and Calendar work. | Installed user-local Ollama, forced CPU mode due broken CUDA, pulled `qwen3:4b` and `llama3.2:3b`, chose `llama3.2:3b` as today's default, added Ollama think suppression, connector result statuses, activity events, approval requests, a Google Calendar connector scaffold, Calendar service docs, runtime commands, and roadmap checkpoints. |
+| 2026-06-24 | Reframed connectors as a dynamic backend runtime. | Added `docs/architecture/dynamic-connectors.md`, updated the checklist and docs map, and marked the Calendar scaffold as a prototype probe rather than the target service-specific architecture. |
+| 2026-06-24 | Built and simplified the dynamic connector catalog spine. | Added accepted/rejected/pending status messages, source/verification metadata, action risk metadata, and first-pass docs URL realness checks directly to the global connector catalog (`connector_definitions`/`connector_actions`). Kept `user_connector_connections` as the only per-user connector state. |
 
 ## Update Rules
 

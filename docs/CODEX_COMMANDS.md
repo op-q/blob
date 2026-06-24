@@ -48,6 +48,7 @@ Initializes the local SQLite database.
 ## DB Push
 
 ```bash
+cp .env.supabase.example .env.supabase
 set -a
 . ./.env.supabase
 set +a
@@ -55,8 +56,8 @@ supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PAS
 supabase db push
 ```
 
-Only run after `python3 -m server.assistant_api.doctor` reports Supabase push
-readiness.
+Create `.env.supabase` in the repository root and keep it uncommitted. Only run
+after `python3 -m server.assistant_api.doctor` reports Supabase push readiness.
 
 ## API Run
 

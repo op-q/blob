@@ -1,7 +1,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Protocol
+
+
+class ServiceResultStatus(StrEnum):
+    SUCCESS = "success"
+    NEEDS_CONFIG = "needs_config"
+    MISSING_INPUT = "missing_input"
+    NO_RESULTS = "no_results"
+    FAILED = "failed"
+    UNSUPPORTED_ACTION = "unsupported_action"
 
 
 @dataclass(frozen=True)
@@ -23,6 +33,23 @@ class ServiceRequest:
 class ServiceResult:
     summary: str
     data: dict[str, object] = field(default_factory=dict)
+    status: ServiceResultStatus = ServiceResultStatus.SUCCESS
+
+    @property
+    def ok(self) -> bool:
+        return self.status in {
+            ServiceResultStatus.SUCCESS,
+            ServiceResultStatus.NO_RESULTS,
+        }
+
+
+@dataclass(frozen=True)
+class ServiceActivityEvent:
+    service_name: str
+    action_name: str
+    status: str
+    summary: str
+    user_id: str | None = None
 
 
 class ServiceConnector(Protocol):

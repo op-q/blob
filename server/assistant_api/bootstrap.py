@@ -77,7 +77,12 @@ def build_local_repositories_from_environment() -> tuple[
     for connector in default_connectors():
         registry.register(connector)
     connector_repository.seed_from_registry(registry)
-    return MemoryRepository(connection), user_id, connector_repository, user_id
+    return (
+        MemoryRepository(connection),
+        user_id,
+        connector_repository,
+        user_id,
+    )
 
 
 def build_auth_service_from_environment() -> EmailOtpAuthService | None:

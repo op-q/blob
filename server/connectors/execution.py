@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from uuid import uuid4
 
 from .services import (
     ServiceAction,
+    ServiceActivityEvent,
     ServiceConnector,
     ServiceRegistry,
     ServiceRequest,
@@ -34,9 +36,35 @@ class ConnectorExecutionDecision:
 
 
 @dataclass(frozen=True)
+class ApprovalRequest:
+    id: str
+    service_name: str
+    action_name: str
+    parameters: dict[str, object]
+    reason: str
+
+    @classmethod
+    def from_service_request(
+        cls,
+        request: ServiceRequest,
+        *,
+        reason: str,
+    ) -> "ApprovalRequest":
+        return cls(
+            id=str(uuid4()),
+            service_name=request.service_name,
+            action_name=request.action_name,
+            parameters=dict(request.parameters),
+            reason=reason,
+        )
+
+
+@dataclass(frozen=True)
 class ConnectorExecution:
     decision: ConnectorExecutionDecision
     result: ServiceResult | None = None
+    approval_request: ApprovalRequest | None = None
+    activity_event: ServiceActivityEvent | None = None
 
 
 class ConnectorPolicyGate:
@@ -111,7 +139,19 @@ class ConnectorExecutor:
             connected_services=self.connected_services,
         )
         if not decision.allowed:
-            return ConnectorExecution(decision=decision)
+            approval_request = (
+                ApprovalRequest.from_service_request(
+                    request,
+                    reason=decision.reason,
+                )
+                if decision.status == ConnectorExecutionStatus.APPROVAL_REQUIRED
+                else None
+            )
+            return ConnectorExecution(
+                decision=decision,
+                approval_request=approval_request,
+                activity_event=activity_event_for_decision(decision),
+            )
 
         try:
             result = connector.run(request)  # type: ignore[union-attr]
@@ -122,10 +162,25 @@ class ConnectorExecutor:
                     connector_name=request.service_name,
                     action_name=request.action_name,
                     reason=str(error),
-                )
+                ),
+                activity_event=ServiceActivityEvent(
+                    service_name=request.service_name,
+                    action_name=request.action_name,
+                    status=ConnectorExecutionStatus.FAILED.value,
+                    summary=str(error),
+                ),
             )
 
-        return ConnectorExecution(decision=decision, result=result)
+        return ConnectorExecution(
+            decision=decision,
+            result=result,
+            activity_event=ServiceActivityEvent(
+                service_name=request.service_name,
+                action_name=request.action_name,
+                status=result.status.value,
+                summary=result.summary,
+            ),
+        )
 
 
 def connector_action(
@@ -137,3 +192,14 @@ def connector_action(
             return action
 
     return None
+
+
+def activity_event_for_decision(
+    decision: ConnectorExecutionDecision,
+) -> ServiceActivityEvent:
+    return ServiceActivityEvent(
+        service_name=decision.connector_name,
+        action_name=decision.action_name,
+        status=decision.status.value,
+        summary=decision.reason or decision.status.value,
+    )

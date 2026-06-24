@@ -2,10 +2,11 @@ import sqlite3
 import unittest
 
 from server.connectors.builtin import default_connectors
-from server.connectors.services import ServiceRegistry
+from server.connectors.services import ServiceAction, ServiceRegistry
 from server.storage import (
     AssistantSessionRepository,
     ConnectorConnectionRecord,
+    ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
     UserRecord,
@@ -189,6 +190,69 @@ class StorageTests(unittest.TestCase):
 
         workers = repository.list_definitions()
         self.assertEqual(workers[0].name, "github.issue_sync")
+
+    def test_connector_repository_stores_global_catalog_metadata(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = ConnectorRepository(self.connection)
+
+        repository.upsert_definition(
+            ConnectorDefinitionRecord(
+                name="google_calendar",
+                display_name="Google Calendar",
+                description="Connect and use Google Calendar.",
+                auth_type="oauth",
+                status="accepted",
+                status_message="Official discovery docs matched.",
+                source_type="openapi",
+                source_locator="https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest",
+                verification_status="passed",
+                verification_message="Official discovery docs matched.",
+            ),
+            (
+                ServiceAction(
+                    name="events.insert",
+                    description="Create an event.",
+                    requires_approval=True,
+                ),
+            ),
+        )
+
+        definition = repository.list_definitions()[0]
+        actions = repository.actions_for("google_calendar")
+        self.assertEqual(definition.status, "accepted")
+        self.assertEqual(definition.status_message, "Official discovery docs matched.")
+        self.assertEqual(definition.source_type, "openapi")
+        self.assertEqual(definition.verification_status, "passed")
+        self.assertEqual(actions[0].name, "events.insert")
+        self.assertTrue(actions[0].requires_approval)
+        self.assertEqual(repository.list_connections_for_user("user-1"), [])
+
+    def test_connector_repository_dedupes_global_definitions_by_name(self) -> None:
+        repository = ConnectorRepository(self.connection)
+
+        repository.upsert_definition(
+            ConnectorDefinitionRecord(
+                name="calendar",
+                display_name="Calendar",
+                description="Waiting.",
+                status="pending",
+                status_message="Waiting for official docs.",
+            )
+        )
+        repository.upsert_definition(
+            ConnectorDefinitionRecord(
+                name="calendar",
+                display_name="Calendar",
+                description="Accepted.",
+                status="accepted",
+                status_message="Accepted for connector design.",
+            )
+        )
+
+        definitions = repository.list_definitions()
+        self.assertEqual(len(definitions), 1)
+        self.assertEqual(definitions[0].status, "accepted")
+        self.assertEqual(definitions[0].status_message, "Accepted for connector design.")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from urllib.parse import urlparse
 
 
 class ConnectorAdmissionStatus(StrEnum):
@@ -74,6 +75,15 @@ SENSITIVE_WRITE_TERMS = {
     "write",
 }
 
+PLACEHOLDER_DOC_MARKERS = {
+    "example.com",
+    "localhost",
+    "todo",
+    "tbd",
+    "fake",
+    "test",
+}
+
 
 def evaluate_connector_candidate(
     request: ConnectorAdmissionRequest,
@@ -113,6 +123,8 @@ def evaluate_connector_candidate(
     requirements: list[str] = []
     if not request.docs_url:
         requirements.append("Add a docs_url with official connection/API documentation.")
+    else:
+        requirements.extend(validate_docs_url(request.name, request.docs_url))
     if not request.auth_method:
         requirements.append("Declare the auth method, for example oauth, api_key, or manual.")
     if not request.actions:
@@ -163,6 +175,36 @@ def classify_action_notes(actions: tuple[str, ...]) -> list[str]:
                 f"({', '.join(matched_terms)})."
             )
     return notes
+
+
+def validate_docs_url(service_name: str, docs_url: str) -> list[str]:
+    parsed = urlparse(docs_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return ["Use a real http(s) docs_url from the service or connector source."]
+
+    normalized_url = docs_url.lower()
+    host = parsed.netloc.lower()
+    if any(marker in normalized_url for marker in PLACEHOLDER_DOC_MARKERS):
+        return ["Replace placeholder/test docs_url with official connector documentation."]
+
+    service_tokens = {
+        token
+        for token in service_name.lower().replace("_", " ").split()
+        if len(token) >= 3
+    }
+    host_and_path = f"{host}{parsed.path}".lower()
+    if (
+        service_tokens
+        and not any(token in host_and_path for token in service_tokens)
+        and "mcp" not in host_and_path
+        and "openapi" not in host_and_path
+        and "discovery" not in host_and_path
+    ):
+        return [
+            "Use docs that clearly match the requested service or a named MCP/OpenAPI source.",
+        ]
+
+    return []
 
 
 def parse_connector_candidate(raw: str) -> ConnectorAdmissionRequest:

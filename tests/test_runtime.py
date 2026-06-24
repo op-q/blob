@@ -1470,6 +1470,79 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("greenlit", response.speech)
         self.assertIn("approval required", response.speech)
 
+    def test_runtime_saves_connector_candidate_as_global_definition(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+        runtime = AssistantRuntime(
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "connect app Google Calendar "
+                    "docs=https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest "
+                    "category=calendar auth=oauth scopes=calendar.events "
+                    "actions=events.list,events.insert"
+                )
+            )
+        )
+
+        definitions = connector_repository.list_definitions()
+        self.assertEqual(response.face_state, FaceState.DONE)
+        self.assertIn("Saved connector: google_calendar (accepted)", response.speech)
+        self.assertEqual(len(definitions), 1)
+        self.assertEqual(definitions[0].name, "google_calendar")
+        self.assertEqual(definitions[0].status, "accepted")
+        self.assertIn("connection documentation", definitions[0].status_message)
+        self.assertEqual(
+            [action.name for action in connector_repository.actions_for("google_calendar")],
+            ["events.insert", "events.list"],
+        )
+        self.assertTrue(
+            connector_repository.actions_for("google_calendar")[0].requires_approval
+        )
+        self.assertEqual(definitions[0].source_type, "openapi")
+        self.assertEqual(
+            definitions[0].source_locator,
+            "https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest",
+        )
+        self.assertEqual(definitions[0].verification_status, "passed")
+        self.assertEqual(connector_repository.list_connections_for_user("user-1"), [])
+        connection.close()
+
+    def test_runtime_dedupes_repeated_connector_candidate_requests_globally(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+        runtime = AssistantRuntime(
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+        command = (
+            "connect app github docs=https://docs.github.com "
+            "category=code auth=oauth actions=list_issues"
+        )
+
+        first = runtime.respond(TerminalMessage(text=command))
+        second = runtime.respond(TerminalMessage(text=command))
+
+        definitions = connector_repository.list_definitions()
+        self.assertIn("Saved connector:", first.speech)
+        self.assertIn("Saved connector:", second.speech)
+        self.assertEqual(len(definitions), 1)
+        self.assertEqual(definitions[0].name, "github")
+        self.assertEqual(definitions[0].status, "accepted")
+        connection.close()
+
     def test_runtime_blocks_money_connector_candidate(self) -> None:
         runtime = AssistantRuntime()
 
@@ -1485,6 +1558,87 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(response.face_state, FaceState.CONCERNED)
         self.assertIn("blocked", response.speech)
         self.assertIn("Level 5", response.speech)
+
+    def test_runtime_saves_blocked_connector_candidate_as_rejected(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+        runtime = AssistantRuntime(
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "connect app stripe docs=https://docs.stripe.com "
+                    "category=billing auth=oauth actions=create_refund"
+                )
+            )
+        )
+
+        definitions = connector_repository.list_definitions()
+        self.assertEqual(response.face_state, FaceState.CONCERNED)
+        self.assertEqual(len(definitions), 1)
+        self.assertEqual(definitions[0].name, "stripe")
+        self.assertEqual(definitions[0].status, "rejected")
+        self.assertIn("money", definitions[0].status_message)
+        self.assertEqual(definitions[0].verification_status, "failed")
+        connection.close()
+
+    def test_runtime_calendar_write_creates_pending_approval(self) -> None:
+        registry = ServiceRegistry()
+        connector = FakeCalendarConnector()
+        registry.register(connector)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"calendar"},
+        )
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "calendar add Planning from "
+                    "2026-06-24T12:00:00+02:00 to 2026-06-24T12:30:00+02:00"
+                )
+            )
+        )
+
+        self.assertEqual(response.face_state, FaceState.WAITING_FOR_APPROVAL)
+        self.assertIn("Approval needed", response.speech)
+        self.assertIn("/approve", response.speech)
+        self.assertEqual(len(runtime.pending_approvals), 1)
+        self.assertIsNone(connector.last_request)
+
+    def test_runtime_approval_runs_stored_calendar_request(self) -> None:
+        registry = ServiceRegistry()
+        connector = FakeCalendarConnector()
+        registry.register(connector)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"calendar"},
+        )
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "calendar add Planning from "
+                    "2026-06-24T12:00:00+02:00 to 2026-06-24T12:30:00+02:00"
+                )
+            )
+        )
+        approval_id = next(iter(runtime.pending_approvals))
+        approved = runtime.respond(TerminalMessage(text=f"/approve {approval_id}"))
+        activity = runtime.respond(TerminalMessage(text="/activity"))
+
+        self.assertIn("calendar event", approved.speech)
+        self.assertIsNotNone(connector.last_request)
+        self.assertTrue(connector.last_request.approved)
+        self.assertIn("calendar.create_event", activity.speech)
+        self.assertIn("success", activity.speech)
 
 
 class FakeConnector:
@@ -1524,6 +1678,36 @@ class FakeSearchConnector:
                         "source": "Example",
                     }
                 ],
+            },
+        )
+
+
+class FakeCalendarConnector:
+    name = "calendar"
+    actions = (
+        ServiceAction(
+            name="list_events",
+            description="List events.",
+        ),
+        ServiceAction(
+            name="create_event",
+            description="Create event.",
+            requires_approval=True,
+        ),
+    )
+
+    def __init__(self) -> None:
+        self.last_request: ServiceRequest | None = None
+
+    def run(self, request: ServiceRequest) -> ServiceResult:
+        self.last_request = request
+        return ServiceResult(
+            summary='calendar event "Planning" saved.',
+            data={
+                "event": {
+                    "id": "event-1",
+                    "summary": request.parameters["summary"],
+                }
             },
         )
 

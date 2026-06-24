@@ -9,7 +9,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-from .services import ServiceAction, ServiceRequest, ServiceResult
+from .services import ServiceAction, ServiceRequest, ServiceResult, ServiceResultStatus
 
 
 BRAVE_WEB_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
@@ -69,6 +69,7 @@ class BraveSearchConnector:
                     "error": "unsupported_action",
                     "results": [],
                 },
+                status=ServiceResultStatus.UNSUPPORTED_ACTION,
             )
 
         query = normalize_query(request.parameters.get("query") or request.parameters.get("q"))
@@ -80,6 +81,7 @@ class BraveSearchConnector:
                     "error": "missing_query",
                     "results": [],
                 },
+                status=ServiceResultStatus.MISSING_INPUT,
             )
 
         if not self.api_key:
@@ -90,6 +92,7 @@ class BraveSearchConnector:
                     "query": query,
                     "results": [],
                 },
+                status=ServiceResultStatus.NEEDS_CONFIG,
             )
 
         count = safe_count(request.parameters.get("count"))
@@ -112,6 +115,11 @@ class BraveSearchConnector:
                 "query": query,
                 "results": [result.as_dict() for result in results],
             },
+            status=(
+                ServiceResultStatus.SUCCESS
+                if results
+                else ServiceResultStatus.NO_RESULTS
+            ),
         )
 
     def fetch(
@@ -292,7 +300,11 @@ def search_error_result(
     if detail:
         data["detail"] = detail
 
-    return ServiceResult(summary=summary, data=data)
+    return ServiceResult(
+        summary=summary,
+        data=data,
+        status=ServiceResultStatus.FAILED,
+    )
 
 
 def read_error_body(error: urllib.error.HTTPError) -> str:
