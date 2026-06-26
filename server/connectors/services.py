@@ -31,6 +31,7 @@ class ServiceRequest:
     action_name: str
     parameters: dict[str, object] = field(default_factory=dict)
     approved: bool = False
+    credentials: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

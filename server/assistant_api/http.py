@@ -10,6 +10,7 @@ from .security import (
     install_api_security,
     websocket_origin_allowed,
 )
+from .session import TerminalMessage
 
 
 def create_fastapi_app(application: ApiApplication | None = None) -> Any:
@@ -73,10 +74,16 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.post("/v1/connectors/{connector_name}/connect")
-    def connect_connector(connector_name: str) -> dict[str, object]:
+    async def connect_connector(connector_name: str, request: Any) -> dict[str, object]:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        raw_key = str((body or {}).get("key") or "").strip() or None
         response = application.runtime.respond_to_connector_connection_change(
             connector_name,
             status="connected",
+            raw_credential=raw_key,
         )
         return {
             "connector": connector_name,
@@ -95,6 +102,71 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             "status": application.runtime.connector_status_for(connector_name),
             "response": assistant_response_to_dict(response),
         }
+
+    @fastapi_app.post("/v1/message")
+    async def send_message(body: dict[str, Any]) -> dict[str, object]:
+        text = str(body.get("text") or "").strip()
+        if not text:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=400, detail="text is required")
+        message = TerminalMessage(text=text)
+        response = application.runtime.respond(message)
+        return assistant_response_to_dict(response)
+
+    @fastapi_app.post("/v1/audio/message")
+    async def audio_message(request: Any) -> dict[str, object]:
+        form = await request.form()
+        audio_file = form.get("audio")
+        if audio_file is None:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=400, detail="audio field required")
+
+        # Use the user's Codex Cloud API key for transcription (Whisper).
+        # Falls back to server env var only if set (useful for self-hosted setups).
+        creds = application.runtime.connector_credentials("codex_cloud")
+        import os
+        api_key = creds.get("key", "") or os.environ.get("OPENAI_API_KEY", "").strip()
+
+        if not api_key:
+            return {
+                "error": "No OpenAI key available for transcription",
+                "transcript": "",
+                "face_state": "concerned",
+                "caption": "Not connected",
+                "speech": (
+                    "Connect your OpenAI account first. Say "
+                    "\"connect codex_cloud key=sk-...\" to set your key."
+                ),
+            }
+
+        audio_bytes = await audio_file.read()
+        filename = getattr(audio_file, "filename", None) or "audio.webm"
+
+        try:
+            from server.connectors.codex_cloud import transcribe_audio_bytes
+            transcript = transcribe_audio_bytes(audio_bytes, filename, api_key)
+        except Exception as exc:
+            return {
+                "error": f"Transcription failed: {exc}",
+                "transcript": "",
+                "face_state": "error",
+                "caption": "Transcription failed",
+                "speech": "I couldn't hear that clearly. Try again.",
+            }
+
+        if not transcript:
+            return {
+                "transcript": "",
+                "face_state": "confused",
+                "caption": "Nothing heard",
+                "speech": "I didn't catch anything. Try speaking a bit louder.",
+            }
+
+        message = TerminalMessage(text=transcript)
+        response = application.runtime.respond(message)
+        result = assistant_response_to_dict(response)
+        result["transcript"] = transcript
+        return result
 
     @fastapi_app.websocket("/v1/sessions/{session_id}/stream")
     async def live_session_stream(websocket: WebSocket, session_id: str) -> None:

@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 
 import { AuthPanel } from "./auth-panel";
 import { BlobFace } from "./blob-face";
+import { ConnectPanel } from "./connect-panel";
 import { DeleteAccountControl } from "./delete-account-control";
 import { DownloadPanel } from "./download-panel";
 import { LogoMark } from "./logo-mark";
@@ -37,7 +38,13 @@ const MESSAGE_TIMEOUT_MS = 5000;
 const billingPortalUrl = process.env.NEXT_PUBLIC_STRIPE_BILLING_PORTAL_URL?.trim() ?? "";
 const initialConnectorConnections: ConnectorConnection[] = [];
 
+function readConnectParam(): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get("connect");
+}
+
 export function BlobWebApp() {
+  const [connectTarget, setConnectTarget] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authStep, setAuthStep] = useState<AuthStep>("email");
   const [openUtilityPanel, setOpenUtilityPanel] = useState<AccountUtilityPanel | null>(null);
@@ -96,6 +103,10 @@ export function BlobWebApp() {
       mounted = false;
       listener?.data.subscription.unsubscribe();
     };
+  }, []);
+
+  useEffect(() => {
+    setConnectTarget(readConnectParam());
   }, []);
 
   useEffect(() => {
@@ -347,6 +358,13 @@ export function BlobWebApp() {
     }
   }, [accessToken, deleteAccountCode, sessionEmail, userId]);
 
+  const clearConnectTarget = useCallback(() => {
+    setConnectTarget(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("connect");
+    window.history.replaceState(null, "", url.toString());
+  }, []);
+
   const handleSignOut = useCallback(async () => {
     setAuthError(null);
     setLoginPrompt(null);
@@ -373,7 +391,21 @@ export function BlobWebApp() {
           {isAuthReady ? (
             <>
               <AnimatePresence initial={false} mode="wait">
-                {isSignedIn && userId ? (
+                {connectTarget && (isSignedIn || !hasSupabaseConfig) ? (
+                  <motion.div
+                    animate={{ opacity: 1, y: 0 }}
+                    className="account-state"
+                    exit={{ opacity: 0, y: -8 }}
+                    initial={{ opacity: 0, y: 10 }}
+                    key={`connect-${connectTarget}`}
+                    transition={{ duration: 0.24, ease: "easeOut" }}
+                  >
+                    <ConnectPanel
+                      connector={connectTarget}
+                      onDone={clearConnectTarget}
+                    />
+                  </motion.div>
+                ) : isSignedIn && userId ? (
                   <motion.div
                     animate={{ opacity: 1, y: 0 }}
                     className="account-state"
@@ -424,7 +456,7 @@ export function BlobWebApp() {
                       error={authError}
                       hasSupabaseConfig={hasSupabaseConfig}
                       isSubmitting={isSubmitting}
-                      prompt={loginPrompt}
+                      prompt={connectTarget ? "sign in to connect" : loginPrompt}
                       onBack={() => {
                         setAuthError(null);
                         setLoginPrompt(null);

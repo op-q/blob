@@ -48,7 +48,7 @@ class StorageTests(unittest.TestCase):
         definitions = repository.list_definitions()
         self.assertEqual(
             [definition.name for definition in definitions],
-            ["calendar", "files", "github", "notes", "web_search"],
+            ["calendar", "codex_cloud", "files", "github", "notes", "web_search"],
         )
         self.assertEqual(definitions[-1].auth_type, "api_key")
         self.assertEqual(

@@ -11,6 +11,8 @@ from server.reasoning.openai_provider import OpenAIResponsesProvider
 from server.storage import (
     ConnectorRepository,
     MemoryRepository,
+    ProjectNoteRepository,
+    ProjectRepository,
     TaskRepository,
     UserRecord,
     UserRepository,
@@ -27,39 +29,54 @@ def build_runtime_from_environment() -> AssistantRuntime:
         OllamaReasoningProvider.from_environment()
         or OpenAIResponsesProvider.from_environment()
     )
-    local_repositories = build_local_repositories_from_environment()
-    (
-        memory_repository,
-        memory_user_id,
-        connector_repository,
-        connector_user_id,
-    ) = local_repositories[:4]
-    task_repository = local_repositories[4] if len(local_repositories) > 4 else None
-    task_user_id = local_repositories[5] if len(local_repositories) > 5 else None
-    if reasoning_provider is None:
-        return AssistantRuntime(
-            memory_repository=memory_repository,
-            memory_user_id=memory_user_id,
-            connector_repository=connector_repository,
-            connector_user_id=connector_user_id,
-            task_repository=task_repository,
-            task_user_id=task_user_id,
-        )
+    repos = build_local_repositories_from_environment()
+    kwargs: dict = {
+        "memory_repository": repos[0],
+        "memory_user_id": repos[1],
+        "connector_repository": repos[2],
+        "connector_user_id": repos[3],
+        "task_repository": repos[4],
+        "task_user_id": repos[5],
+        "project_repository": repos[6],
+        "project_note_repository": repos[7],
+        "project_user_id": repos[8],
+    }
+    # Fall back to a stored codex_cloud key if no env-var reasoning provider.
+    # This lets users connect once and have the CLI work on every restart
+    # without setting OPENAI_API_KEY in their environment.
+    if reasoning_provider is None and repos[2] is not None and repos[3] is not None:
+        reasoning_provider = _reasoning_provider_from_stored_key(repos[2], repos[3])
+    if reasoning_provider is not None:
+        kwargs["reasoning_provider"] = reasoning_provider
+    return AssistantRuntime(**kwargs)
 
-    return AssistantRuntime(
-        reasoning_provider=reasoning_provider,
-        memory_repository=memory_repository,
-        memory_user_id=memory_user_id,
-        connector_repository=connector_repository,
-        connector_user_id=connector_user_id,
-        task_repository=task_repository,
-        task_user_id=task_user_id,
-    )
+
+def _reasoning_provider_from_stored_key(
+    connector_repo: "ConnectorRepository",
+    user_id: str,
+) -> "OpenAIResponsesProvider | None":
+    """Return an OpenAIResponsesProvider from the stored codex_cloud key, if any."""
+    try:
+        connection = connector_repo.get_connection(user_id, "codex_cloud")
+        if connection is None or not connection.credentials_encrypted:
+            return None
+        from server.auth.encryption import safe_decrypt_with_salt
+        creds = safe_decrypt_with_salt(
+            connection.credentials_encrypted,
+            connection.credential_salt,
+            connection.user_id,
+        )
+        key = creds.get("key", "").strip()
+        if not key:
+            return None
+        return OpenAIResponsesProvider(api_key=key)
+    except Exception:
+        return None
 
 
 def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str | None]:
-    memory_repository, memory_user_id, *_ = build_local_repositories_from_environment()
-    return memory_repository, memory_user_id
+    repos = build_local_repositories_from_environment()
+    return repos[0], repos[1]
 
 
 def build_local_repositories_from_environment() -> tuple[
@@ -69,9 +86,12 @@ def build_local_repositories_from_environment() -> tuple[
     str | None,
     TaskRepository | None,
     str | None,
+    ProjectRepository | None,
+    ProjectNoteRepository | None,
+    str | None,
 ]:
     if os.environ.get("ASSISTANT_DISABLE_MEMORY", "").lower() in {"1", "true", "yes"}:
-        return None, None, None, None, None, None
+        return None, None, None, None, None, None, None, None, None
 
     connection = connect()
     initialize_database(connection)
@@ -93,6 +113,9 @@ def build_local_repositories_from_environment() -> tuple[
         connector_repository,
         user_id,
         TaskRepository(connection),
+        user_id,
+        ProjectRepository(connection),
+        ProjectNoteRepository(connection),
         user_id,
     )
 

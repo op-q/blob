@@ -7,6 +7,10 @@ from server.storage.repositories import (
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
+    ProjectNoteRecord,
+    ProjectNoteRepository,
+    ProjectRecord,
+    ProjectRepository,
     TaskCapsuleRecord,
     TaskRepository,
     TaskRunEntryRecord,
@@ -100,6 +104,9 @@ class AssistantRuntime:
     connector_user_id: str | None = None
     task_repository: TaskRepository | None = None
     task_user_id: str | None = None
+    project_repository: ProjectRepository | None = None
+    project_note_repository: ProjectNoteRepository | None = None
+    project_user_id: str | None = None
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -532,14 +539,15 @@ class AssistantRuntime:
         }:
             return self.respond_with_connector_status()
 
-        connector_connect_name = parse_connector_connection_command(
-            command,
-            prefixes=("/connect connector ",),
-        )
-        if connector_connect_name is not None:
+        connector_connect_result = parse_connector_connect_command(command, text)
+        if connector_connect_result is not None:
+            connector_connect_name, raw_credential = connector_connect_result
+            if not connector_connect_name:
+                return self.respond_with_connector_connect_help(command)
             return self.respond_to_connector_connection_change(
                 connector_connect_name,
                 status="connected",
+                raw_credential=raw_credential,
             )
 
         connector_disconnect_name = parse_connector_connection_command(
@@ -593,6 +601,10 @@ class AssistantRuntime:
                     caption=caption_for_admission(decision),
                     speech=speech,
                 )
+
+        project_command = parse_project_command(text, command)
+        if project_command is not None:
+            return self.respond_to_project_command(*project_command)
 
         web_search_query = parse_web_search_command(text, command)
         if web_search_query is not None:
@@ -779,6 +791,188 @@ class AssistantRuntime:
             speech=task_command_help(),
         )
 
+    def respond_to_project_command(
+        self,
+        action: str,
+        payload: str,
+    ) -> AssistantResponse:
+        if self.project_repository is None or self.project_user_id is None:
+            return _no_project_storage_response()
+
+        if action == "list":
+            projects = self.project_repository.list_for_user(self.project_user_id)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Projects",
+                speech=format_project_list(projects),
+            )
+
+        if action == "create":
+            name, description = _split_project_payload(payload)
+            if not name:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Projects",
+                    speech='Say "create project <name>" or "create project <name>: <description>".',
+                )
+            project = self.project_repository.create(
+                user_id=self.project_user_id,
+                name=name,
+                description=description,
+            )
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Project created",
+                speech=f'Project "{project.name}" created.'
+                + (f" {project.description}" if project.description else ""),
+            )
+
+        if action == "show":
+            project = self.project_repository.get_by_name(self.project_user_id, payload)
+            if project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Project not found",
+                    speech=f'No project named "{payload}".',
+                )
+            connectors = self.project_repository.list_connectors(project.id)
+            notes: list[ProjectNoteRecord] = []
+            if self.project_note_repository is not None:
+                notes = self.project_note_repository.list_for_project(project.id)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption=project.name,
+                speech=format_project_detail(project, connectors, notes),
+            )
+
+        if action == "add_connector":
+            parts = payload.split(maxsplit=1)
+            connector_name = parts[0].strip().lower() if parts else ""
+            project_name = parts[1].strip() if len(parts) > 1 else ""
+            if not connector_name:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Projects",
+                    speech='Say "project <name> add connector <connector>".',
+                )
+            if not project_name:
+                projects = self.project_repository.list_for_user(self.project_user_id)
+                if not projects:
+                    return AssistantResponse(
+                        face_state=FaceState.CONFUSED,
+                        caption="Projects",
+                        speech="No active projects. Create one first.",
+                    )
+                project = projects[0]
+            else:
+                project = self.project_repository.get_by_name(
+                    self.project_user_id, project_name
+                )
+                if project is None:
+                    return AssistantResponse(
+                        face_state=FaceState.CONFUSED,
+                        caption="Project not found",
+                        speech=f'No project named "{project_name}".',
+                    )
+            self.project_repository.add_connector(project.id, connector_name)
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Connector added",
+                speech=f'Added {connector_name} to project "{project.name}".',
+            )
+
+        if action in {"note", "note_in_project"}:
+            if self.project_note_repository is None:
+                return _no_project_storage_response()
+            return self._create_project_note(payload)
+
+        return AssistantResponse(
+            face_state=FaceState.CONFUSED,
+            caption="Projects",
+            speech='Try "create project <name>", "projects", or "project <name>".',
+        )
+
+    def _create_project_note(self, payload: str) -> AssistantResponse:
+        if self.project_repository is None or self.project_user_id is None:
+            return _no_project_storage_response()
+        if self.project_note_repository is None:
+            return _no_project_storage_response()
+
+        parts = payload.split(":", maxsplit=2)
+        if len(parts) < 2:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Project note",
+                speech='Say "project note <project>: <title>: <body>".',
+            )
+
+        project_name = parts[0].strip()
+        title = parts[1].strip()
+        raw_body = parts[2].strip() if len(parts) > 2 else ""
+
+        project = self.project_repository.get_by_name(self.project_user_id, project_name)
+        if project is None:
+            projects = self.project_repository.list_for_user(self.project_user_id)
+            if not projects:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Projects",
+                    speech="No active projects. Create one first.",
+                )
+            project = projects[0]
+            if not title:
+                title = project_name
+                raw_body = ""
+
+        body = self._structure_note_body(title, raw_body)
+        note = self.project_note_repository.create(
+            project_id=project.id,
+            user_id=self.project_user_id,
+            title=title,
+            body=body,
+        )
+        return AssistantResponse(
+            face_state=FaceState.DONE,
+            caption="Note saved",
+            speech=f'Note "{note.title}" saved to project "{project.name}".',
+        )
+
+    def _structure_note_body(self, title: str, raw_body: str) -> str:
+        if not raw_body:
+            return ""
+
+        if isinstance(self.reasoning_provider, OfflineReasoningProvider):
+            return raw_body
+
+        try:
+            request = ReasoningRequest(
+                messages=[
+                    ConversationMessage(
+                        role=MessageRole.SYSTEM,
+                        content=(
+                            "You are a precise note-taking assistant. "
+                            "Structure the following raw note into a clean, "
+                            "well-organized format. Use short sections with "
+                            "headers (## heading), bullet points where useful, "
+                            "and a brief summary at the top. Keep it concise "
+                            "but complete. Return only the structured note body."
+                        ),
+                    ),
+                    ConversationMessage(
+                        role=MessageRole.USER,
+                        content=f"Title: {title}\n\nRaw note:\n{raw_body}",
+                    ),
+                ],
+            )
+            response = self.reasoning_provider.generate(request)
+            structured = response.speech.strip()
+            if structured and len(structured) > 20:
+                return structured
+        except Exception:
+            pass
+
+        return raw_body
+
     def current_task(self) -> TaskCapsuleRecord | None:
         if self.task_repository is None or self.task_user_id is None:
             return None
@@ -889,10 +1083,11 @@ class AssistantRuntime:
         )
 
     def execute_connector(self, request: ServiceRequest) -> ConnectorExecution:
+        request_with_creds = _inject_credentials(request, self.connector_credentials(request.service_name))
         execution = ConnectorExecutor(
             self.service_registry,
             connected_services=self.current_connected_services(),
-        ).execute(request)
+        ).execute(request_with_creds)
         if execution.activity_event is not None:
             self.activity_events.append(execution.activity_event)
             del self.activity_events[:-50]
@@ -1179,6 +1374,7 @@ class AssistantRuntime:
         connector_name: str,
         *,
         status: str,
+        raw_credential: str | None = None,
     ) -> AssistantResponse:
         connector = self.service_registry.get(connector_name)
         if connector is None:
@@ -1205,16 +1401,67 @@ class AssistantRuntime:
                 ),
             )
 
+        credentials_encrypted: str | None = None
+        credential_salt: str | None = None
+        if raw_credential and status == "connected":
+            credentials_encrypted, credential_salt = _encrypt_credential(
+                connector_name, raw_credential, self.connector_user_id
+            )
+        elif status == "connected" and not raw_credential:
+            connect_prompt = _connector_connect_prompt(connector_name)
+            if connect_prompt:
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption=f"Connect {connector_name}",
+                    speech=connect_prompt,
+                )
+
         self.connector_repository.create_connection(
             user_id=self.connector_user_id,
             connector_name=connector_name,
             status=status,
+            credentials_encrypted=credentials_encrypted,
+            credential_salt=credential_salt,
         )
+
+        # If the user just connected codex_cloud, immediately use their key
+        # for reasoning so the CLI works without needing OPENAI_API_KEY in env.
+        if connector_name == "codex_cloud" and raw_credential and credentials_encrypted:
+            try:
+                from server.reasoning.openai_provider import OpenAIResponsesProvider
+                self.reasoning_provider = OpenAIResponsesProvider(api_key=raw_credential)
+            except Exception:
+                pass
+
         verb = "connected" if status == "connected" else "disconnected"
+        suffix = " Your key is stored encrypted." if credentials_encrypted else ""
         return AssistantResponse(
             face_state=FaceState.DONE,
             caption="Connector updated",
-            speech=f"{connector_name} is now {verb}.",
+            speech=f"{connector_name} is now {verb}.{suffix}",
+        )
+
+    def respond_with_connector_connect_help(self, command: str) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.CONFUSED,
+            caption="Connectors",
+            speech=connector_command_help(),
+        )
+
+    def connector_credentials(self, connector_name: str) -> dict:
+        """Return decrypted credentials dict for a connector, or {} if unavailable."""
+        if self.connector_repository is None or self.connector_user_id is None:
+            return {}
+        connection = self.connector_repository.get_connection(
+            self.connector_user_id, connector_name
+        )
+        if connection is None or not connection.credentials_encrypted:
+            return {}
+        from server.auth.encryption import safe_decrypt_with_salt
+        return safe_decrypt_with_salt(
+            connection.credentials_encrypted,
+            connection.credential_salt,
+            connection.user_id,
         )
 
 
@@ -1789,6 +2036,25 @@ def parse_connector_connection_command(
     return None
 
 
+def parse_connector_connect_command(
+    command: str,
+    text: str,
+) -> tuple[str, str | None] | None:
+    """Return (connector_name, raw_credential_or_None) or None if not a connect command."""
+    prefixes = ("/connect connector ", "connect connector ")
+    for prefix in prefixes:
+        if not command.startswith(prefix):
+            continue
+        raw = text[len(prefix):].strip()
+        if " key=" in raw:
+            parts = raw.split(" key=", maxsplit=1)
+            return parts[0].strip().lower(), parts[1].strip()
+        if raw.lower().startswith("key="):
+            return "", raw[len("key="):].strip()
+        return raw.lower().strip(), None
+    return None
+
+
 def auth_type_for_runtime_connector(connector_name: str) -> str:
     if connector_name in {"github", "calendar"}:
         return "oauth"
@@ -2224,6 +2490,142 @@ def format_approval_request(approval: ApprovalRequest) -> str:
             f"approve: /approve {approval.id}",
         ]
     )
+
+
+def parse_project_command(text: str, command: str) -> tuple[str, str] | None:
+    if command in {"/projects", "projects", "list projects", "/list projects"}:
+        return "list", ""
+
+    project_prefixes = (
+        "create project ",
+        "/create project ",
+        "new project ",
+        "/new project ",
+    )
+    for prefix in project_prefixes:
+        if command.startswith(prefix):
+            return "create", text[len(prefix):].strip()
+
+    note_prefixes = (
+        "project note ",
+        "/project note ",
+    )
+    for prefix in note_prefixes:
+        if command.startswith(prefix):
+            return "note", text[len(prefix):].strip()
+
+    show_prefixes = (
+        "project ",
+        "/project ",
+    )
+    for prefix in show_prefixes:
+        if command.startswith(prefix):
+            raw = text[len(prefix):].strip()
+            raw_lower = raw.lower()
+            if raw_lower.startswith("add connector "):
+                return "add_connector", raw[len("add connector "):].strip()
+            if raw_lower.startswith("note "):
+                return "note_in_project", raw.strip()
+            return "show", raw
+
+    return None
+
+
+def _no_project_storage_response() -> AssistantResponse:
+    return AssistantResponse(
+        face_state=FaceState.CONCERNED,
+        caption="Project storage unavailable",
+        speech="Project storage is not attached.",
+    )
+
+
+def format_project_list(projects: list[ProjectRecord]) -> str:
+    if not projects:
+        return "No active projects yet. Say \"create project <name>\" to start one."
+    lines = [f"Projects ({len(projects)}):"]
+    for project in projects:
+        desc = f" — {project.description}" if project.description else ""
+        lines.append(f"- {project.name}{desc}")
+    return "\n".join(lines)
+
+
+def format_project_detail(
+    project: ProjectRecord,
+    connectors: list,
+    notes: list[ProjectNoteRecord],
+) -> str:
+    lines = [
+        f"Project: {project.name}",
+        f"Status: {project.status}",
+    ]
+    if project.description:
+        lines.append(f"Description: {project.description}")
+    if connectors:
+        conn_names = ", ".join(c.connector_name for c in connectors)
+        lines.append(f"Connectors: {conn_names}")
+    else:
+        lines.append("Connectors: none")
+    if notes:
+        lines.append(f"Notes ({len(notes)}):")
+        for note in notes[:5]:
+            lines.append(f"  - {note.title}")
+    else:
+        lines.append("Notes: none")
+    return "\n".join(lines)
+
+
+def format_note(note: ProjectNoteRecord) -> str:
+    lines = [f"Note: {note.title}"]
+    if note.tags:
+        lines.append(f"Tags: {', '.join(note.tags)}")
+    lines.append("")
+    lines.append(note.body)
+    return "\n".join(lines)
+
+
+_CONNECTOR_CONNECT_PROMPTS: dict[str, str] = {
+    "codex_cloud": (
+        "To connect Codex Cloud, go to platform.openai.com/api-keys and create an API key. "
+        "Then paste it back with: connect connector codex_cloud key=sk-..."
+    ),
+}
+
+
+def _connector_connect_prompt(connector_name: str) -> str | None:
+    return _CONNECTOR_CONNECT_PROMPTS.get(connector_name)
+
+
+def _encrypt_credential(
+    connector_name: str, raw: str, user_id: str
+) -> tuple[str | None, str | None]:
+    """Return (encrypted_token, salt_hex) or (None, None) on failure."""
+    try:
+        from server.auth.encryption import encrypt_credentials_with_salt
+        token, salt_hex = encrypt_credentials_with_salt(
+            {"key": raw, "connector": connector_name}, user_id
+        )
+        return token, salt_hex
+    except Exception:
+        return None, None
+
+
+def _inject_credentials(request: ServiceRequest, credentials: dict) -> ServiceRequest:
+    if not credentials:
+        return request
+    return ServiceRequest(
+        service_name=request.service_name,
+        action_name=request.action_name,
+        parameters=request.parameters,
+        approved=request.approved,
+        credentials={k: str(v) for k, v in credentials.items()},
+    )
+
+
+def _split_project_payload(payload: str) -> tuple[str, str]:
+    if ":" in payload:
+        name, description = payload.split(":", maxsplit=1)
+        return name.strip(), description.strip()
+    return payload.strip(), ""
 
 
 def guard_unsupported_tool_claim(speech: str) -> str:

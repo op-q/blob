@@ -56,6 +56,10 @@ SCHEMA_STATEMENTS = (
         connector_name TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'not_connected',
         external_account_label TEXT,
+        credentials_encrypted TEXT,
+        credential_salt TEXT,
+        connect_url TEXT,
+        connected_account_label TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         UNIQUE (user_id, connector_name),
@@ -152,6 +156,64 @@ SCHEMA_STATEMENTS = (
             REFERENCES connector_definitions (name)
             ON DELETE SET NULL
     )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS projects_user_status_idx
+    ON projects (user_id, status)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS project_connectors (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        connector_name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'connected',
+        config_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (project_id, connector_name),
+        FOREIGN KEY (project_id)
+            REFERENCES projects (id)
+            ON DELETE CASCADE,
+        FOREIGN KEY (connector_name)
+            REFERENCES connector_definitions (name)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS project_notes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        tags TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (project_id)
+            REFERENCES projects (id)
+            ON DELETE CASCADE,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS project_notes_project_status_idx
+    ON project_notes (project_id, status)
     """,
     """
     CREATE TABLE IF NOT EXISTS worker_jobs (
@@ -252,6 +314,30 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             table_name="connector_actions",
             column_name="approval_mode",
             definition="TEXT NOT NULL DEFAULT ''",
+        )
+        ensure_column(
+            connection,
+            table_name="user_connector_connections",
+            column_name="credentials_encrypted",
+            definition="TEXT",
+        )
+        ensure_column(
+            connection,
+            table_name="user_connector_connections",
+            column_name="credential_salt",
+            definition="TEXT",
+        )
+        ensure_column(
+            connection,
+            table_name="user_connector_connections",
+            column_name="connect_url",
+            definition="TEXT",
+        )
+        ensure_column(
+            connection,
+            table_name="user_connector_connections",
+            column_name="connected_account_label",
+            definition="TEXT",
         )
 
 

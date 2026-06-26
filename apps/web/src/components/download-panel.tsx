@@ -2,35 +2,47 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-const installCommand = "curl -fsSL https://blob.app/install.sh | sh";
+const linuxInstallCommand = "curl -fsSL https://blob.lifbom.com/install.sh | sh";
+const linuxCliCommand = "pip install blob-assistant";
 
 const downloads = [
   {
-    command: installCommand,
+    command: linuxInstallCommand,
+    format: "Desktop app (voice)",
+    label: "Linux",
+    platform: "linux",
+    available: true
+  },
+  {
+    command: linuxCliCommand,
+    format: "CLI (terminal chat)",
+    label: "Linux CLI",
+    platform: "linux",
+    available: true
+  },
+  {
     format: "Universal .dmg",
     label: "macOS",
-    platform: "macos"
+    platform: "macos",
+    available: false
   },
   {
     format: "x64 installer",
     label: "Windows",
-    platform: "windows"
-  },
-  {
-    command: installCommand,
-    format: "terminal install",
-    label: "Linux",
-    platform: "linux"
+    platform: "windows",
+    available: false
   },
   {
     format: "private test",
     label: "Android",
-    platform: "android"
+    platform: "android",
+    available: false
   },
   {
     format: "TestFlight",
     label: "iOS",
-    platform: "ios"
+    platform: "ios",
+    available: false
   }
 ] as const;
 
@@ -71,15 +83,21 @@ export function DownloadPanel({ isOpen, onOpenChange }: DownloadPanelProps) {
 
       <div className="download-body">
         {orderedDownloads.map((download) => (
-          <article className="utility-row download-row" key={download.label}>
+          <article className="utility-row download-row" key={`${download.label}-${download.format}`}>
             <span>
               <strong>{download.label}</strong>
               <small>{download.format}</small>
               {"command" in download ? <code>{download.command}</code> : null}
             </span>
-            <button className="download-action download-action--small" disabled type="button">
-              soon
-            </button>
+            {download.available ? (
+              <button className="download-action download-action--small" type="button">
+                download
+              </button>
+            ) : (
+              <button className="download-action download-action--small" disabled type="button">
+                soon
+              </button>
+            )}
           </article>
         ))}
       </div>

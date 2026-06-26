@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .calendar import GoogleCalendarConnector
+from .codex_cloud import CodexCloudConnector
 from .notes import NotesConnector, NotesStore
 from .services import ServiceAction, ServiceConnector, ServiceRequest, ServiceResult
 from .web_search import BraveSearchConnector
@@ -24,6 +25,7 @@ def default_connectors(
     notes_store: NotesStore | None = None,
 ) -> tuple[ServiceConnector, ...]:
     return (
+        CodexCloudConnector(),
         GoogleCalendarConnector(),
         StaticConnector(
             name="files",

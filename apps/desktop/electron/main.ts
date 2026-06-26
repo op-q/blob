@@ -58,6 +58,44 @@ ipcMain.handle("blob-api:get", async (_event, route: string) => {
   return response.json();
 });
 
+ipcMain.handle("blob-api:post-json", async (_event, route: string, body: unknown) => {
+  const safeRoute = route.startsWith("/") ? route : `/${route}`;
+  const response = await fetch(`${apiBaseUrl}${safeRoute}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Blob API ${response.status}: ${text}`);
+  }
+  return response.json();
+});
+
+ipcMain.handle("blob-api:post-audio", async (_event, route: string, audioBuffer: ArrayBuffer) => {
+  const safeRoute = route.startsWith("/") ? route : `/${route}`;
+  const boundary = `----BlobAudioBoundary${Date.now()}`;
+  const filename = "audio.webm";
+
+  const prefix = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="${filename}"\r\nContent-Type: audio/webm\r\n\r\n`
+  );
+  const suffix = Buffer.from(`\r\n--${boundary}--\r\n`);
+  const audioData = Buffer.from(audioBuffer);
+  const formBody = Buffer.concat([prefix, audioData, suffix]);
+
+  const response = await fetch(`${apiBaseUrl}${safeRoute}`, {
+    method: "POST",
+    headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+    body: formBody
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Blob API ${response.status}: ${text}`);
+  }
+  return response.json();
+});
+
 ipcMain.handle("blob-desktop:info", () => ({
   apiBaseUrl,
   platform: process.platform

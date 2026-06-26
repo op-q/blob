@@ -10,17 +10,16 @@ is continuity, not release history.
 
 ## Current Save
 
-- Date: 2026-06-26
-- Why this file exists: preserve enough working context that Claude or a fresh
-  Codex session can continue smoothly when the active agent runs out of tokens.
-- Current focus: make Blob a general attention-preserving operator that can
-  safely admit tools, AI workers, and MCP servers behind server-owned policy.
-- Current small goal: add a deliberate, explicit command surface for invoking
-  a connected MCP tool. The executor path is done, but there is still no way
-  to reach it outside `AssistantRuntime.execute_connector(...)` and tests.
-- Next likely engineering checkpoint: terminal/API entry point for MCP tool
-  calls that stays explicit and policy-gated; reasoning text must not trigger
-  it directly.
+- Date: 2026-06-26 (session 2)
+- Current focus: CLI is runnable locally. Web connect panel is built. Security
+  upgrade (per-credential salt) is done. Project-scoped connectors and Claude
+  connector are the next real features.
+- Current small goal: push migrations 0007–0010 to hosted Supabase, then do a
+  full end-to-end test: `python3 -m server.assistant_api` → open
+  `localhost:PORT?connect=codex_cloud` in browser (or the web dev server) →
+  paste real OpenAI key → talk to Blob in terminal.
+- Next engineering checkpoint: project-scoped connectors (global vs project),
+  Claude AI connector (Anthropic Messages API), then Linux installer script.
 
 ## Handoff Instructions For The Next Agent
 
@@ -98,6 +97,12 @@ prompt.
 | 2026-06-26 | Routed approved MCP tool calls through `ConnectorExecutor`. | Added `call_mcp_stdio_tool`/`McpConnector` to `server/connectors/mcp.py` (stdio `tools/call`, provenance, structured `ServiceResult`); `AssistantRuntime` now registers a live `McpConnector` on greenlit discovery and rehydrates accepted MCP connectors from the catalog at startup, so connection/`policy_status`/per-call-approval/activity-logging all apply unchanged. Added fake-stdio-server tests in `tests/test_connector_policy.py` and `tests/test_runtime.py`. Full backend suite passed: 230 tests, 0 skipped. There is still no terminal/API command to trigger this outside tests. |
 | 2026-06-26 | Independently verified the hosted Supabase push the user asked about. | Confirmed `.env.supabase` now has real linked-project credentials (Codex's concurrent session had completed the push), then verified rather than trusted: `assistant-doctor` reports push-ready, `supabase migration list` shows local/remote matching through 0006, and `supabase db push --dry-run` reports "Remote database is up to date." Confirmed `.env.supabase` stays gitignored/untracked. |
 | 2026-06-26 | User confirmed the "fun bot, one conversation, lots of juggling" framing and asked whether docs need updating, plus whether to document the live DB schema for human eyes. | Tightened `AGENTS.md`'s Product Thesis to lead with the experience and point to `docs/product/companion-thesis.md`/`docs/personality/blob.md` before the architecture. Rewrote `docs/architecture/minimal-db.md` Tables section to be complete/accurate against all 6 migrations plus `seed.sql` (it had drifted since migration 0004), and added RLS and seed-data notes. A direct psycopg introspection of the hosted DB was attempted to cross-check for drift beyond the migration files, but Claude Code's permission classifier blocked it as a production-DB credentialed read the user had not explicitly approved (only suggested tentatively) — the doc is sourced from migration files plus the existing CLI-verified sync (`migration list`, `db push --dry-run`), not a live introspection. |
+| 2026-06-26 | User asked for a live Linux desktop (voice) and CLI, projects, Codex Cloud connector, high-quality project notes, and a download page at blob.lifbom.com. | Added Supabase migrations 0007 (RLS + auth→profiles trigger, missing write policies for all user-owned tables) and 0008 (projects, project_connectors, project_notes with full RLS). Added CodexCloudConnector (codex_cloud) using user's own OpenAI API key. Added ProjectRepository, ProjectNoteRepository with SQLite schema. Added project commands to runtime (create, list, show, add connector, note). Upgraded desktop App.tsx to a full voice-conversation overlay: push-to-talk mic button, hold-spacebar shortcut, audio → Whisper → response flow. Added /v1/message (text) and /v1/audio/message (audio + Whisper STT) FastAPI endpoints. Updated web download panel to mark Linux desktop and CLI as available. Updated seed.sql with codex_cloud. 230 tests pass. Migrations 0007–0008 still need to be pushed to hosted Supabase. |
+
+| 2026-06-26 | Session 2 start — security concern: per-credential salt upgrade. | Added PBKDF2-SHA256 key derivation: each credential encrypted with master key + 16-byte random salt + user_id. Salt stored in `credential_salt` column. Migration 0010_credential_salt.sql added. `ensure_column` calls added to `initialize_database` for all new credential columns so existing SQLite DBs upgrade automatically. Legacy (no-salt) decrypt fallback kept for old tokens. 230 tests pass. |
+| 2026-06-26 | Wired stored codex_cloud key into reasoning bootstrap. | `bootstrap.py` now checks for a stored codex_cloud key at startup and uses it as the OpenAI reasoning provider if no OPENAI_API_KEY env var is set. Runtime also switches reasoning provider immediately on codex_cloud connect. `terminal.py` auto-loads `.env` from repo root so `BLOB_ENCRYPTION_KEY` is picked up without manual export. Generated `.env` with a real `BLOB_ENCRYPTION_KEY` (gitignored). |
+| 2026-06-26 | Built web-based connector key entry so keys never appear in terminal history. | New `ConnectPanel` component at `?connect=<connector>` URL param. Dark card with masked password input, optional server URL field (defaults to localhost:8000, stored in localStorage), submits directly to local Blob server. Key never passes through blob.lifbom.com. Updated FastAPI `/v1/connectors/{name}/connect` to accept `{"key": "..."}` in body. `BlobWebApp` reads `?connect=` param on load, shows ConnectPanel if signed in (or no Supabase config), shows auth-then-panel if not signed in. `clearConnectTarget` removes URL param after done without page reload. Typecheck passes, 230 tests pass. |
+| 2026-06-26 | Discussed project-scoped vs global connectors and Claude/ChatGPT as AI connectors. | Decision: connectors should be either global (user-level) or project-scoped. Schema already has `project_connectors` table. Runtime doesn't use scope yet — that's next. Claude AI (Anthropic Messages API) and ChatGPT as connectors to a specific project is the target use case (e.g., "blob" project uses both for working on the product itself). Not yet built. |
 
 ## Update Rules
 
