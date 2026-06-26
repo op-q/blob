@@ -7,6 +7,14 @@ before making changes, then use the linked docs for deeper product context.
 
 This is a server-first assistant operator prototype named Blob.
 
+Before the architecture: the point is the experience. To the user, Blob should
+feel like a fun, distinct character they just talk to, not a tool they
+operate. The promise is one companion that can juggle a lot of tools and
+threads of work at once while the user only ever has one conversation. See
+`docs/product/companion-thesis.md` for the product thesis and
+`docs/personality/blob.md` for the character. Everything below is the
+mechanism that protects that feeling; it is not the point on its own.
+
 The product is not a wrapper around an AI agent. The server is the assistant
 operator: it owns state, identity, wake/sleep behavior, face-state transitions,
 conversation policy, approvals, connectors, execution, activity, audit trails,
@@ -40,6 +48,7 @@ Reasoning can run in two modes:
 apps/
   mobile/          React Native app
   web/             Next.js SPA account/product surface
+  desktop/         Planned React/Vite/Electron local desktop shell
 server/
   assistant_api/   Session, runtime, terminal, live API composition boundary
   reasoning/       Hosted/local reasoning and speech adapter boundary
@@ -72,11 +81,15 @@ home.
 - `docs/checklist.md`: living checklist of next checkpoints; update it when
   adding, finishing, or changing planned work.
 - `docs/architecture/server-first.md`: architecture rules and future stack.
+- `docs/architecture/dynamic-mcp.md`: MCP-specific admission, discovery,
+  policy, and execution direction for arbitrary MCP servers.
 - `docs/architecture/minimal-db.md`: current minimal DB schema and local setup.
 - `docs/personality/blob.md`: Blob personality design.
 - `docs/personality/workshop.md`: questions for evolving personality.
 - `docs/product/companion-thesis.md`: mainstream working companion product
   direction.
+- `docs/product/attention-operator.md`: Blob as a general attention-preserving
+  operator, with development as the first proving ground.
 - `docs/product/mobile-app.md`: one-view mobile app rules and Blob presence.
 - `docs/product/connector-ground-rules.md`: connector safety, autonomy, and
   approval rules.
@@ -88,10 +101,16 @@ home.
   awareness, and personality talk.
 - `docs/README.md`: where documentation belongs.
 - `docs/CODEX_COMMANDS.md`: short commands for common validation and setup.
+- `docs/dev/autonomous-agent-workflow.md`: dev-first workflow and prompt
+  templates for Codex, Claude, and future coding-worker coordination.
 - `saves/blob-version-history.md`: cross-agent handoff save for Codex, Claude,
   and future agents; includes current save, message-level work history, small
   goals, and V1 continuity notes.
 - `docs/dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
+- `apps/desktop/README.md`: desktop shell direction; one Electron/Vite app with
+  OS-specific adapters instead of separate Linux/Windows/macOS apps.
+- `docs/dev/desktop-install.md`: one-command desktop installer target and
+  hosted install-script rules.
 - `apps/web/README.md`: web SPA setup and account/product surface rules.
 - `apps/web/pnpm-workspace.yaml`: pnpm v11 settings for the web app, including
   explicit dependency build approvals.
@@ -161,6 +180,9 @@ home.
 - Keep the mobile face Rive-only. If no real `.riv` file is configured or Rive
   fails, render reserved blank space instead of falling back to a code-driven
   SVG face.
+- Keep the desktop app as a transparent always-on-top Blob Rive face/listener
+  overlay. It should be draggable and sit above other programs; do not turn it
+  into a dashboard or generic chat window.
 - For mobile development, prefer Metro/dev-client reloads for normal
   TypeScript, React, layout, theme, API, and face-state mapping changes. Only
   rebuild the Android/iOS development app for native dependency changes, Expo
@@ -285,6 +307,20 @@ pnpm --dir apps/web typecheck
 pnpm --dir apps/web build
 ```
 
+Run and check the desktop shell:
+
+```bash
+npm run desktop:dev
+npm run desktop:typecheck
+npm run desktop:build
+```
+
+Prototype desktop source install:
+
+```bash
+scripts/install-desktop.sh --from-source
+```
+
 Run with hosted reasoning:
 
 ```bash
@@ -307,6 +343,19 @@ Useful terminal commands after waking with `blob`:
 /connector status
 /connect connector web_search
 /disconnect connector web_search
+/task
+/task start <objective>
+/task scope <scope>
+/task next <next action>
+/task budget <budget>
+/task blocker <blocker>
+/task unblock
+/task log <what happened>
+/task packet
+/task pause
+/task resume
+/task stop
+/task done
 memory
 memory search <words>
 forget memory <words>

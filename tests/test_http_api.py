@@ -13,6 +13,7 @@ from server.connectors.services import (
 )
 from server.storage import (
     ConnectorRepository,
+    TaskRepository,
     UserRecord,
     UserRepository,
     initialize_database,
@@ -64,6 +65,32 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(disconnected["status"], "not_connected")
         self.assertEqual(after_disconnect["connectors"][0]["status"], "not_connected")
 
+    def test_task_route_and_components_serialize_current_task(self) -> None:
+        runtime, connection = runtime_with_task_repository()
+        self.addCleanup(connection.close)
+        app = create_fastapi_app(create_app(runtime=runtime))
+
+        task_route = route_endpoint(app, "/v1/task")
+        components_route = route_endpoint(app, "/v1/components")
+
+        task_payload = task_route()
+        components_payload = components_route()
+
+        self.assertEqual(
+            task_payload["task"]["objective"],
+            "Build the desktop operator loop.",
+        )
+        self.assertEqual(task_payload["task"]["run_log"][0]["summary"], "Started.")
+        self.assertEqual(task_payload["component"]["id"], "task.current")
+        self.assertTrue(
+            any(
+                component["id"] == "task.current"
+                and component["kind"] == "task"
+                and component["fields"]["next_action"] == "Expose task state."
+                for component in components_payload["components"]
+            )
+        )
+
 
 def route_endpoint(app, path):  # type: ignore[no-untyped-def]
     for route in app.routes:
@@ -90,6 +117,32 @@ def runtime_with_connector_repository() -> tuple[AssistantRuntime, sqlite3.Conne
             service_registry=registry,
             connector_repository=connector_repository,
             connector_user_id="user-1",
+        ),
+        connection,
+    )
+
+
+def runtime_with_task_repository() -> tuple[AssistantRuntime, sqlite3.Connection]:
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_database(connection)
+
+    UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+    task_repository = TaskRepository(connection)
+    task = task_repository.create_current(
+        user_id="user-1",
+        objective="Build the desktop operator loop.",
+        scope="apps/desktop direction",
+        next_action="Expose task state.",
+        budget="one hour",
+    )
+    task_repository.add_run_entry(task_id=task.id, summary="Started.")
+
+    return (
+        AssistantRuntime(
+            task_repository=task_repository,
+            task_user_id="user-1",
         ),
         connection,
     )

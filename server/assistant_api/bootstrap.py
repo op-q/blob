@@ -11,6 +11,7 @@ from server.reasoning.openai_provider import OpenAIResponsesProvider
 from server.storage import (
     ConnectorRepository,
     MemoryRepository,
+    TaskRepository,
     UserRecord,
     UserRepository,
     connect,
@@ -26,18 +27,23 @@ def build_runtime_from_environment() -> AssistantRuntime:
         OllamaReasoningProvider.from_environment()
         or OpenAIResponsesProvider.from_environment()
     )
+    local_repositories = build_local_repositories_from_environment()
     (
         memory_repository,
         memory_user_id,
         connector_repository,
         connector_user_id,
-    ) = build_local_repositories_from_environment()
+    ) = local_repositories[:4]
+    task_repository = local_repositories[4] if len(local_repositories) > 4 else None
+    task_user_id = local_repositories[5] if len(local_repositories) > 5 else None
     if reasoning_provider is None:
         return AssistantRuntime(
             memory_repository=memory_repository,
             memory_user_id=memory_user_id,
             connector_repository=connector_repository,
             connector_user_id=connector_user_id,
+            task_repository=task_repository,
+            task_user_id=task_user_id,
         )
 
     return AssistantRuntime(
@@ -46,11 +52,13 @@ def build_runtime_from_environment() -> AssistantRuntime:
         memory_user_id=memory_user_id,
         connector_repository=connector_repository,
         connector_user_id=connector_user_id,
+        task_repository=task_repository,
+        task_user_id=task_user_id,
     )
 
 
 def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str | None]:
-    memory_repository, memory_user_id, _, _ = build_local_repositories_from_environment()
+    memory_repository, memory_user_id, *_ = build_local_repositories_from_environment()
     return memory_repository, memory_user_id
 
 
@@ -59,9 +67,11 @@ def build_local_repositories_from_environment() -> tuple[
     str | None,
     ConnectorRepository | None,
     str | None,
+    TaskRepository | None,
+    str | None,
 ]:
     if os.environ.get("ASSISTANT_DISABLE_MEMORY", "").lower() in {"1", "true", "yes"}:
-        return None, None, None, None
+        return None, None, None, None, None, None
 
     connection = connect()
     initialize_database(connection)
@@ -81,6 +91,8 @@ def build_local_repositories_from_environment() -> tuple[
         MemoryRepository(connection),
         user_id,
         connector_repository,
+        user_id,
+        TaskRepository(connection),
         user_id,
     )
 

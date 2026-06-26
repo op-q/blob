@@ -9,6 +9,8 @@ from server.storage import (
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
+    TaskCapsuleRecord,
+    TaskRepository,
     UserRecord,
     UserRepository,
     WorkerDefinitionRecord,
@@ -177,6 +179,48 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(len(forgotten), 1)
         self.assertEqual(repository.list_for_user("user-1"), [])
 
+    def test_task_repository_tracks_one_current_capsule_and_run_log(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = TaskRepository(self.connection)
+
+        first = repository.create_current(
+            user_id="user-1",
+            objective="Build the operator loop.",
+            next_action="Add task commands.",
+            budget="one hour",
+        )
+        repository.add_run_entry(task_id=first.id, summary="Created the first task.")
+        updated = repository.update_current(
+            user_id="user-1",
+            status="blocked",
+            blocker="Need a product decision.",
+        )
+
+        self.assertEqual(
+            updated,
+            TaskCapsuleRecord(
+                id=first.id,
+                user_id="user-1",
+                objective="Build the operator loop.",
+                status="blocked",
+                next_action="Add task commands.",
+                blocker="Need a product decision.",
+                budget="one hour",
+            ),
+        )
+        self.assertEqual(
+            [entry.summary for entry in repository.list_run_entries(first.id)],
+            ["Created the first task."],
+        )
+
+        second = repository.create_current(
+            user_id="user-1",
+            objective="Draft the worker packet.",
+        )
+
+        self.assertEqual(repository.get_current("user-1"), second)
+        self.assertEqual(repository.get(first.id).status, "stopped")
+
     def test_worker_repository_upserts_worker_definition(self) -> None:
         repository = WorkerRepository(self.connection)
 
@@ -213,6 +257,10 @@ class StorageTests(unittest.TestCase):
                     name="events.insert",
                     description="Create an event.",
                     requires_approval=True,
+                    input_schema_json='{"type":"object"}',
+                    risk_level="write",
+                    policy_status="allowed",
+                    approval_mode="per_call",
                 ),
             ),
         )
@@ -225,6 +273,10 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(definition.verification_status, "passed")
         self.assertEqual(actions[0].name, "events.insert")
         self.assertTrue(actions[0].requires_approval)
+        self.assertEqual(actions[0].input_schema_json, '{"type":"object"}')
+        self.assertEqual(actions[0].risk_level, "write")
+        self.assertEqual(actions[0].policy_status, "allowed")
+        self.assertEqual(actions[0].approval_mode, "per_call")
         self.assertEqual(repository.list_connections_for_user("user-1"), [])
 
     def test_connector_repository_dedupes_global_definitions_by_name(self) -> None:

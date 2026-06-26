@@ -170,7 +170,7 @@ Goal: add more useful tools without letting model text bypass policy.
   the global available connector catalog.
 - [x] Add first-pass realness checks for connector docs URLs before accepting a
   dynamic connector candidate.
-- [ ] Add a dynamic connector listing command for the global catalog, statuses,
+- [x] Add a dynamic connector listing command for the global catalog, statuses,
   source metadata, and action risk/schema metadata.
 - [ ] Add production Google OAuth connect, refresh, and disconnect flow.
 - [x] Add Calendar read command backed by the Google Calendar connector boundary.
@@ -188,14 +188,19 @@ wrapper around them.
 
 - [x] Decide that ChatGPT/MCP is a connector path, not Blob's core brain.
 - [x] Document that models are replaceable reasoning adapters behind server policy.
-- [ ] Define ChatGPT/MCP connector docs, scopes, actions, and approval rules.
+- [x] Define MCP connector docs, scopes, actions, and approval rules.
 - [x] Decide that the first bridge should be dynamic MCP/OpenAPI-style connector
   ingestion before more hand-written service APIs.
 - [ ] Prevent reasoning output from directly triggering connector execution.
 - [ ] Add audit log objects for future security-sensitive bridge behavior.
-- [ ] Add MCP connector admission rules for local, remote, authenticated, and
+- [x] Add first-pass MCP connector admission rules for local, remote, authenticated, and
   untrusted servers.
-- [ ] Add MCP tool allowlists and per-tool approval requirements.
+- [x] Add MCP candidate admission into the global connector catalog with source
+  metadata and declared tools.
+- [x] Add stdio MCP discovery for `initialize` and `tools/list`.
+- [x] Normalize discovered MCP tool schemas into `connector_actions`.
+- [x] Add MCP tool allowlists and per-tool approval requirements.
+- [x] Route approved MCP tool calls through `ConnectorExecutor`.
 - [ ] Add sandboxing rules for connector-provided code, files, and tool output.
 - [ ] Add connector-result provenance so Blob can cite which MCP/API produced a
   result.
@@ -205,8 +210,34 @@ wrapper around them.
 Goal: make Blob able to keep working over time without silently exceeding user
 permission.
 
-- [ ] Define autonomy modes for discuss, read, draft, approved write, and
+- [x] Define Blob as a general attention-preserving operator, with development
+  as the first proving ground rather than the product boundary.
+- [x] Add a dev-first autonomous agent workflow for Codex/Claude task packets,
+  review prompts, validation, and handoff updates.
+- [x] Add a durable task capsule model for one active objective with scope,
+  status, next action, blocker, run log, and budget.
+- [x] Add terminal commands to show, update, pause, and stop the current task
+  capsule.
+- [x] Add a command that drafts a bounded Codex/Claude task packet from the
+  current objective and repo docs.
+- [x] Define autonomy modes for discuss, read, draft, approved write, and
   delegated routine.
+- [x] Decide on one cross-platform desktop shell under `apps/desktop`, starting
+  Linux-first with React, Vite, Electron, and OS-specific adapters.
+- [x] Inject the current task capsule into reasoning context so Blob can answer
+  with the active objective in view.
+- [x] Expose the current task capsule through `/v1/task` and `task.current`
+  component serialization for future clients.
+- [x] Scaffold the minimal `apps/desktop` Electron/Vite shell after the server
+  task/component contract is stable enough to render.
+- [x] Pivot the desktop shell to a transparent always-on-top draggable Rive face
+  overlay instead of a dashboard.
+- [x] Define the public one-command installer shape for Linux/macOS curl and
+  Windows PowerShell.
+- [ ] Add signed release artifacts and checksum verification behind the hosted
+  desktop installer.
+- [ ] Add a first local worker/agent handoff adapter around the `/task packet`
+  format.
 - [ ] Add durable task/routine records with owner, objective, scope, status,
   schedule, approval policy, and recent run log.
 - [ ] Add a scheduler worker for narrow local routines.

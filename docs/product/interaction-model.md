@@ -170,3 +170,22 @@ at the top. Auth, approvals, connector prompts, projects, task cards, and other
 work surfaces appear below Blob as temporary components.
 
 See `docs/product/mobile-app.md` for the detailed mobile product rules.
+
+## Desktop App
+
+The desktop app should be even smaller than mobile.
+
+Blob Desktop is a transparent always-on-top face/listener overlay, not a
+dashboard. The user should be able to move Blob around the screen and talk to
+him while other programs remain visible underneath.
+
+The core desktop UI is:
+
+- a Rive Blob face on a transparent background
+- minimal listening/speaking/blocked/offline state
+- tiny hover-only controls for local window actions
+
+Desktop may use tray presence, notifications, or temporary read-only surfaces
+later, but the default signed-in state should remain just Blob. Do not turn the
+desktop app into a project dashboard, chat history window, or manual control
+panel.

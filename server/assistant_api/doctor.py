@@ -18,6 +18,10 @@ SUPABASE_PUSH_KEYS = (
     "SUPABASE_DB_PASSWORD",
     "DATABASE_URL",
 )
+SUPABASE_LINK_KEYS = (
+    "SUPABASE_PROJECT_REF",
+    "SUPABASE_DB_PASSWORD",
+)
 SUPABASE_AUTH_KEYS = (
     "SUPABASE_URL",
     "SUPABASE_PUBLISHABLE_KEY",
@@ -51,7 +55,11 @@ def build_setup_report(
 ) -> list[SetupCheck]:
     environment = env if env is not None else os.environ
     db_path = database_path or default_database_path()
-    cli_path = supabase_cli if supabase_cli is not None else shutil.which("supabase")
+    cli_path = (
+        supabase_cli
+        if supabase_cli is not None
+        else shutil.which("supabase") or shutil.which("npx")
+    )
 
     checks = [
         SetupCheck(
@@ -151,11 +159,42 @@ def supabase_push_check(
     env: Mapping[str, str],
     cli_path: str | None,
 ) -> SetupCheck:
-    missing = missing_keys(env, SUPABASE_PUSH_KEYS)
     missing_bits = []
     if cli_path is None:
-        missing_bits.append("supabase CLI")
-    missing_bits.extend(missing)
+        missing_bits.append("supabase CLI or npx")
+
+    database_url_ready = is_set(env, "DATABASE_URL")
+    linked_cli_ready = not missing_keys(env, SUPABASE_LINK_KEYS)
+    token_ready = is_set(env, "SUPABASE_ACCESS_TOKEN")
+
+    if cli_path is not None and database_url_ready:
+        return SetupCheck(
+            "supabase db push",
+            "ok",
+            "CLI available; DATABASE_URL can push with --db-url",
+        )
+
+    if cli_path is not None and linked_cli_ready:
+        auth_detail = (
+            "SUPABASE_ACCESS_TOKEN present"
+            if token_ready
+            else "run supabase login or set SUPABASE_ACCESS_TOKEN"
+        )
+        return SetupCheck(
+            "supabase db push",
+            "ok",
+            f"CLI available; linked-project vars present; {auth_detail}",
+        )
+
+    missing_direct = [] if database_url_ready else ["DATABASE_URL"]
+    missing_linked = missing_keys(env, SUPABASE_LINK_KEYS)
+    if missing_direct or missing_linked:
+        alternatives: list[str] = []
+        if missing_direct:
+            alternatives.append(", ".join(missing_direct))
+        if missing_linked:
+            alternatives.append("linked vars " + ", ".join(missing_linked))
+        missing_bits.append("either " + " or ".join(alternatives))
 
     if missing_bits:
         return SetupCheck(
@@ -185,7 +224,20 @@ def sqlite_tables(path: Path) -> set[str]:
 
 
 def is_set(env: Mapping[str, str], key: str) -> bool:
-    return bool(env.get(key))
+    value = env.get(key, "").strip()
+    if not value:
+        return False
+
+    lowered = value.lower()
+    placeholder_markers = (
+        "[project-ref]",
+        "[password]",
+        "your-project-ref",
+        "your-password",
+        "your-token",
+        "your-key",
+    )
+    return not any(marker in lowered for marker in placeholder_markers)
 
 
 def missing_keys(env: Mapping[str, str], keys: tuple[str, ...]) -> list[str]:

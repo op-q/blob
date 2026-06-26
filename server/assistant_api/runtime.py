@@ -7,6 +7,9 @@ from server.storage.repositories import (
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
+    TaskCapsuleRecord,
+    TaskRepository,
+    TaskRunEntryRecord,
 )
 from server.reasoning.models import (
     ConversationMessage,
@@ -25,12 +28,20 @@ from server.connectors.execution import (
     ConnectorExecutor,
     ConnectorPolicyGate,
 )
+from server.connectors.mcp import (
+    McpConnector,
+    McpDiscoveryError,
+    McpDiscoveryResult,
+    discover_mcp_stdio,
+    service_actions_from_mcp_tools,
+)
 from server.connectors.policy import (
     ConnectorAdmissionDecision,
     ConnectorAdmissionRequest,
     ConnectorAdmissionStatus,
     evaluate_connector_candidate,
     parse_connector_candidate,
+    parse_mcp_candidate,
     validate_docs_url,
 )
 from server.connectors.services import (
@@ -87,6 +98,8 @@ class AssistantRuntime:
     memory_user_id: str | None = None
     connector_repository: ConnectorRepository | None = None
     connector_user_id: str | None = None
+    task_repository: TaskRepository | None = None
+    task_user_id: str | None = None
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -107,7 +120,31 @@ class AssistantRuntime:
             ):
                 self.service_registry.register(connector)
 
+        self.hydrate_mcp_connectors()
+
         self.component_registry = build_component_registry(self.service_registry)
+
+    def hydrate_mcp_connectors(self) -> None:
+        if self.connector_repository is None:
+            return
+
+        for definition in self.connector_repository.list_definitions():
+            if (
+                definition.source_type != "mcp"
+                or definition.status != "accepted"
+                or not definition.source_locator.strip()
+            ):
+                continue
+
+            self.service_registry.register(
+                McpConnector(
+                    name=definition.name,
+                    command_line=definition.source_locator,
+                    actions=tuple(
+                        self.connector_repository.actions_for(definition.name)
+                    ),
+                )
+            )
 
     def respond(self, message: TerminalMessage) -> AssistantResponse:
         text = message.text.strip()
@@ -132,7 +169,11 @@ class AssistantRuntime:
             directed_response = self.respond_to_directive(
                 text=text,
                 directive=reflex_response,
-                intent_lines=[*intent.context_lines(), *memory_context_lines(memory_lines)],
+                intent_lines=[
+                    *intent.context_lines(),
+                    *memory_context_lines(memory_lines),
+                    *task_context_lines(self.current_task()),
+                ],
             )
             return self.finalize_response(text, command, directed_response)
 
@@ -146,6 +187,7 @@ class AssistantRuntime:
                                 "Server intent analysis:",
                                 *intent.context_lines(),
                                 *memory_context_lines(memory_lines),
+                                *task_context_lines(self.current_task()),
                                 "The server owns connector execution and approval policy.",
                             RESPONSE_STYLE_PROMPT,
                             WORK_MODEL_PROMPT,
@@ -442,6 +484,10 @@ class AssistantRuntime:
                 speech=format_activity_events(self.activity_events),
             )
 
+        task_command = parse_task_command(text, command)
+        if task_command is not None:
+            return self.respond_to_task_command(*task_command)
+
         calendar_request = parse_calendar_command(text, command)
         if calendar_request is not None:
             return self.respond_with_calendar(calendar_request)
@@ -450,7 +496,7 @@ class AssistantRuntime:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Components",
-                speech=format_component_list(self.component_registry.list()),
+                speech=format_component_list(self.component_definitions()),
             )
 
         if command in {"/connectors", "/connector list", "/list connectors"}:
@@ -468,6 +514,15 @@ class AssistantRuntime:
                 caption="Connectors",
                 speech=connector_command_help(),
             )
+
+        if command in {"/connector catalog", "/connectors catalog", "/catalog"}:
+            return self.respond_with_connector_catalog()
+
+        mcp_discovery_prefixes = ("discover mcp ", "inspect mcp ")
+        for prefix in mcp_discovery_prefixes:
+            if command.startswith(prefix):
+                raw_candidate = text[len(prefix) :].strip()
+                return self.respond_to_mcp_discovery(raw_candidate)
 
         if command in {
             "/connector status",
@@ -496,6 +551,27 @@ class AssistantRuntime:
                 connector_disconnect_name,
                 status="not_connected",
             )
+
+        mcp_admission_prefixes = (
+            "connect mcp ",
+            "check mcp ",
+            "greenlight mcp ",
+            "evaluate mcp ",
+        )
+        for prefix in mcp_admission_prefixes:
+            if command.startswith(prefix):
+                raw_candidate = text[len(prefix) :].strip()
+                candidate = parse_mcp_candidate(raw_candidate)
+                decision = evaluate_connector_candidate(candidate)
+                proposal = self.persist_connector_admission(candidate, decision)
+                speech = format_connector_admission(decision)
+                if proposal is not None:
+                    speech = f"{speech}\n\nSaved connector: {proposal.name} ({proposal.status})"
+                return AssistantResponse(
+                    face_state=face_state_for_admission(decision),
+                    caption=caption_for_admission(decision),
+                    speech=speech,
+                )
 
         admission_prefixes = (
             "connect app ",
@@ -529,6 +605,235 @@ class AssistantRuntime:
                 return self.respond_with_connector(connector_name)
 
         return None
+
+    def respond_to_task_command(
+        self,
+        action: str,
+        payload: str,
+    ) -> AssistantResponse:
+        if self.task_repository is None or self.task_user_id is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Task storage unavailable",
+                speech="Task storage is not attached, so I cannot hold a current objective.",
+            )
+
+        if action == "help":
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Task",
+                speech=task_command_help(),
+            )
+
+        if action in {"status", "show"}:
+            current = self.task_repository.get_current(self.task_user_id)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Task",
+                speech=self.format_current_task(current),
+            )
+
+        if action == "start":
+            if not payload:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task",
+                    speech='Use "/task start <objective>".',
+                )
+            previous = self.task_repository.get_current(self.task_user_id)
+            current = self.task_repository.create_current(
+                user_id=self.task_user_id,
+                objective=payload,
+            )
+            lines = [f"Current task: {current.objective}"]
+            if previous is not None:
+                lines.append(f"Stopped previous task: {previous.objective}")
+            return AssistantResponse(
+                face_state=FaceState.WORKING,
+                caption="Task started",
+                speech="\n".join(lines),
+            )
+
+        if action == "next":
+            if not payload:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task",
+                    speech='Use "/task next <next action>".',
+                )
+            current = self.task_repository.update_current(
+                user_id=self.task_user_id,
+                next_action=payload,
+            )
+            return self.task_update_response(current, "Next action updated.")
+
+        if action == "scope":
+            if not payload:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task",
+                    speech='Use "/task scope <scope>".',
+                )
+            current = self.task_repository.update_current(
+                user_id=self.task_user_id,
+                scope=payload,
+            )
+            return self.task_update_response(current, "Scope updated.")
+
+        if action == "budget":
+            if not payload:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task",
+                    speech='Use "/task budget <budget>".',
+                )
+            current = self.task_repository.update_current(
+                user_id=self.task_user_id,
+                budget=payload,
+            )
+            return self.task_update_response(current, "Budget updated.")
+
+        if action == "blocker":
+            if not payload:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task",
+                    speech='Use "/task blocker <what is blocking progress>".',
+                )
+            current = self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="blocked",
+                blocker=payload,
+            )
+            return self.task_update_response(current, "Task marked blocked.")
+
+        if action == "unblock":
+            current = self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="active",
+                blocker="",
+            )
+            return self.task_update_response(current, "Task unblocked.")
+
+        if action == "pause":
+            current = self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="paused",
+            )
+            return self.task_update_response(current, "Task paused.")
+
+        if action == "resume":
+            current = self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="active",
+            )
+            return self.task_update_response(current, "Task resumed.")
+
+        if action in {"stop", "done"}:
+            current = self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="done" if action == "done" else "stopped",
+            )
+            if current is None:
+                return no_current_task_response()
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Task",
+                speech=f"Task {current.status}: {current.objective}",
+            )
+
+        if action == "log":
+            if not payload:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task",
+                    speech='Use "/task log <what happened>".',
+                )
+            current = self.task_repository.get_current(self.task_user_id)
+            if current is None:
+                return no_current_task_response()
+            entry = self.task_repository.add_run_entry(
+                task_id=current.id,
+                summary=payload,
+            )
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Task log",
+                speech=f"Logged: {entry.summary}",
+            )
+
+        if action == "packet":
+            current = self.task_repository.get_current(self.task_user_id)
+            if current is None:
+                return no_current_task_response()
+            entries = self.task_repository.list_run_entries(current.id)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Task packet",
+                speech=format_task_packet(current, entries, agent=payload),
+            )
+
+        return AssistantResponse(
+            face_state=FaceState.CONFUSED,
+            caption="Task",
+            speech=task_command_help(),
+        )
+
+    def current_task(self) -> TaskCapsuleRecord | None:
+        if self.task_repository is None or self.task_user_id is None:
+            return None
+
+        return self.task_repository.get_current(self.task_user_id)
+
+    def current_task_run_entries(
+        self,
+        *,
+        limit: int = 5,
+    ) -> list[TaskRunEntryRecord]:
+        current = self.current_task()
+        if current is None or self.task_repository is None:
+            return []
+
+        return self.task_repository.list_run_entries(current.id, limit=limit)
+
+    def current_task_component(self) -> ComponentDefinition | None:
+        current = self.current_task()
+        if current is None:
+            return None
+
+        return task_component(current)
+
+    def component_definitions(self) -> list[ComponentDefinition]:
+        components = self.component_registry.list()
+        current_task = self.current_task_component()
+        if current_task is not None:
+            components.append(current_task)
+
+        return sorted(components, key=lambda component: component.id)
+
+    def format_current_task(self, current: TaskCapsuleRecord | None) -> str:
+        if current is None:
+            return "No current task capsule."
+
+        entries = []
+        if self.task_repository is not None:
+            entries = self.task_repository.list_run_entries(current.id)
+
+        return format_task_status(current, entries)
+
+    def task_update_response(
+        self,
+        current: TaskCapsuleRecord | None,
+        prefix: str,
+    ) -> AssistantResponse:
+        if current is None:
+            return no_current_task_response()
+
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Task",
+            speech=f"{prefix}\n{format_task_status(current, [])}",
+        )
 
     def respond_with_web_search(self, query: str) -> AssistantResponse:
         if not query:
@@ -597,6 +902,7 @@ class AssistantRuntime:
         self,
         candidate: ConnectorAdmissionRequest,
         decision: ConnectorAdmissionDecision,
+        service_actions: tuple[ServiceAction, ...] | None = None,
     ) -> ConnectorDefinitionRecord | None:
         if (
             self.connector_repository is None
@@ -617,18 +923,20 @@ class AssistantRuntime:
                 status=lifecycle_status,
                 status_message=status_message,
                 source_type=source_type_for_candidate(candidate),
-                source_locator=candidate.docs_url or "",
+                source_locator=source_locator_for_candidate(candidate),
                 verification_status=verification_status_for_admission(decision),
                 verification_message=status_message,
                 icon=source_name,
             ),
-            tuple(
+            service_actions
+            if service_actions is not None
+            else tuple(
                 ServiceAction(
-                    name=action,
-                    description=f"{display_name} action: {action}.",
-                    requires_approval=action_requires_approval(action),
+                    name=action_name,
+                    description=f"{display_name} action: {action_name}.",
+                    requires_approval=action_requires_approval(action_name),
                 )
-                for action in candidate.actions
+                for action_name in candidate.actions
             ),
         )
 
@@ -770,6 +1078,102 @@ class AssistantRuntime:
             speech=format_connector_statuses(self.connector_statuses()),
         )
 
+    def respond_with_connector_catalog(self) -> AssistantResponse:
+        if self.connector_repository is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Connector catalog",
+                speech="Connector catalog storage is not attached.",
+            )
+
+        definitions = self.connector_repository.list_definitions()
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Connector catalog",
+            speech=format_connector_catalog(self.connector_repository, definitions),
+        )
+
+    def respond_to_mcp_discovery(self, raw_candidate: str) -> AssistantResponse:
+        if self.connector_repository is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="MCP discovery",
+                speech="Connector catalog storage is not attached.",
+            )
+
+        candidate = parse_mcp_candidate(raw_candidate)
+        if not candidate.name.strip():
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="MCP discovery",
+                speech="Tell me the MCP server name before discovery.",
+            )
+
+        command_line = mcp_stdio_command_for_candidate(candidate)
+        if command_line is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="MCP discovery",
+                speech="Only stdio MCP discovery is supported in this slice.",
+            )
+        if not command_line:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="MCP discovery",
+                speech='Use command="<local MCP server command>" for stdio discovery.',
+            )
+
+        try:
+            discovery = discover_mcp_stdio(command_line)
+        except McpDiscoveryError as exc:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="MCP discovery",
+                speech=f"MCP discovery failed: {exc}",
+            )
+
+        service_actions = service_actions_from_mcp_tools(discovery.tools)
+        discovered_candidate = ConnectorAdmissionRequest(
+            name=candidate.name,
+            docs_url=candidate.docs_url,
+            description=(
+                candidate.description
+                or f"MCP server discovered from `{command_line}`."
+            ),
+            category=candidate.category or "mcp",
+            auth_method=candidate.auth_method or "env",
+            scopes=candidate.scopes,
+            actions=tuple(action.name for action in service_actions),
+            source_type="mcp",
+            source_locator=command_line,
+            transport="stdio",
+        )
+        decision = evaluate_connector_candidate(discovered_candidate)
+        proposal = self.persist_connector_admission(
+            discovered_candidate,
+            decision,
+            service_actions=service_actions,
+        )
+        if decision.is_greenlit:
+            self.service_registry.register(
+                McpConnector(
+                    name=normalize_connector_source_name(candidate.name),
+                    command_line=command_line,
+                    actions=service_actions,
+                    server_name=discovery.server_name,
+                )
+            )
+            self.component_registry = build_component_registry(self.service_registry)
+        return AssistantResponse(
+            face_state=face_state_for_admission(decision),
+            caption="MCP discovery",
+            speech=format_mcp_discovery(
+                discovery=discovery,
+                decision=decision,
+                proposal=proposal,
+            ),
+        )
+
     def respond_to_connector_connection_change(
         self,
         connector_name: str,
@@ -843,6 +1247,21 @@ def memory_context_lines(memory_lines: list[str]) -> list[str]:
         return ["Server memory brief: no relevant memory."]
 
     return ["Server memory brief:", *memory_lines]
+
+
+def task_context_lines(task: TaskCapsuleRecord | None) -> list[str]:
+    if task is None:
+        return ["Server current task: none."]
+
+    return [
+        "Server current task:",
+        f"- objective: {task.objective}",
+        f"- status: {task.status}",
+        f"- scope: {format_task_field(task.scope)}",
+        f"- next action: {format_task_field(task.next_action)}",
+        f"- blocker: {format_task_field(task.blocker)}",
+        f"- budget: {format_task_field(task.budget)}",
+    ]
 
 
 def format_memory_lines(memory_lines: list[str]) -> str:
@@ -1058,6 +1477,70 @@ def format_connector_statuses(statuses: list[dict[str, object]]) -> str:
     return "\n".join(lines)
 
 
+def format_connector_catalog(
+    repository: ConnectorRepository,
+    definitions: list[ConnectorDefinitionRecord],
+) -> str:
+    if not definitions:
+        return "No connector catalog entries yet."
+
+    lines = ["Connector catalog:"]
+    for definition in definitions:
+        actions = repository.actions_for(definition.name)
+        action_names = ", ".join(format_catalog_action(action) for action in actions)
+        if not action_names:
+            action_names = "no actions"
+        lines.append(
+            (
+                f"- {definition.name}: {definition.status}; "
+                f"source={definition.source_type}; "
+                f"verification={definition.verification_status}; "
+                f"locator={definition.source_locator or '(unset)'}; "
+                f"actions={action_names}"
+            )
+        )
+    return "\n".join(lines)
+
+
+def format_catalog_action(action: ServiceAction) -> str:
+    risk_level = action.risk_level or ("write" if action.requires_approval else "read")
+    policy_status = action.policy_status or "allowed"
+    approval_mode = action.approval_mode or ("per_call" if action.requires_approval else "none")
+    details = [risk_level, policy_status, approval_mode]
+    if action.input_schema_json and action.input_schema_json != "{}":
+        details.append("schema")
+    return f"{action.name}({', '.join(details)})"
+
+
+def format_mcp_discovery(
+    *,
+    discovery: McpDiscoveryResult,
+    decision: ConnectorAdmissionDecision,
+    proposal: ConnectorDefinitionRecord | None,
+) -> str:
+    tool_names = ", ".join(tool.name for tool in discovery.tools) or "none"
+    server_label = discovery.server_name or "(unnamed server)"
+    if discovery.server_version:
+        server_label = f"{server_label} {discovery.server_version}"
+
+    lines = [
+        "MCP discovery:",
+        f"- server: {server_label}",
+        f"- protocol: {discovery.protocol_version}",
+        f"- tools: {tool_names}",
+        f"- admission: {decision.status}",
+    ]
+    if decision.requirements:
+        lines.append("Requirements:")
+        lines.extend(f"- {requirement}" for requirement in decision.requirements)
+    if decision.action_notes:
+        lines.append("Action notes:")
+        lines.extend(f"- {note}" for note in decision.action_notes)
+    if proposal is not None:
+        lines.append(f"Saved connector: {proposal.name} ({proposal.status})")
+    return "\n".join(lines)
+
+
 def format_pending_approvals(approvals: dict[str, ServiceRequest]) -> str:
     if not approvals:
         return "No pending approvals."
@@ -1084,15 +1567,213 @@ def format_activity_events(events: list[ServiceActivityEvent]) -> str:
     return "\n".join(lines)
 
 
+def task_command_help() -> str:
+    return "\n".join(
+        [
+            "Task commands:",
+            "- /task",
+            "- /task start <objective>",
+            "- /task next <next action>",
+            "- /task scope <scope>",
+            "- /task budget <budget>",
+            "- /task blocker <blocker>",
+            "- /task unblock",
+            "- /task log <what happened>",
+            "- /task packet [codex|claude]",
+            "- /task handoff [codex|claude]",
+            "- /task pause",
+            "- /task resume",
+            "- /task stop",
+            "- /task done",
+        ]
+    )
+
+
+def parse_task_command(text: str, command: str) -> tuple[str, str] | None:
+    if command in {"/task", "/task status", "/task current", "/task show"}:
+        return "status", ""
+
+    if command == "/task help":
+        return "help", ""
+
+    prefix = "/task "
+    if not command.startswith(prefix):
+        return None
+
+    raw = text[len(prefix) :].strip()
+    raw_command = raw.lower()
+    if raw_command in {
+        "pause",
+        "resume",
+        "stop",
+        "done",
+        "unblock",
+    }:
+        return raw_command, ""
+
+    if raw_command in {"packet", "handoff"}:
+        return "packet", ""
+
+    for packet_action in ("packet", "handoff"):
+        packet_prefix = f"{packet_action} "
+        if raw_command.startswith(packet_prefix):
+            return "packet", raw[len(packet_prefix) :].strip()
+
+    for action in ("start", "next", "scope", "budget", "blocker", "log"):
+        if raw_command == action:
+            return action, ""
+        action_prefix = f"{action} "
+        if raw_command.startswith(action_prefix):
+            return action, raw[len(action_prefix) :].strip()
+
+    return "unknown", raw
+
+
+def format_task_status(
+    task: TaskCapsuleRecord,
+    entries: list[TaskRunEntryRecord],
+) -> str:
+    lines = [
+        "Current task:",
+        f"- objective: {task.objective}",
+        f"- status: {task.status}",
+        f"- scope: {format_task_field(task.scope)}",
+        f"- next action: {format_task_field(task.next_action)}",
+        f"- blocker: {format_task_field(task.blocker)}",
+        f"- budget: {format_task_field(task.budget)}",
+    ]
+    if entries:
+        lines.append("Recent run log:")
+        lines.extend(f"- {entry.summary}" for entry in entries)
+    return "\n".join(lines)
+
+
+def format_task_packet(
+    task: TaskCapsuleRecord,
+    entries: list[TaskRunEntryRecord],
+    *,
+    agent: str = "",
+) -> str:
+    run_log = "None yet."
+    if entries:
+        run_log = "\n".join(f"- {entry.summary}" for entry in entries)
+
+    agent_name = normalize_task_packet_agent(agent)
+    agent_lines = task_packet_agent_lines(agent_name)
+
+    return "\n".join(
+        [
+            *agent_lines,
+            "Objective:",
+            task.objective,
+            "",
+            "Why:",
+            "This moves Blob toward a general attention-preserving operator.",
+            "",
+            "Scope:",
+            format_task_field(task.scope),
+            "",
+            "Constraints:",
+            (
+                "Keep Blob server-first. Preserve user changes. Keep autonomy "
+                "visible, scoped, and approval-driven."
+            ),
+            "",
+            "Current state:",
+            f"status={task.status}",
+            f"next_action={format_task_field(task.next_action)}",
+            f"blocker={format_task_field(task.blocker)}",
+            f"budget={format_task_field(task.budget)}",
+            "",
+            "Recent run log:",
+            run_log,
+            "",
+            "Allowed actions:",
+            "Local repo inspection, focused edits, tests, docs, and handoff updates.",
+            "",
+            "Approval required:",
+            (
+                "External services, credentials, destructive commands, hosted "
+                "infrastructure, push, deploy, or paid resources."
+            ),
+            "",
+            "Validation:",
+            "Run targeted tests for touched behavior, then broader checks when shared code changes.",
+            "",
+            "Handoff:",
+            "Update docs/checklist.md and saves/blob-version-history.md after meaningful work.",
+        ]
+    )
+
+
+def normalize_task_packet_agent(agent: str) -> str:
+    normalized = agent.strip().lower()
+    if normalized in {"codex", "claude"}:
+        return normalized
+
+    return ""
+
+
+def task_packet_agent_lines(agent: str) -> list[str]:
+    if agent == "codex":
+        return [
+            "Agent target: Codex",
+            "Start:",
+            "Read AGENTS.md, saves/blob-version-history.md, and docs/checklist.md before edits.",
+            "",
+        ]
+    if agent == "claude":
+        return [
+            "Agent target: Claude",
+            "Start:",
+            "Read AGENTS.md, saves/blob-version-history.md, and docs/checklist.md before edits.",
+            "",
+        ]
+
+    return []
+
+
+def format_task_field(value: str) -> str:
+    return value if value else "(unset)"
+
+
+def no_current_task_response() -> AssistantResponse:
+    return AssistantResponse(
+        face_state=FaceState.CONFUSED,
+        caption="Task",
+        speech='No current task capsule. Use "/task start <objective>" first.',
+    )
+
+
+def task_component(task: TaskCapsuleRecord) -> ComponentDefinition:
+    return ComponentDefinition(
+        id="task.current",
+        kind=ComponentKind.TASK,
+        title="Current Task",
+        description="Current operator task capsule.",
+        status=task.status,
+        fields={
+            "objective": task.objective,
+            "scope": format_task_field(task.scope),
+            "next_action": format_task_field(task.next_action),
+            "blocker": format_task_field(task.blocker),
+            "budget": format_task_field(task.budget),
+        },
+    )
+
+
 def connector_command_help() -> str:
     return "\n".join(
         [
             "Connector commands:",
             "- /connectors",
+            "- /connector catalog",
             "- /connector status",
             "- /connector <name>",
             "- /connect connector <name>",
             "- /disconnect connector <name>",
+            "- connect mcp <name> docs=<url> transport=<stdio|http> actions=<tools>",
+            "- discover mcp <name> docs=<url> command=\"<stdio command>\"",
         ]
     )
 
@@ -1724,10 +2405,16 @@ def normalize_connector_source_name(name: str) -> str:
 
 
 def should_persist_connector_candidate(candidate: ConnectorAdmissionRequest) -> bool:
-    if not candidate.name.strip() or not candidate.docs_url:
+    if not candidate.name.strip():
         return False
 
-    return not validate_docs_url(candidate.name, candidate.docs_url)
+    if candidate.docs_url:
+        return not validate_docs_url(candidate.name, candidate.docs_url)
+
+    return (
+        source_type_for_candidate(candidate) == "mcp"
+        and bool(candidate.source_locator.strip())
+    )
 
 
 def connector_lifecycle_status(decision: ConnectorAdmissionDecision) -> str:
@@ -1775,9 +2462,35 @@ def action_requires_approval(action_name: str) -> bool:
 
 
 def source_type_for_candidate(candidate: ConnectorAdmissionRequest) -> str:
+    if candidate.source_type:
+        return candidate.source_type
+
+    if candidate.category.lower() == "mcp" or candidate.transport:
+        return "mcp"
+
     docs_url = (candidate.docs_url or "").lower()
     if "mcp" in docs_url:
         return "mcp"
     if "openapi" in docs_url or "discovery" in docs_url:
         return "openapi"
     return "discovery"
+
+
+def source_locator_for_candidate(candidate: ConnectorAdmissionRequest) -> str:
+    if candidate.source_locator:
+        return candidate.source_locator
+
+    return candidate.docs_url or ""
+
+
+def mcp_stdio_command_for_candidate(
+    candidate: ConnectorAdmissionRequest,
+) -> str | None:
+    transport = candidate.transport or "stdio"
+    if transport != "stdio":
+        return None
+
+    locator = candidate.source_locator.strip()
+    if locator.startswith("http://") or locator.startswith("https://"):
+        return ""
+    return locator

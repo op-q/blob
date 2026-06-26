@@ -19,6 +19,10 @@ class ServiceAction:
     name: str
     description: str
     requires_approval: bool = False
+    input_schema_json: str = "{}"
+    risk_level: str = ""
+    policy_status: str = "allowed"
+    approval_mode: str = ""
 
 
 @dataclass(frozen=True)

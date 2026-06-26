@@ -1,0 +1,165 @@
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk/SpaceGrotesk-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk/SpaceGrotesk-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color: #181915;
+  background: transparent;
+  font-family: "Space Grotesk", Arial, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+button {
+  font: inherit;
+}
+
+.overlay-shell {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto auto;
+  place-items: center;
+  gap: 8px;
+  padding: 14px;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
+.blob-orb {
+  position: relative;
+  width: min(100%, 260px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+}
+
+.rive-stage {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.rive-stage canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.status-dot {
+  position: absolute;
+  right: 22%;
+  bottom: 14%;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #f8faf5;
+  border-radius: 999px;
+  background: #2f7a5f;
+  box-shadow: 0 4px 16px rgba(24, 25, 21, 0.24);
+}
+
+.status-dot-loading {
+  background: #7a815f;
+}
+
+.status-dot-error {
+  background: #c44d42;
+}
+
+.micro-caption {
+  width: min(100%, 270px);
+  min-height: 54px;
+  padding: 10px 12px;
+  border: 1px solid rgba(24, 25, 21, 0.13);
+  border-radius: 999px;
+  background: rgba(248, 250, 245, 0.86);
+  box-shadow: 0 12px 32px rgba(24, 25, 21, 0.14);
+  text-align: center;
+  backdrop-filter: blur(12px);
+  -webkit-app-region: drag;
+}
+
+.micro-caption span {
+  display: block;
+  margin-bottom: 2px;
+  color: #4e564a;
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.micro-caption p {
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: #181915;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overlay-controls {
+  display: flex;
+  gap: 7px;
+  opacity: 0;
+  transition: opacity 140ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.overlay-shell:hover .overlay-controls,
+.overlay-controls:focus-within {
+  opacity: 1;
+}
+
+.overlay-controls button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(24, 25, 21, 0.18);
+  border-radius: 999px;
+  color: #181915;
+  background: rgba(248, 250, 245, 0.9);
+  cursor: pointer;
+}
+
+.overlay-controls button:hover {
+  background: #ffffff;
+}
+
+.dev-footnote {
+  max-width: 260px;
+  margin: 0;
+  overflow: hidden;
+  color: rgba(24, 25, 21, 0.5);
+  font-size: 0.62rem;
+  line-height: 1.25;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

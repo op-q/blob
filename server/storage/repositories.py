@@ -65,6 +65,25 @@ class MemoryItemRecord:
     status: str = "active"
 
 
+@dataclass(frozen=True)
+class TaskCapsuleRecord:
+    id: str
+    user_id: str
+    objective: str
+    scope: str = ""
+    status: str = "active"
+    next_action: str = ""
+    blocker: str = ""
+    budget: str = ""
+
+
+@dataclass(frozen=True)
+class TaskRunEntryRecord:
+    id: str
+    task_id: str
+    summary: str
+
+
 class UserRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -153,9 +172,10 @@ class ConnectorRepository:
                 INSERT INTO connector_actions
                     (
                         connector_name, name, description, requires_approval,
-                        risk_level
+                        input_schema_json, risk_level, policy_status,
+                        approval_mode
                     )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -163,7 +183,10 @@ class ConnectorRepository:
                         action.name,
                         action.description,
                         int(action.requires_approval),
-                        risk_level_for_action(action),
+                        action.input_schema_json,
+                        action.risk_level or risk_level_for_action(action),
+                        action.policy_status,
+                        action.approval_mode or approval_mode_for_action(action),
                     )
                     for action in actions
                 ],
@@ -216,7 +239,9 @@ class ConnectorRepository:
     def actions_for(self, connector_name: str) -> list[ServiceAction]:
         rows = self.connection.execute(
             """
-            SELECT name, description, requires_approval
+            SELECT
+                name, description, requires_approval, input_schema_json,
+                risk_level, policy_status, approval_mode
             FROM connector_actions
             WHERE connector_name = ?
             ORDER BY name
@@ -228,6 +253,10 @@ class ConnectorRepository:
                 name=row["name"],
                 description=row["description"],
                 requires_approval=bool(row["requires_approval"]),
+                input_schema_json=row["input_schema_json"],
+                risk_level=row["risk_level"],
+                policy_status=row["policy_status"],
+                approval_mode=row["approval_mode"],
             )
             for row in rows
         ]
@@ -320,6 +349,7 @@ class ConnectorRepository:
                 status="connected",
             )
         }
+
 
 class AssistantSessionRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -497,6 +527,189 @@ class MemoryRepository:
         return records
 
 
+CURRENT_TASK_STATUSES = ("active", "paused", "blocked")
+
+
+class TaskRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def create_current(
+        self,
+        *,
+        user_id: str,
+        objective: str,
+        scope: str = "",
+        next_action: str = "",
+        budget: str = "",
+    ) -> TaskCapsuleRecord:
+        task = TaskCapsuleRecord(
+            id=str(uuid4()),
+            user_id=user_id,
+            objective=objective.strip(),
+            scope=scope.strip(),
+            next_action=next_action.strip(),
+            budget=budget.strip(),
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE task_capsules
+                SET status = 'stopped',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = ?
+                  AND status IN ('active', 'paused', 'blocked')
+                """,
+                (user_id,),
+            )
+            self.connection.execute(
+                """
+                INSERT INTO task_capsules
+                    (
+                        id, user_id, objective, scope, status, next_action,
+                        blocker, budget
+                    )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task.id,
+                    task.user_id,
+                    task.objective,
+                    task.scope,
+                    task.status,
+                    task.next_action,
+                    task.blocker,
+                    task.budget,
+                ),
+            )
+
+        return task
+
+    def get_current(self, user_id: str) -> TaskCapsuleRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT
+                id, user_id, objective, scope, status, next_action, blocker,
+                budget
+            FROM task_capsules
+            WHERE user_id = ?
+              AND status IN ('active', 'paused', 'blocked')
+            ORDER BY updated_at DESC, created_at DESC
+            LIMIT 1
+            """,
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        return task_capsule_from_row(row)
+
+    def get(self, task_id: str) -> TaskCapsuleRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT
+                id, user_id, objective, scope, status, next_action, blocker,
+                budget
+            FROM task_capsules
+            WHERE id = ?
+            """,
+            (task_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        return task_capsule_from_row(row)
+
+    def update_current(
+        self,
+        *,
+        user_id: str,
+        scope: str | None = None,
+        status: str | None = None,
+        next_action: str | None = None,
+        blocker: str | None = None,
+        budget: str | None = None,
+    ) -> TaskCapsuleRecord | None:
+        current = self.get_current(user_id)
+        if current is None:
+            return None
+
+        updated = TaskCapsuleRecord(
+            id=current.id,
+            user_id=current.user_id,
+            objective=current.objective,
+            scope=current.scope if scope is None else scope.strip(),
+            status=current.status if status is None else status.strip(),
+            next_action=(
+                current.next_action if next_action is None else next_action.strip()
+            ),
+            blocker=current.blocker if blocker is None else blocker.strip(),
+            budget=current.budget if budget is None else budget.strip(),
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE task_capsules
+                SET scope = ?,
+                    status = ?,
+                    next_action = ?,
+                    blocker = ?,
+                    budget = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (
+                    updated.scope,
+                    updated.status,
+                    updated.next_action,
+                    updated.blocker,
+                    updated.budget,
+                    updated.id,
+                ),
+            )
+
+        return self.get(updated.id)
+
+    def add_run_entry(
+        self,
+        *,
+        task_id: str,
+        summary: str,
+    ) -> TaskRunEntryRecord:
+        entry = TaskRunEntryRecord(
+            id=str(uuid4()),
+            task_id=task_id,
+            summary=summary.strip(),
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO task_run_entries (id, task_id, summary)
+                VALUES (?, ?, ?)
+                """,
+                (entry.id, entry.task_id, entry.summary),
+            )
+        return entry
+
+    def list_run_entries(
+        self,
+        task_id: str,
+        *,
+        limit: int = 5,
+    ) -> list[TaskRunEntryRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT id, task_id, summary
+            FROM task_run_entries
+            WHERE task_id = ?
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (task_id, limit),
+        ).fetchall()
+        return [task_run_entry_from_row(row) for row in rows]
+
+
 class WorkerRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -571,8 +784,36 @@ def connector_connection_from_row(row: sqlite3.Row) -> ConnectorConnectionRecord
     )
 
 
+def task_capsule_from_row(row: sqlite3.Row) -> TaskCapsuleRecord:
+    return TaskCapsuleRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        objective=row["objective"],
+        scope=row["scope"],
+        status=row["status"],
+        next_action=row["next_action"],
+        blocker=row["blocker"],
+        budget=row["budget"],
+    )
+
+
+def task_run_entry_from_row(row: sqlite3.Row) -> TaskRunEntryRecord:
+    return TaskRunEntryRecord(
+        id=row["id"],
+        task_id=row["task_id"],
+        summary=row["summary"],
+    )
+
+
 def risk_level_for_action(action: ServiceAction) -> str:
     if action.requires_approval:
         return "write"
 
     return "read"
+
+
+def approval_mode_for_action(action: ServiceAction) -> str:
+    if action.requires_approval:
+        return "per_call"
+
+    return "none"

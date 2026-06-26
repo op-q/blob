@@ -41,6 +41,8 @@ SCHEMA_STATEMENTS = (
         requires_approval INTEGER NOT NULL DEFAULT 0,
         input_schema_json TEXT NOT NULL DEFAULT '{}',
         risk_level TEXT NOT NULL DEFAULT 'read',
+        policy_status TEXT NOT NULL DEFAULT 'allowed',
+        approval_mode TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (connector_name, name),
         FOREIGN KEY (connector_name)
             REFERENCES connector_definitions (name)
@@ -100,6 +102,43 @@ SCHEMA_STATEMENTS = (
     """
     CREATE INDEX IF NOT EXISTS memory_items_user_kind_status_idx
     ON memory_items (user_id, kind, status)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS task_capsules (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        objective TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        next_action TEXT NOT NULL DEFAULT '',
+        blocker TEXT NOT NULL DEFAULT '',
+        budget TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS task_capsules_one_current_per_user_idx
+    ON task_capsules (user_id)
+    WHERE status IN ('active', 'paused', 'blocked')
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS task_run_entries (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (task_id)
+            REFERENCES task_capsules (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS task_run_entries_task_created_idx
+    ON task_run_entries (task_id, created_at)
     """,
     """
     CREATE TABLE IF NOT EXISTS worker_definitions (
@@ -201,6 +240,18 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             table_name="connector_actions",
             column_name="risk_level",
             definition="TEXT NOT NULL DEFAULT 'read'",
+        )
+        ensure_column(
+            connection,
+            table_name="connector_actions",
+            column_name="policy_status",
+            definition="TEXT NOT NULL DEFAULT 'allowed'",
+        )
+        ensure_column(
+            connection,
+            table_name="connector_actions",
+            column_name="approval_mode",
+            definition="TEXT NOT NULL DEFAULT ''",
         )
 
 

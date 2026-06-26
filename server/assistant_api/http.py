@@ -51,6 +51,27 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             "connectors": application.runtime.connector_statuses(),
         }
 
+    @fastapi_app.get("/v1/components")
+    def list_components() -> dict[str, object]:
+        return {
+            "components": [
+                component_to_dict(component)
+                for component in application.runtime.component_definitions()
+            ],
+        }
+
+    @fastapi_app.get("/v1/task")
+    def get_current_task() -> dict[str, object]:
+        task = application.runtime.current_task()
+        component = application.runtime.current_task_component()
+        return {
+            "task": task_to_dict(
+                task,
+                application.runtime.current_task_run_entries(),
+            ),
+            "component": component_to_dict(component) if component is not None else None,
+        }
+
     @fastapi_app.post("/v1/connectors/{connector_name}/connect")
     def connect_connector(connector_name: str) -> dict[str, object]:
         response = application.runtime.respond_to_connector_connection_change(
@@ -141,6 +162,48 @@ def assistant_response_to_dict(response: Any) -> dict[str, object]:
         "speech": response.speech,
         "user_id": response.user_id,
         "session_id": response.session_id,
+    }
+
+
+def component_to_dict(component: Any) -> dict[str, object]:
+    return {
+        "id": component.id,
+        "kind": component.kind.value,
+        "title": component.title,
+        "description": component.description,
+        "status": component.status,
+        "fields": component.fields,
+        "actions": [
+            {
+                "name": action.name,
+                "description": action.description,
+                "requires_approval": action.requires_approval,
+            }
+            for action in component.actions
+        ],
+    }
+
+
+def task_to_dict(task: Any, run_entries: list[Any]) -> dict[str, object] | None:
+    if task is None:
+        return None
+
+    return {
+        "id": task.id,
+        "user_id": task.user_id,
+        "objective": task.objective,
+        "scope": task.scope,
+        "status": task.status,
+        "next_action": task.next_action,
+        "blocker": task.blocker,
+        "budget": task.budget,
+        "run_log": [
+            {
+                "id": entry.id,
+                "summary": entry.summary,
+            }
+            for entry in run_entries
+        ],
     }
 
 

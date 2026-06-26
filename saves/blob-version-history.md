@@ -10,28 +10,30 @@ is continuity, not release history.
 
 ## Current Save
 
-- Date: 2026-06-24
+- Date: 2026-06-26
 - Why this file exists: preserve enough working context that Claude or a fresh
   Codex session can continue smoothly when the active agent runs out of tokens.
-- Current focus: keep Blob on a no-token local Ollama brain while turning
-  connectors into a dynamic runtime rather than one hand-written backend API per
-  service.
-- Current small goal: add a dynamic connector listing/import flow so the global
-  connector catalog, source metadata, and action metadata are visible before
-  execution.
-- Next likely engineering checkpoint: dynamic connector listing command,
-  MCP/OpenAPI discovery loader, then Calendar OAuth through the dynamic
-  connector path.
+- Current focus: make Blob a general attention-preserving operator that can
+  safely admit tools, AI workers, and MCP servers behind server-owned policy.
+- Current small goal: add a deliberate, explicit command surface for invoking
+  a connected MCP tool. The executor path is done, but there is still no way
+  to reach it outside `AssistantRuntime.execute_connector(...)` and tests.
+- Next likely engineering checkpoint: terminal/API entry point for MCP tool
+  calls that stays explicit and policy-gated; reasoning text must not trigger
+  it directly.
 
 ## Handoff Instructions For The Next Agent
 
 1. Read `AGENTS.md` first. It is the canonical repo guide.
 2. Read this file next to recover recent decisions and current working state.
 3. Read `docs/product/blob-v1-goals.md` for the product target.
-4. Read `docs/checklist.md` for the practical roadmap.
-5. Before making changes, run `git status --short` and preserve user or other
+4. Read `docs/product/attention-operator.md` for the broad operator direction.
+5. Read `docs/dev/autonomous-agent-workflow.md` for the dev-first autonomous
+   workflow.
+6. Read `docs/checklist.md` for the practical roadmap.
+7. Before making changes, run `git status --short` and preserve user or other
    agent edits.
-6. After meaningful work, append a row to `Message Log` and update `Current
+8. After meaningful work, append a row to `Message Log` and update `Current
    Save` if the focus or next checkpoint changed.
 
 ## Blob V1 Goal
@@ -83,6 +85,19 @@ prompt.
 | 2026-06-24 | Moved Blob toward no-token local reasoning and Calendar work. | Installed user-local Ollama, forced CPU mode due broken CUDA, pulled `qwen3:4b` and `llama3.2:3b`, chose `llama3.2:3b` as today's default, added Ollama think suppression, connector result statuses, activity events, approval requests, a Google Calendar connector scaffold, Calendar service docs, runtime commands, and roadmap checkpoints. |
 | 2026-06-24 | Reframed connectors as a dynamic backend runtime. | Added `docs/architecture/dynamic-connectors.md`, updated the checklist and docs map, and marked the Calendar scaffold as a prototype probe rather than the target service-specific architecture. |
 | 2026-06-24 | Built and simplified the dynamic connector catalog spine. | Added accepted/rejected/pending status messages, source/verification metadata, action risk metadata, and first-pass docs URL realness checks directly to the global connector catalog (`connector_definitions`/`connector_actions`). Kept `user_connector_connections` as the only per-user connector state. |
+| 2026-06-26 | Clarified the broad Blob goal with the user. | Defined Blob as a general attention-preserving operator, not a coding-only product, with development as the first practical proving ground. Added product and dev workflow docs, checklist checkpoints, and updated this handoff save. |
+| 2026-06-26 | Started the local operator prototype. | Added SQLite/Supabase task capsule schema, task repository, terminal `/task` commands, `/task packet` generation, docs, and tests for the first current-objective/run-log loop. |
+| 2026-06-26 | Continued the operator prototype and desktop direction. | Injected current task context into reasoning prompts, exposed `/v1/task` and `/v1/components` with `task.current`, documented one cross-platform `apps/desktop` Electron/Vite shell, and validated the backend suite. |
+| 2026-06-26 | Scaffolded the desktop shell. | Added `apps/desktop` as an npm workspace with React, Vite, Electron, Space Grotesk assets, a read-only Blob/current-task UI, Electron main/preload API bridge, root desktop scripts, and passing desktop typecheck/build. |
+| 2026-06-26 | Pivoted desktop to the real app shape. | Changed desktop from a status surface to a transparent always-on-top draggable Rive face overlay, added Rive renderer support, documented curl/PowerShell installer direction, and added a prototype source install script. |
+| 2026-06-26 | Started dynamic MCP as a connector source. | Added MCP-specific architecture/service docs, `connect mcp ...` admission parsing, MCP source metadata persistence into the global connector catalog, `/connector catalog`, and tests. Execution is still intentionally disabled. |
+| 2026-06-26 | Added stdio MCP discovery. | Added a JSON-RPC stdio discovery client for `initialize` and `tools/list`, quote-aware MCP command parsing, schema/risk persistence for discovered tools, `discover mcp ...`, docs, and tests. Tool execution remains disabled. |
+| 2026-06-26 | Added MCP action policy and targeted agent packets. | Added durable connector action `policy_status`/`approval_mode`, executor enforcement for blocked/review-required actions and per-call approvals, `/task packet codex`, `/task packet claude`, docs, migration, and tests. |
+| 2026-06-26 | Checked hosted Supabase push readiness. | `python3 -m server.assistant_api.doctor` still reports DB push blocked because `.env.supabase` is missing a real `SUPABASE_DB_PASSWORD` and has no real `DATABASE_URL`; no hosted DB changes were pushed. |
+| 2026-06-26 | Pushed hosted Supabase migrations. | Linked the Supabase project with CLI env, dry-ran `npx --yes supabase db push`, then pushed migrations `0001_initial_schema.sql` through `0006_connector_action_policy.sql` successfully. |
+| 2026-06-26 | Routed approved MCP tool calls through `ConnectorExecutor`. | Added `call_mcp_stdio_tool`/`McpConnector` to `server/connectors/mcp.py` (stdio `tools/call`, provenance, structured `ServiceResult`); `AssistantRuntime` now registers a live `McpConnector` on greenlit discovery and rehydrates accepted MCP connectors from the catalog at startup, so connection/`policy_status`/per-call-approval/activity-logging all apply unchanged. Added fake-stdio-server tests in `tests/test_connector_policy.py` and `tests/test_runtime.py`. Full backend suite passed: 230 tests, 0 skipped. There is still no terminal/API command to trigger this outside tests. |
+| 2026-06-26 | Independently verified the hosted Supabase push the user asked about. | Confirmed `.env.supabase` now has real linked-project credentials (Codex's concurrent session had completed the push), then verified rather than trusted: `assistant-doctor` reports push-ready, `supabase migration list` shows local/remote matching through 0006, and `supabase db push --dry-run` reports "Remote database is up to date." Confirmed `.env.supabase` stays gitignored/untracked. |
+| 2026-06-26 | User confirmed the "fun bot, one conversation, lots of juggling" framing and asked whether docs need updating, plus whether to document the live DB schema for human eyes. | Tightened `AGENTS.md`'s Product Thesis to lead with the experience and point to `docs/product/companion-thesis.md`/`docs/personality/blob.md` before the architecture. Rewrote `docs/architecture/minimal-db.md` Tables section to be complete/accurate against all 6 migrations plus `seed.sql` (it had drifted since migration 0004), and added RLS and seed-data notes. A direct psycopg introspection of the hosted DB was attempted to cross-check for drift beyond the migration files, but Claude Code's permission classifier blocked it as a production-DB credentialed read the user had not explicitly approved (only suggested tentatively) — the doc is sourced from migration files plus the existing CLI-verified sync (`migration list`, `db push --dry-run`), not a live introspection. |
 
 ## Update Rules
 

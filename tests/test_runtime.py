@@ -1,5 +1,8 @@
 import unittest
 import sqlite3
+import sys
+import tempfile
+from pathlib import Path
 
 from server.reasoning.models import (
     ConversationMessage,
@@ -19,6 +22,7 @@ from server.connectors.services import (
 from server.storage import (
     ConnectorRepository,
     MemoryRepository,
+    TaskRepository,
     UserRecord,
     UserRepository,
     initialize_database,
@@ -210,6 +214,79 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("fresh wording", listed.speech)
 
         connection.close()
+
+    def test_runtime_task_commands_create_update_and_format_packet(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        task_repository = TaskRepository(connection)
+        runtime = AssistantRuntime(
+            task_repository=task_repository,
+            task_user_id="user-1",
+        )
+
+        try:
+            started = runtime.respond(
+                TerminalMessage(text="/task start Build the operator loop.")
+            )
+            runtime.respond(TerminalMessage(text="/task scope server task capsule"))
+            runtime.respond(TerminalMessage(text="/task next add tests"))
+            runtime.respond(TerminalMessage(text="/task budget one hour"))
+            logged = runtime.respond(TerminalMessage(text="/task log Created storage."))
+            status = runtime.respond(TerminalMessage(text="/task"))
+            packet = runtime.respond(TerminalMessage(text="/task packet"))
+            codex_packet = runtime.respond(TerminalMessage(text="/task packet codex"))
+            claude_packet = runtime.respond(TerminalMessage(text="/task handoff claude"))
+
+            self.assertIn("Current task: Build the operator loop.", started.speech)
+            self.assertIn("Logged: Created storage.", logged.speech)
+            self.assertIn("server task capsule", status.speech)
+            self.assertIn("add tests", status.speech)
+            self.assertIn("Created storage.", status.speech)
+            self.assertIn("Objective:\nBuild the operator loop.", packet.speech)
+            self.assertIn("Approval required:", packet.speech)
+            self.assertIn("saves/blob-version-history.md", packet.speech)
+            self.assertIn("Agent target: Codex", codex_packet.speech)
+            self.assertIn("Agent target: Claude", claude_packet.speech)
+        finally:
+            connection.close()
+
+    def test_runtime_includes_current_task_in_model_prompt_and_components(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        task_repository = TaskRepository(connection)
+        task_repository.create_current(
+            user_id="user-1",
+            objective="Build the desktop operator loop.",
+            scope="apps/desktop direction",
+            next_action="Expose task state.",
+            budget="one hour",
+        )
+        provider = FixedReasoningProvider(ReasoningResponse(speech="I see the work."))
+        runtime = AssistantRuntime(
+            reasoning_provider=provider,
+            task_repository=task_repository,
+            task_user_id="user-1",
+        )
+
+        try:
+            response = runtime.respond(TerminalMessage(text="what should we do next?"))
+            components = runtime.respond(TerminalMessage(text="/components"))
+
+            self.assertEqual(response.speech, "I see the work.")
+            self.assertIsNotNone(provider.last_request)
+            system_message = provider.last_request.messages[0].content
+            self.assertIn("Server current task:", system_message)
+            self.assertIn("Build the desktop operator loop.", system_message)
+            self.assertIn("Expose task state.", system_message)
+            self.assertIn("task.current [task]", components.speech)
+        finally:
+            connection.close()
 
     def test_runtime_falls_back_when_reasoning_provider_returns_empty_boilerplate(self) -> None:
         provider = FixedReasoningProvider(
@@ -1515,6 +1592,302 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(definitions[0].verification_status, "passed")
         self.assertEqual(connector_repository.list_connections_for_user("user-1"), [])
         connection.close()
+
+    def test_runtime_saves_mcp_candidate_as_global_catalog_entry(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+        runtime = AssistantRuntime(
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+
+        response = runtime.respond(
+            TerminalMessage(
+                text=(
+                    "connect mcp Playwright "
+                    "docs=https://github.com/microsoft/playwright-mcp "
+                    "transport=stdio command=npx auth=env "
+                    "actions=browser_snapshot,browser_click"
+                )
+            )
+        )
+        catalog = runtime.respond(TerminalMessage(text="/connector catalog"))
+
+        definitions = connector_repository.list_definitions()
+        self.assertEqual(response.face_state, FaceState.DONE)
+        self.assertIn("Saved connector: playwright (accepted)", response.speech)
+        self.assertEqual(len(definitions), 1)
+        self.assertEqual(definitions[0].name, "playwright")
+        self.assertEqual(definitions[0].source_type, "mcp")
+        self.assertEqual(definitions[0].source_locator, "npx")
+        self.assertEqual(definitions[0].status, "accepted")
+        self.assertIn("playwright: accepted; source=mcp", catalog.speech)
+        self.assertIn("browser_snapshot", catalog.speech)
+        self.assertIn("browser_click", catalog.speech)
+        connection.close()
+
+    def test_runtime_keeps_incomplete_mcp_candidate_pending(self) -> None:
+        runtime = AssistantRuntime()
+
+        response = runtime.respond(TerminalMessage(text="connect mcp playwright"))
+
+        self.assertEqual(response.face_state, FaceState.FOCUSED)
+        self.assertIn("needs_more_info", response.speech)
+        self.assertIn("docs_url", response.speech)
+
+    def test_runtime_discovers_stdio_mcp_tools_into_catalog(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+        runtime = AssistantRuntime(
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                server_path = Path(directory) / "fake_mcp.py"
+                server_path.write_text(
+                    """
+import json
+import sys
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        response = {
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "result": {
+                "protocolVersion": "2025-11-25",
+                "serverInfo": {"name": "fake-mcp", "version": "1.0.0"},
+                "capabilities": {"tools": {}},
+            },
+        }
+        print(json.dumps(response), flush=True)
+    elif method == "tools/list":
+        response = {
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "result": {
+                "tools": [
+                    {
+                        "name": "search_notes",
+                        "description": "Search notes.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"query": {"type": "string"}},
+                        },
+                    },
+                    {
+                        "name": "create_note",
+                        "description": "Create a note.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"title": {"type": "string"}},
+                        },
+                    },
+                ]
+            },
+        }
+        print(json.dumps(response), flush=True)
+""".lstrip()
+                )
+                command = f"{sys.executable} {server_path}"
+
+                response = runtime.respond(
+                    TerminalMessage(
+                        text=(
+                            "discover mcp LocalNotes "
+                            "docs=https://github.com/blob/localnotes-mcp "
+                            f"command=\"{command}\""
+                        )
+                    )
+                )
+                catalog = runtime.respond(TerminalMessage(text="/connector catalog"))
+
+            definitions = connector_repository.list_definitions()
+            actions = connector_repository.actions_for("localnotes")
+            create_action = next(action for action in actions if action.name == "create_note")
+            search_action = next(action for action in actions if action.name == "search_notes")
+
+            self.assertEqual(response.face_state, FaceState.DONE)
+            self.assertIn("fake-mcp 1.0.0", response.speech)
+            self.assertIn("Saved connector: localnotes (accepted)", response.speech)
+            self.assertEqual(definitions[0].source_type, "mcp")
+            self.assertEqual(definitions[0].source_locator, command)
+            self.assertEqual(create_action.risk_level, "write")
+            self.assertTrue(create_action.requires_approval)
+            self.assertEqual(create_action.policy_status, "allowed")
+            self.assertEqual(create_action.approval_mode, "per_call")
+            self.assertIn('"title"', create_action.input_schema_json)
+            self.assertEqual(search_action.risk_level, "read")
+            self.assertFalse(search_action.requires_approval)
+            self.assertEqual(search_action.policy_status, "allowed")
+            self.assertEqual(search_action.approval_mode, "none")
+            self.assertIn("create_note(write, allowed, per_call, schema)", catalog.speech)
+            self.assertIn("search_notes(read, allowed, none, schema)", catalog.speech)
+        finally:
+            connection.close()
+
+    def test_runtime_routes_discovered_mcp_tool_calls_through_executor(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+        runtime = AssistantRuntime(
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                server_path = Path(directory) / "fake_mcp.py"
+                server_path.write_text(
+                    """
+import json
+import sys
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        response = {
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "result": {
+                "protocolVersion": "2025-11-25",
+                "serverInfo": {"name": "fake-mcp", "version": "1.0.0"},
+                "capabilities": {"tools": {}},
+            },
+        }
+        print(json.dumps(response), flush=True)
+    elif method == "tools/list":
+        response = {
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "result": {
+                "tools": [
+                    {
+                        "name": "search_notes",
+                        "description": "Search notes.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"query": {"type": "string"}},
+                        },
+                    },
+                    {
+                        "name": "create_note",
+                        "description": "Create a note.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"title": {"type": "string"}},
+                        },
+                    },
+                ]
+            },
+        }
+        print(json.dumps(response), flush=True)
+    elif method == "tools/call":
+        params = message.get("params", {})
+        tool_name = params.get("name")
+        arguments = params.get("arguments", {})
+        if tool_name == "search_notes":
+            result = {
+                "content": [
+                    {"type": "text", "text": "found: " + str(arguments.get("query"))}
+                ]
+            }
+        elif tool_name == "create_note":
+            result = {
+                "content": [
+                    {"type": "text", "text": "created: " + str(arguments.get("title"))}
+                ]
+            }
+        else:
+            result = {"content": [], "isError": True}
+        response = {
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "result": result,
+        }
+        print(json.dumps(response), flush=True)
+""".lstrip()
+                )
+                command = f"{sys.executable} {server_path}"
+
+                discovery_response = runtime.respond(
+                    TerminalMessage(
+                        text=(
+                            "discover mcp LocalNotes "
+                            "docs=https://github.com/blob/localnotes-mcp "
+                            f'command="{command}"'
+                        )
+                    )
+                )
+                self.assertEqual(discovery_response.face_state, FaceState.DONE)
+
+                connect_response = runtime.respond(
+                    TerminalMessage(text="/connect connector localnotes")
+                )
+                self.assertEqual(connect_response.face_state, FaceState.DONE)
+
+                read_execution = runtime.execute_connector(
+                    ServiceRequest(
+                        service_name="localnotes",
+                        action_name="search_notes",
+                        parameters={"query": "todo"},
+                    )
+                )
+                pending_write = runtime.execute_connector(
+                    ServiceRequest(
+                        service_name="localnotes",
+                        action_name="create_note",
+                        parameters={"title": "Groceries"},
+                    )
+                )
+                approved_write = runtime.execute_connector(
+                    ServiceRequest(
+                        service_name="localnotes",
+                        action_name="create_note",
+                        parameters={"title": "Groceries"},
+                        approved=True,
+                    )
+                )
+
+            self.assertTrue(read_execution.decision.allowed)
+            assert read_execution.result is not None
+            self.assertEqual(read_execution.result.summary, "found: todo")
+            self.assertEqual(read_execution.result.data["mcp_connector"], "localnotes")
+            self.assertEqual(read_execution.result.data["mcp_server"], "fake-mcp")
+            self.assertEqual(read_execution.result.data["mcp_tool"], "search_notes")
+
+            self.assertFalse(pending_write.decision.allowed)
+            self.assertIsNone(pending_write.result)
+            self.assertIsNotNone(pending_write.approval_request)
+
+            self.assertTrue(approved_write.decision.allowed)
+            assert approved_write.result is not None
+            self.assertEqual(approved_write.result.summary, "created: Groceries")
+
+            activity_summaries = [event.summary for event in runtime.activity_events]
+            self.assertIn("found: todo", activity_summaries)
+            self.assertIn("created: Groceries", activity_summaries)
+        finally:
+            connection.close()
 
     def test_runtime_dedupes_repeated_connector_candidate_requests_globally(self) -> None:
         connection = sqlite3.connect(":memory:")

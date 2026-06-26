@@ -39,6 +39,7 @@ Rust or .NET can still be added later for narrow services if they earn their pla
 apps/
   mobile/          React Native app
   web/             Next.js SPA account/product surface
+  desktop/         Planned React/Vite/Electron local desktop shell
 server/
   assistant_api/   Session, runtime, terminal, future HTTP/websocket API boundary
   reasoning/       Replaceable reasoning and speech adapter boundary
@@ -61,6 +62,11 @@ tests/
 
 `server/` contains the canonical server code. There is no legacy compatibility
 package.
+
+`apps/desktop/` is the local desktop shell. The direction is one React + Vite +
+Electron app with OS-specific adapters, starting on Linux but keeping Windows
+and macOS portable. Its default UI is a transparent always-on-top Blob face, not
+a dashboard.
 
 ## Development
 
@@ -113,6 +119,34 @@ Build the web SPA:
 pnpm --dir apps/web build
 ```
 
+Run/check the desktop shell:
+
+```bash
+npm run desktop:dev
+npm run desktop:typecheck
+npm run desktop:build
+```
+
+The Electron shell is a transparent always-on-top Blob face overlay. It reads
+the local API through `BLOB_API_URL`, defaulting to `http://127.0.0.1:8000`.
+Run Electron against a started renderer with:
+
+```bash
+BLOB_DESKTOP_DEV_SERVER_URL=http://127.0.0.1:5174 npm --workspace apps/desktop run electron
+```
+
+Future public desktop install target:
+
+```bash
+curl -fsSL https://<blob-site>/install.sh | sh
+```
+
+Windows should use:
+
+```powershell
+irm https://<blob-site>/install.ps1 | iex
+```
+
 Initialize the local SQLite database:
 
 ```bash
@@ -123,21 +157,32 @@ Supabase migrations live in `supabase/migrations/`; use `supabase db reset`
 when working with the Supabase CLI.
 
 To push migrations to a hosted project, copy `.env.supabase.example` to
-`.env.supabase` in the repository root, fill `SUPABASE_PROJECT_REF`,
-`SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, and `DATABASE_URL`, then run:
+`.env.supabase` in the repository root. The smallest path is a real hosted
+`DATABASE_URL`, then:
 
 ```bash
-cp .env.supabase.example .env.supabase
 set -a
 . ./.env.supabase
 set +a
-supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
-supabase db push
+npx --yes supabase db push --db-url "$DATABASE_URL" --dry-run
+npx --yes supabase db push --db-url "$DATABASE_URL"
+```
+
+The linked-project path uses the Supabase CLI profile or
+`SUPABASE_ACCESS_TOKEN`, plus `SUPABASE_PROJECT_REF` and
+`SUPABASE_DB_PASSWORD`:
+
+```bash
+set -a
+. ./.env.supabase
+set +a
+npx --yes supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+npx --yes supabase db push
 ```
 
 `supabase db push` is a hosted DB change. Run `python3 -m
 server.assistant_api.doctor` first; it will report whether the Supabase CLI and
-the four push variables are present without showing their values.
+push variables are present without showing their values.
 
 For the console command:
 
@@ -173,6 +218,9 @@ The mobile direction is a continuous live session, not one-message chat.
 ```text
 GET  /health
 POST /v1/sessions
+GET  /v1/components
+GET  /v1/task
+GET  /v1/connectors
 WS   /v1/sessions/{session_id}/stream
 ```
 
@@ -197,6 +245,10 @@ The stream supports natural overlap while Blob speaks. Backchannels like
 `yeah` keep Blob talking, possible interruptions emit `assistant.speech.duck`,
 and clear interruptions emit `assistant.speech.cancel`. Only real final user
 turns are routed into the reasoning runtime.
+
+The current task capsule is available at `GET /v1/task`. Temporary
+client-renderable components, including `task.current` when a task exists, are
+available at `GET /v1/components`.
 
 ## Reasoning Setup
 
@@ -319,11 +371,37 @@ notes update roadmap: memory and notes first
 /connector notes
 ```
 
+## Task Capsules
+
+Task capsules are the first local operator/autonomy surface. They hold one
+current objective with scope, status, next action, blocker, budget, and a short
+run log so Blob or a future coding worker can resume without rebuilding the
+whole conversation.
+
+Terminal commands:
+
+```text
+/task
+/task start Build the operator loop.
+/task scope server task capsule and terminal commands
+/task next add API task status after terminal works
+/task budget one hour
+/task blocker needs product decision
+/task unblock
+/task log Added storage and tests.
+/task packet
+/task pause
+/task resume
+/task stop
+/task done
+```
+
 ## Product Direction
 
 The durable product notes live in `docs/product/`:
 
 - `companion-thesis.md`: Blob as a mainstream working companion.
+- `attention-operator.md`: Blob as a general attention-preserving operator.
 - `mobile-app.md`: the one-view mobile app and fixed Blob presence.
 - `connector-ground-rules.md`: connector safety, autonomy, and approval rules.
 - `projects-and-tasks.md`: projects, queued tasks, scheduled tasks, and routines.
@@ -352,6 +430,10 @@ logout
 /connector status
 /connect connector web_search
 /disconnect connector web_search
+/task
+/task start <objective>
+/task next <next action>
+/task packet
 connect app github docs=https://docs.github.com category=code auth=oauth actions=list_issues,create_issue
 ```
 

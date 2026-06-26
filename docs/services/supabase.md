@@ -20,6 +20,15 @@ Last checked: 2026-06-18
 - `SUPABASE_SERVICE_ROLE_KEY`: server-only service-role key for narrow admin
   actions, currently the web account deletion route.
 
+Minimum migration push options:
+
+- Direct DB URL: `DATABASE_URL` only, then
+  `npx --yes supabase db push --db-url "$DATABASE_URL"`.
+- Linked CLI after `supabase login`: `SUPABASE_PROJECT_REF` and
+  `SUPABASE_DB_PASSWORD`.
+- Non-interactive linked CLI: `SUPABASE_PROJECT_REF`,
+  `SUPABASE_DB_PASSWORD`, and `SUPABASE_ACCESS_TOKEN`.
+
 ## Boundaries
 
 - Supabase owns hosted Auth and Postgres.
