@@ -1700,5 +1700,80 @@ class FakeCodexConnector:
         )
 
 
+class ConnectorGroundingTests(unittest.TestCase):
+    def test_grounding_lines_list_real_connectors_and_rules(self) -> None:
+        runtime = AssistantRuntime()
+
+        lines = runtime.connector_grounding_lines()
+        joined = "\n".join(lines)
+
+        for name in ("codex_cloud", "github", "calendar", "web_search", "notes"):
+            self.assertIn(name, joined)
+        self.assertIn("ONLY these exist", joined)
+        self.assertIn("never collect usernames, passwords, or API keys", joined)
+
+    def test_grounding_lines_injected_into_model_system_prompt(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="ok"))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(TerminalMessage(text="tell me about your tools"))
+
+        system_prompt = provider.last_request.messages[0].content
+        self.assertIn("Real connectors (ONLY these exist", system_prompt)
+        self.assertIn("codex_cloud", system_prompt)
+
+    def test_connect_codex_returns_real_step_without_calling_model(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="connect codex"))
+
+        self.assertIsNone(provider.last_request)
+        self.assertIn("codex_cloud", response.speech)
+        self.assertIn("connect=codex_cloud", response.speech)
+        self.assertNotIn("MODEL SPOKE", response.speech)
+
+    def test_bare_connect_lists_real_connectors(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="please connect it"))
+
+        self.assertIsNone(provider.last_request)
+        self.assertIn("codex_cloud", response.speech)
+        self.assertIn("github", response.speech)
+
+    def test_connect_it_resolves_recently_mentioned_connector(self) -> None:
+        provider = SequenceReasoningProvider(("Sure.",))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(TerminalMessage(text="my teacher said use github with ssh"))
+        response = runtime.respond(TerminalMessage(text="okay connect it"))
+
+        self.assertIn("github", response.speech)
+        self.assertIn("connect=github", response.speech)
+
+    def test_internal_connector_is_not_presented_as_connectable(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="connect notes"))
+
+        self.assertIn("built in", response.speech)
+        self.assertNotIn("MODEL SPOKE", response.speech)
+
+    def test_status_question_is_not_hijacked_by_connect_intent(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="model handles it"))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="is github connected yet?"))
+
+        # "connected" is a status question, not a connect request: it must reach
+        # the model, not the deterministic connect-intent grounding.
+        self.assertIsNotNone(provider.last_request)
+        self.assertNotIn("isn't in my pile", response.speech)
+        self.assertNotIn("Connect what?", response.speech)
+
+
 if __name__ == "__main__":
     unittest.main()

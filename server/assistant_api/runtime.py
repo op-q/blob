@@ -186,6 +186,10 @@ class AssistantRuntime:
             )
             return self.finalize_response(text, command, directed_response)
 
+        connect_response = self.respond_to_connect_intent(text, command)
+        if connect_response is not None:
+            return self.finalize_response(text, command, connect_response)
+
         request = ReasoningRequest(
             messages=[
                 ConversationMessage(
@@ -198,6 +202,7 @@ class AssistantRuntime:
                                 *memory_context_lines(memory_lines),
                                 *task_context_lines(self.current_task()),
                                 "The server owns connector execution and approval policy.",
+                                *self.connector_grounding_lines(),
                             RESPONSE_STYLE_PROMPT,
                             WORK_MODEL_PROMPT,
                         ]
@@ -1331,6 +1336,94 @@ class AssistantRuntime:
             caption="Connector status",
             speech=format_connector_statuses(self.connector_statuses()),
         )
+
+    def connector_grounding_lines(self) -> list[str]:
+        """Hand the model the real connector catalog so it cannot invent or deny one."""
+        statuses = self.connector_statuses()
+        if not statuses:
+            return []
+        lines = [
+            "Real connectors (ONLY these exist; never offer, name, or imply any "
+            "other service as connectable):",
+        ]
+        for status in statuses:
+            lines.append(f"- {status['name']}: {status['status']}")
+        lines.append(
+            "Never deny that a listed connector can be connected, and never invent "
+            "connect steps for one that is not listed. You never collect usernames, "
+            "passwords, or API keys in chat — the user connects a service through the "
+            "web connect form or a /connect command."
+        )
+        return lines
+
+    def respond_to_connect_intent(
+        self, text: str, command: str
+    ) -> AssistantResponse | None:
+        """Truthfully ground natural-language 'connect X' before the model can guess.
+
+        Explicit forms ('/connect connector ...', 'connect mcp ...') are handled
+        earlier in command dispatch; this catches conversational requests like
+        'connect codex' or 'please connect it' so the connect step itself can never
+        be hallucinated by the model.
+        """
+        if not _is_connect_intent(command):
+            return None
+
+        statuses = self.connector_statuses()
+        known = [str(status["name"]) for status in statuses]
+        if not known:
+            return None
+
+        target = _match_connector_alias(command, known) or self._recent_connector_mention(
+            known
+        )
+        status_by_name = {
+            str(status["name"]): str(status["status"]) for status in statuses
+        }
+
+        if target is None:
+            options = ", ".join(known)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connect",
+                speech=(
+                    f"Connect what? My actual hoard: {options}. "
+                    "Say e.g. 'connect codex' and I'll point you at the right spot."
+                ),
+            )
+
+        status = status_by_name.get(target, "not_connected")
+        if status == "connected":
+            return AssistantResponse(
+                face_state=FaceState.HAPPY,
+                caption="Connect",
+                speech=f"{target}? Already in the pile — it's connected. Want me to use it?",
+            )
+        if status == "internal":
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connect",
+                speech=f"{target} is built in — nothing to connect. It just works.",
+            )
+
+        step = _connector_connect_prompt(target)
+        if step is None:
+            step = (
+                f"You connect it from the web form at localhost:3000?connect={target}. "
+                "I never take keys or passwords in chat."
+            )
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Connect",
+            speech=f"{target} isn't in my pile yet. {step}",
+        )
+
+    def _recent_connector_mention(self, known: list[str]) -> str | None:
+        for message in reversed(self.history[-6:]):
+            match = _match_connector_alias(message.content.lower(), known)
+            if match is not None:
+                return match
+        return None
 
     def respond_with_connector_catalog(self) -> AssistantResponse:
         if self.connector_repository is None:
@@ -2719,6 +2812,47 @@ _CONNECTOR_CONNECT_PROMPTS: dict[str, str] = {
 
 def _connector_connect_prompt(connector_name: str) -> str | None:
     return _CONNECTOR_CONNECT_PROMPTS.get(connector_name)
+
+
+# Conversational aliases the user might say -> real connector name. Only used to
+# ground a connect request truthfully; matches are still filtered against the
+# connectors that actually exist before being used.
+_CONNECTOR_ALIASES: dict[str, str] = {
+    "codex": "codex_cloud",
+    "codex cloud": "codex_cloud",
+    "codex_cloud": "codex_cloud",
+    "openai": "codex_cloud",
+    "chatgpt": "codex_cloud",
+    "github": "github",
+    "git hub": "github",
+    "calendar": "calendar",
+    "google calendar": "calendar",
+    "gcal": "calendar",
+    "files": "files",
+    "file": "files",
+    "notes": "notes",
+    "note": "notes",
+    "web search": "web_search",
+    "websearch": "web_search",
+    "web_search": "web_search",
+}
+
+
+def _is_connect_intent(command: str) -> bool:
+    """True for a connect request verb, but not 'connected'/'connection' status talk."""
+    return bool(re.search(r"\b(connect|hook(?:ed)? up)\b", command))
+
+
+def _match_connector_alias(text: str, known: list[str]) -> str | None:
+    known_set = set(known)
+    # Longest aliases first so "google calendar" wins over "calendar".
+    for alias in sorted(_CONNECTOR_ALIASES, key=len, reverse=True):
+        canonical = _CONNECTOR_ALIASES[alias]
+        if canonical not in known_set:
+            continue
+        if re.search(rf"\b{re.escape(alias)}\b", text):
+            return canonical
+    return None
 
 
 def _dev_loud_errors() -> bool:
