@@ -28,7 +28,7 @@ class LiveSessionTests(unittest.TestCase):
         self.assertIn("listening.started", event_types(events))
         self.assertEqual(
             event_payload(events, "assistant.response")["speech"],
-            "I am awake.",
+            "Mn. Morning already? I was three naps deep.",
         )
 
     def test_final_transcript_routes_to_runtime_while_mic_stays_open(self) -> None:

@@ -29,6 +29,7 @@ export default function App() {
       activity={blob.activity}
       contentFills={isSignedIn}
       faceState={blob.faceState}
+      faceVisuals={blob.faceVisuals}
       isSignedIn={isSignedIn}
       onLongPressBlob={blob.sleepBlob}
       onLogout={handleLogout}

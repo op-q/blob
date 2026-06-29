@@ -37,10 +37,16 @@ send input to the server and render the returned response contract.
 - Console scripts after install: `assistant-server`, `assistant-api`,
   `assistant-doctor`
 
-Reasoning can run in two modes:
+Blob's brain is its reasoning provider. Selection order:
 
-- Offline mode: default deterministic local reasoning adapter.
+- Local Ollama brain (preferred): set `OLLAMA_MODEL` (e.g. `qwen3:4b`). This is the
+  intended default — Blob is a local model with its own server-owned personality.
 - Hosted mode: set `OPENAI_API_KEY`; optional `ASSISTANT_MODEL`.
+- Offline mode: deterministic local adapter when nothing else is configured.
+
+Codex Cloud is a delegated coding tool, not the brain. Connecting it stores the
+user's OpenAI key for the `codex_cloud` connector (`/codex <prompt>`); it does not
+replace the reasoning provider. Blob interprets, then delegates to Codex.
 
 ## Repository Map
 
@@ -217,6 +223,8 @@ Every assistant response currently includes:
 - `speech`
 - optional `user_id`
 - optional `session_id`
+- optional Rive visual controls: `energy`, `prop`, `face_variant`,
+  `face_intensity`
 
 Future clients should consume this server-owned contract rather than inventing
 their own assistant state.
@@ -343,6 +351,8 @@ Useful terminal commands after waking with `blob`:
 /connector status
 /connect connector web_search
 /disconnect connector web_search
+/codex <prompt>
+/codex task <description>
 /task
 /task start <objective>
 /task scope <scope>

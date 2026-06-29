@@ -15,6 +15,15 @@ export type BlobFaceState =
   | "done"
   | "error";
 
+export type BlobFaceVisuals = {
+  blinkSignal?: number;
+  energy?: number;
+  faceIntensity?: number;
+  faceVariant?: string;
+  prop?: number;
+  quirkSignal?: number;
+};
+
 export type ButtonTone = "grey" | "green" | "red";
 
 export type AssistantComponent =

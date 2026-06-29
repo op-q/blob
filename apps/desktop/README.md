@@ -61,7 +61,8 @@ contract.
 
 ## Rive Face
 
-The renderer expects a Rive asset at `/blob.riv` by default. Override it with:
+The renderer expects the final Rive asset at `/blob.riv` by default, with
+artboard `Blob` and state machine `BlobFace`. Override it with:
 
 ```bash
 VITE_BLOB_RIVE_URL=/path-or-url/to/blob.riv npm run desktop:dev
@@ -70,6 +71,10 @@ VITE_BLOB_RIVE_URL=/path-or-url/to/blob.riv npm run desktop:dev
 Until the production `.riv` exists, the Rive area may be blank. Do not replace
 it with a permanent code-drawn face. Temporary local placeholders are allowed
 only for development checks and should not become the product face.
+
+The designer-authored `.riv` should expose the same inputs as mobile:
+`face_state`, `is_speaking`, `voice_level`, `energy`, `prop`,
+`mood_intensity`, plus `blink` and `quirk` triggers.
 
 ## Commands
 

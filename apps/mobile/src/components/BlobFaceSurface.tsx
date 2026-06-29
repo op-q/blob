@@ -1,10 +1,11 @@
 import { StyleSheet, View } from "react-native";
 
-import type { BlobFaceState } from "../types/blob";
+import type { BlobFaceState, BlobFaceVisuals } from "../types/blob";
 
 type BlobFaceSurfaceProps = {
   activity?: number;
   state: BlobFaceState;
+  visuals?: BlobFaceVisuals;
 };
 
 const FACE_RENDERER =
@@ -15,7 +16,11 @@ const RIVE_STATE_MACHINE =
   process.env.EXPO_PUBLIC_BLOB_RIVE_STATE_MACHINE?.trim() || "BlobFace";
 let riveFaceComponent: typeof import("./BlobRiveFace").BlobRiveFace | null | undefined;
 
-export function BlobFaceSurface({ activity = 0, state }: BlobFaceSurfaceProps) {
+export function BlobFaceSurface({
+  activity = 0,
+  state,
+  visuals = {}
+}: BlobFaceSurfaceProps) {
   if (FACE_RENDERER === "none") {
     return <View style={styles.faceSpace} />;
   }
@@ -33,6 +38,11 @@ export function BlobFaceSurface({ activity = 0, state }: BlobFaceSurfaceProps) {
     <BlobRiveFace
       activity={activity}
       artboardName={RIVE_ARTBOARD}
+      blinkSignal={visuals.blinkSignal}
+      energy={visuals.energy}
+      moodIntensity={visuals.faceIntensity}
+      prop={visuals.prop}
+      quirkSignal={visuals.quirkSignal}
       source={RIVE_URL}
       state={state}
       stateMachineName={RIVE_STATE_MACHINE}

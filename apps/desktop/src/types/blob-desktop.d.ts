@@ -22,6 +22,10 @@ type BlobApiResponse = {
   face_state: string;
   caption: string;
   speech: string;
+  energy?: number;
   transcript?: string;
   error?: string;
+  face_intensity?: number;
+  face_variant?: string;
+  prop?: number;
 };

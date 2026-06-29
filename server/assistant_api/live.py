@@ -374,8 +374,7 @@ class LiveConversationSession:
     def _face_event(self, response: AssistantResponse) -> LiveServerEvent:
         return self._event(
             "face_state.changed",
-            face_state=response.face_state.value,
-            caption=response.caption,
+            **assistant_face_payload(response),
             mic_open=self.mic_open,
         )
 
@@ -509,10 +508,37 @@ def assistant_response_payload(
     response: AssistantResponse,
     fallback_session_id: str,
 ) -> dict[str, object]:
-    return {
+    payload = {
         "face_state": response.face_state.value,
         "caption": response.caption,
         "speech": response.speech,
         "user_id": response.user_id,
         "session_id": response.session_id or fallback_session_id,
     }
+    add_visual_response_fields(payload, response)
+    return payload
+
+
+def assistant_face_payload(response: AssistantResponse) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "face_state": response.face_state.value,
+        "caption": response.caption,
+    }
+    add_visual_response_fields(payload, response)
+    return payload
+
+
+def add_visual_response_fields(
+    payload: dict[str, object],
+    response: AssistantResponse,
+) -> None:
+    optional_fields = (
+        "energy",
+        "prop",
+        "face_variant",
+        "face_intensity",
+    )
+    for field_name in optional_fields:
+        value = getattr(response, field_name)
+        if value is not None:
+            payload[field_name] = value

@@ -13,13 +13,14 @@ import {
 
 import { BlobFaceSurface } from "../BlobFaceSurface";
 import { colors, radius, spacing, typography } from "../../theme/theme";
-import type { BlobFaceState } from "../../types/blob";
+import type { BlobFaceState, BlobFaceVisuals } from "../../types/blob";
 
 type BlobScreenLayoutProps = {
   activity: number;
   children: ReactNode;
   contentFills?: boolean;
   faceState: BlobFaceState;
+  faceVisuals?: BlobFaceVisuals;
   isSignedIn: boolean;
   onLongPressBlob: () => void;
   onLogout?: () => void;
@@ -31,6 +32,7 @@ export function BlobScreenLayout({
   children,
   contentFills = false,
   faceState,
+  faceVisuals,
   isSignedIn,
   onLongPressBlob,
   onLogout,
@@ -62,7 +64,7 @@ export function BlobScreenLayout({
           onPress={onPressBlob}
           style={[styles.faceDock, !isSignedIn ? styles.faceDockLocked : null]}
         >
-          <BlobFaceSurface activity={activity} state={faceState} />
+          <BlobFaceSurface activity={activity} state={faceState} visuals={faceVisuals} />
         </Pressable>
 
         <ScrollView

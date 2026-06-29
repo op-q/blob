@@ -3,7 +3,11 @@ import { AppState } from "react-native";
 
 import { useBlobLiveSession, type LiveEvent } from "./useBlobLiveSession";
 import { useBlobVoice } from "../voice/useBlobVoice";
-import type { AssistantComponent, BlobFaceState } from "../../types/blob";
+import type {
+  AssistantComponent,
+  BlobFaceState,
+  BlobFaceVisuals
+} from "../../types/blob";
 
 type UseBlobSessionParams = {
   accessToken?: string | null;
@@ -15,6 +19,7 @@ export type BlobSessionState = {
   activity: number;
   components: AssistantComponent[];
   faceState: BlobFaceState;
+  faceVisuals: BlobFaceVisuals;
   handleComponentAction: (component: AssistantComponent) => void;
   pressBlob: () => Promise<void>;
   sleepBlob: () => Promise<void>;
@@ -29,6 +34,7 @@ export function useBlobSession({
   sessionEmail
 }: UseBlobSessionParams): BlobSessionState {
   const [faceState, setFaceState] = useState<BlobFaceState>("sleeping");
+  const [faceVisuals, setFaceVisuals] = useState<BlobFaceVisuals>({});
   const [components, setComponents] = useState<AssistantComponent[]>([]);
   const [pendingSpeech, setPendingSpeech] = useState<string | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -54,18 +60,40 @@ export function useBlobSession({
     backgroundSleepTimerRef.current = null;
   }, []);
 
-  const handleKnockedOut = useCallback(() => setFaceState("knocked_out"), []);
-  const handleListening = useCallback(() => setFaceState("listening"), []);
-  const handleProcessing = useCallback(() => setFaceState("thinking"), []);
-  const handleSleeping = useCallback(() => setFaceState("sleeping"), []);
-  const handleSpeaking = useCallback(() => setFaceState("speaking"), []);
+  const applyFaceState = useCallback(
+    (nextFaceState: BlobFaceState, nextVisuals: BlobFaceVisuals = {}) => {
+      setFaceState(nextFaceState);
+      setFaceVisuals(nextVisuals);
+    },
+    []
+  );
+  const handleKnockedOut = useCallback(
+    () => applyFaceState("knocked_out"),
+    [applyFaceState]
+  );
+  const handleListening = useCallback(
+    () => applyFaceState("listening"),
+    [applyFaceState]
+  );
+  const handleProcessing = useCallback(
+    () => applyFaceState("thinking"),
+    [applyFaceState]
+  );
+  const handleSleeping = useCallback(
+    () => applyFaceState("sleeping"),
+    [applyFaceState]
+  );
+  const handleSpeaking = useCallback(
+    () => applyFaceState("speaking"),
+    [applyFaceState]
+  );
   const handleLiveEvent = useCallback((event: LiveEvent) => {
     const payload = event.payload ?? {};
 
     if (event.type === "session.created") {
       serverSleepingRef.current = payload.awake !== true;
       if (serverSleepingRef.current) {
-        setFaceState("sleeping");
+        applyFaceState("sleeping", faceVisualsFromPayload(payload));
       }
       return;
     }
@@ -74,35 +102,35 @@ export function useBlobSession({
       const nextFaceState = toBlobFaceState(payload.face_state);
       serverSleepingRef.current = payload.awake === false;
       if (nextFaceState) {
-        setFaceState(nextFaceState);
+        applyFaceState(nextFaceState, faceVisualsFromPayload(payload));
       } else if (serverSleepingRef.current) {
-        setFaceState("sleeping");
+        applyFaceState("sleeping");
       }
       return;
     }
 
     if (event.type === "session.awake") {
       serverSleepingRef.current = false;
-      setFaceState("waking");
+      applyFaceState("waking", faceVisualsFromPayload(payload));
       return;
     }
 
     if (event.type === "session.sleeping") {
       serverSleepingRef.current = true;
       setComponents([]);
-      setFaceState("sleeping");
+      applyFaceState("sleeping", faceVisualsFromPayload(payload));
       return;
     }
 
     if (event.type === "listening.started") {
       serverSleepingRef.current = false;
-      setFaceState("listening");
+      applyFaceState("listening", faceVisualsFromPayload(payload));
       return;
     }
 
     if (event.type === "listening.stopped") {
       if (!serverSleepingRef.current) {
-        setFaceState("knocked_out");
+        applyFaceState("knocked_out", faceVisualsFromPayload(payload));
       }
       return;
     }
@@ -111,7 +139,7 @@ export function useBlobSession({
       const nextFaceState = toBlobFaceState(payload.face_state);
       if (nextFaceState) {
         serverSleepingRef.current = nextFaceState === "sleeping";
-        setFaceState(nextFaceState);
+        applyFaceState(nextFaceState, faceVisualsFromPayload(payload));
       }
       return;
     }
@@ -121,7 +149,7 @@ export function useBlobSession({
       const speech = stringValue(payload.speech);
 
       if (nextFaceState) {
-        setFaceState(nextFaceState);
+        applyFaceState(nextFaceState, faceVisualsFromPayload(payload));
       }
 
       if (payload.mic_open === true && speech) {
@@ -131,16 +159,16 @@ export function useBlobSession({
     }
 
     if (event.type === "assistant.speech.started") {
-      setFaceState("speaking");
+      applyFaceState("speaking", faceVisualsFromPayload(payload));
       return;
     }
 
     if (event.type === "assistant.speech.ended") {
       if (payload.mic_open === true) {
-        setFaceState("listening");
+        applyFaceState("listening", faceVisualsFromPayload(payload));
       }
     }
-  }, []);
+  }, [applyFaceState]);
 
   const live = useBlobLiveSession({
     accessToken,
@@ -171,13 +199,13 @@ export function useBlobSession({
 
   useEffect(() => {
     setComponents([]);
-    setFaceState("sleeping");
+    applyFaceState("sleeping");
     serverSleepingRef.current = true;
     setPendingSpeech(null);
     clearIdleTimer();
     clearBackgroundSleepTimer();
     sleep().catch(() => undefined);
-  }, [clearBackgroundSleepTimer, clearIdleTimer, sessionEmail, sleep]);
+  }, [applyFaceState, clearBackgroundSleepTimer, clearIdleTimer, sessionEmail, sleep]);
 
   useEffect(() => {
     if (!isSignedIn) {
@@ -245,10 +273,11 @@ export function useBlobSession({
     clearIdleTimer();
     clearBackgroundSleepTimer();
     setComponents([]);
-    setFaceState("waking");
+    applyFaceState("waking");
     sendLiveWake();
     await startListening();
   }, [
+    applyFaceState,
     clearBackgroundSleepTimer,
     clearIdleTimer,
     isSignedIn,
@@ -318,7 +347,7 @@ export function useBlobSession({
   const handleComponentAction = useCallback(
     (component: AssistantComponent) => {
       clearIdleTimer();
-      setFaceState("waiting_for_approval");
+      applyFaceState("waiting_for_approval");
       setComponents([
         {
           id: `${Date.now()}`,
@@ -328,15 +357,16 @@ export function useBlobSession({
           tone: "grey"
         }
       ]);
-      idleTimerRef.current = setTimeout(() => setFaceState("listening"), 900);
+      idleTimerRef.current = setTimeout(() => applyFaceState("listening"), 900);
     },
-    [clearIdleTimer]
+    [applyFaceState, clearIdleTimer]
   );
 
   return {
     activity,
     components,
     faceState,
+    faceVisuals,
     handleComponentAction,
     pressBlob,
     sleepBlob,
@@ -372,4 +402,75 @@ function toBlobFaceState(value: unknown): BlobFaceState | null {
 
 function stringValue(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function faceVisualsFromPayload(payload: Record<string, unknown>): BlobFaceVisuals {
+  const energy = numberValue(payload.energy, 0, 1);
+  const prop = integerValue(payload.prop, 0, 7);
+  const faceIntensity =
+    numberValue(payload.face_intensity, 0, 1) ??
+    numberValue(payload.faceIntensity, 0, 1) ??
+    numberValue(payload.mood_intensity, 0, 1);
+  const faceVariant = stringValue(payload.face_variant) ?? stringValue(payload.faceVariant);
+  const blinkSignal = triggerSignal(payload.blink);
+  const quirkSignal = triggerSignal(payload.quirk);
+  const visuals: BlobFaceVisuals = {};
+
+  if (energy !== undefined) {
+    visuals.energy = energy;
+  }
+
+  if (prop !== undefined) {
+    visuals.prop = prop;
+  }
+
+  if (faceIntensity !== undefined) {
+    visuals.faceIntensity = faceIntensity;
+  }
+
+  if (faceVariant) {
+    visuals.faceVariant = faceVariant;
+  }
+
+  if (blinkSignal !== undefined) {
+    visuals.blinkSignal = blinkSignal;
+  }
+
+  if (quirkSignal !== undefined) {
+    visuals.quirkSignal = quirkSignal;
+  }
+
+  return visuals;
+}
+
+function numberValue(
+  value: unknown,
+  min = Number.NEGATIVE_INFINITY,
+  max = Number.POSITIVE_INFINITY
+) {
+  const number =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : Number.NaN;
+
+  if (!Number.isFinite(number)) {
+    return undefined;
+  }
+
+  return Math.max(min, Math.min(max, number));
+}
+
+function integerValue(value: unknown, min: number, max: number) {
+  const number = numberValue(value, min, max);
+  return number === undefined ? undefined : Math.round(number);
+}
+
+function triggerSignal(value: unknown) {
+  if (value === true) {
+    return Date.now();
+  }
+
+  return numberValue(value);
 }
