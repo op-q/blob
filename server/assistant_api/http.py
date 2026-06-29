@@ -3,6 +3,17 @@ from __future__ import annotations
 import os
 from typing import Any
 
+# Imported at module level so FastAPI can resolve the `Request` annotation on
+# route handlers. With `from __future__ import annotations`, annotations are
+# strings resolved against module globals, so a function-local import is invisible
+# to FastAPI and the param is misread as a query field. FastAPI stays optional:
+# if it is not installed, the annotation falls back to Any and `create_fastapi_app`
+# still raises the friendly install error before any route is defined.
+try:
+    from fastapi import Request
+except ModuleNotFoundError:  # pragma: no cover - exercised only without FastAPI
+    Request = Any  # type: ignore[assignment, misc]
+
 from .app import ApiApplication, create_app
 from .live import LiveServerEvent
 from .security import (
@@ -74,7 +85,11 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.post("/v1/connectors/{connector_name}/connect")
-    async def connect_connector(connector_name: str, request: Any) -> dict[str, object]:
+    async def connect_connector(connector_name: str, request: Request) -> dict[str, object]:
+        from fastapi import HTTPException
+
+        _require_auth_if_configured(request)
+
         try:
             body = await request.json()
         except Exception:
@@ -85,9 +100,17 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             status="connected",
             raw_credential=raw_key,
         )
+        final_status = application.runtime.connector_status_for(connector_name)
+        if final_status != "connected":
+            # The runtime declined to connect (not approved, unknown connector,
+            # or the key could not be stored). Surface the reason as an HTTP error
+            # instead of a misleading 200.
+            detail = response.speech or "Could not connect."
+            code = 403 if "not approved" in detail.lower() else 400
+            raise HTTPException(status_code=code, detail=detail)
         return {
             "connector": connector_name,
-            "status": application.runtime.connector_status_for(connector_name),
+            "status": final_status,
             "response": assistant_response_to_dict(response),
         }
 
@@ -114,7 +137,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         return assistant_response_to_dict(response)
 
     @fastapi_app.post("/v1/audio/message")
-    async def audio_message(request: Any) -> dict[str, object]:
+    async def audio_message(request: Request) -> dict[str, object]:
         form = await request.form()
         audio_file = form.get("audio")
         if audio_file is None:
@@ -228,13 +251,28 @@ def events_to_dicts(events: list[LiveServerEvent]) -> list[dict[str, object]]:
 
 
 def assistant_response_to_dict(response: Any) -> dict[str, object]:
-    return {
+    payload = {
         "face_state": response.face_state.value,
         "caption": response.caption,
         "speech": response.speech,
         "user_id": response.user_id,
         "session_id": response.session_id,
     }
+    add_visual_response_fields(payload, response)
+    return payload
+
+
+def add_visual_response_fields(payload: dict[str, object], response: Any) -> None:
+    optional_fields = (
+        "energy",
+        "prop",
+        "face_variant",
+        "face_intensity",
+    )
+    for field_name in optional_fields:
+        value = getattr(response, field_name, None)
+        if value is not None:
+            payload[field_name] = value
 
 
 def component_to_dict(component: Any) -> dict[str, object]:
@@ -279,6 +317,30 @@ def task_to_dict(task: Any, run_entries: list[Any]) -> dict[str, object] | None:
     }
 
 
+def _require_auth_if_configured(request: Any) -> None:
+    """Raise HTTP 401 if Supabase is configured and the request lacks a valid session token."""
+    supabase_url = os.environ.get("SUPABASE_URL", "").strip()
+    supabase_key = (
+        os.environ.get("SUPABASE_PUBLISHABLE_KEY")
+        or os.environ.get("SUPABASE_ANON_KEY", "")
+    ).strip()
+    if not supabase_url or not supabase_key:
+        return  # local dev — no auth configured, allow through
+
+    from fastapi import HTTPException
+    from server.auth.supabase import SupabaseAuthClient
+    from server.auth.services import AuthProviderError
+
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Sign in to connect a connector.")
+    token = auth_header[len("Bearer "):].strip()
+    try:
+        SupabaseAuthClient(supabase_url, supabase_key).verify_token(token)
+    except (AuthProviderError, Exception):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+
+
 def main() -> None:
     try:
         import uvicorn
@@ -287,6 +349,9 @@ def main() -> None:
             "Uvicorn is not installed. Run `python3 -m pip install -e .` first."
         ) from error
 
+    from .bootstrap import load_dotenv
+
+    load_dotenv()
     host = os.environ.get("ASSISTANT_API_HOST", "127.0.0.1")
     port = int(os.environ.get("ASSISTANT_API_PORT", "8000"))
     uvicorn.run(create_fastapi_app(), host=host, port=port)

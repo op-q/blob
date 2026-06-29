@@ -1,10 +1,12 @@
+import asyncio
 import unittest
 import importlib.util
 import sqlite3
 
 from server.assistant_api.app import create_app
-from server.assistant_api.http import create_fastapi_app
+from server.assistant_api.http import assistant_response_to_dict, create_fastapi_app
 from server.assistant_api.runtime import AssistantRuntime
+from server.assistant_api.session import AssistantResponse, FaceState
 from server.connectors.services import (
     ServiceAction,
     ServiceRegistry,
@@ -22,6 +24,33 @@ from server.storage import (
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "FastAPI is optional")
 class HttpApiTests(unittest.TestCase):
+    def test_response_serializer_omits_or_includes_optional_face_controls(self) -> None:
+        minimal = assistant_response_to_dict(
+            AssistantResponse(
+                face_state=FaceState.IDLE,
+                caption="Ready",
+                speech="Here.",
+            )
+        )
+        rich = assistant_response_to_dict(
+            AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Focused",
+                speech="Locked in.",
+                energy=0.62,
+                prop=1,
+                face_variant="squint",
+                face_intensity=0.85,
+            )
+        )
+
+        self.assertNotIn("energy", minimal)
+        self.assertNotIn("prop", minimal)
+        self.assertEqual(rich["energy"], 0.62)
+        self.assertEqual(rich["prop"], 1)
+        self.assertEqual(rich["face_variant"], "squint")
+        self.assertEqual(rich["face_intensity"], 0.85)
+
     def test_health_route_serializes_server_owned_status(self) -> None:
         app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
         route = route_endpoint(app, "/health")
@@ -53,7 +82,7 @@ class HttpApiTests(unittest.TestCase):
         )
 
         before = list_route()
-        connected = connect_route("web_search")
+        connected = asyncio.run(connect_route("web_search", FakeRequest({})))
         after_connect = list_route()
         disconnected = disconnect_route("web_search")
         after_disconnect = list_route()
@@ -90,6 +119,17 @@ class HttpApiTests(unittest.TestCase):
                 for component in components_payload["components"]
             )
         )
+
+
+class FakeRequest:
+    """Minimal stand-in for a Starlette Request for direct endpoint calls."""
+
+    def __init__(self, body: dict, headers: dict | None = None) -> None:
+        self._body = body
+        self.headers = headers or {}
+
+    async def json(self) -> dict:
+        return self._body
 
 
 def route_endpoint(app, path):  # type: ignore[no-untyped-def]

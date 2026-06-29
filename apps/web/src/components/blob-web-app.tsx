@@ -391,7 +391,7 @@ export function BlobWebApp() {
           {isAuthReady ? (
             <>
               <AnimatePresence initial={false} mode="wait">
-                {connectTarget && (isSignedIn || !hasSupabaseConfig) ? (
+                {connectTarget && isSignedIn ? (
                   <motion.div
                     animate={{ opacity: 1, y: 0 }}
                     className="account-state"
@@ -401,6 +401,7 @@ export function BlobWebApp() {
                     transition={{ duration: 0.24, ease: "easeOut" }}
                   >
                     <ConnectPanel
+                      accessToken={accessToken}
                       connector={connectTarget}
                       onDone={clearConnectTarget}
                     />

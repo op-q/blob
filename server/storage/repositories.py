@@ -240,6 +240,34 @@ class ConnectorRepository:
             connector.actions,
         )
 
+    def get_definition(self, name: str) -> ConnectorDefinitionRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT
+                name, display_name, description, auth_type, status,
+                status_message, source_type, source_locator, verification_status,
+                verification_message, icon
+            FROM connector_definitions
+            WHERE name = ?
+            """,
+            (name,),
+        ).fetchone()
+        if row is None:
+            return None
+        return ConnectorDefinitionRecord(
+            name=row["name"],
+            display_name=row["display_name"],
+            description=row["description"],
+            auth_type=row["auth_type"],
+            status=row["status"],
+            status_message=row["status_message"],
+            source_type=row["source_type"],
+            source_locator=row["source_locator"],
+            verification_status=row["verification_status"],
+            verification_message=row["verification_message"],
+            icon=row["icon"],
+        )
+
     def list_definitions(self) -> list[ConnectorDefinitionRecord]:
         rows = self.connection.execute(
             """

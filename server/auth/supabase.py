@@ -16,7 +16,7 @@ from .services import (
 )
 
 HttpTransport = Callable[
-    [str, str, dict[str, str], bytes],
+    [str, str, dict[str, str], bytes | None],
     tuple[int, dict[str, str], bytes],
 ]
 
@@ -91,6 +91,26 @@ class SupabaseAuthClient:
             ),
         )
 
+    def verify_token(self, access_token: str) -> SupabaseUser:
+        url = f"{self.supabase_url}/auth/v1/user"
+        headers = {
+            "apikey": self.publishable_key,
+            "Authorization": f"Bearer {access_token}",
+        }
+        status, _headers, body = self.transport("GET", url, headers, None)
+        if status < 200 or status >= 300:
+            message = body.decode("utf-8", errors="replace")
+            raise AuthProviderError(f"Token verification failed: {status} {message}")
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except json.JSONDecodeError as error:
+            raise AuthProviderError("Supabase user response was not valid JSON.") from error
+        user_id = data.get("id")
+        if not isinstance(user_id, str) or not user_id:
+            raise AuthProviderError("Supabase user response did not include a user id.")
+        email = data.get("email")
+        return SupabaseUser(id=user_id, email=email if isinstance(email, str) else None)
+
     def _request(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         url = f"{self.supabase_url}{path}"
         body = json.dumps(payload).encode("utf-8")
@@ -153,9 +173,9 @@ def urllib_transport(
     method: str,
     url: str,
     headers: dict[str, str],
-    body: bytes,
+    body: bytes | None,
 ) -> tuple[int, dict[str, str], bytes]:
-    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    request = urllib.request.Request(url, data=body or None, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return response.status, dict(response.headers), response.read()

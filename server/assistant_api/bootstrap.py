@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from server.auth.services import EmailOtpAuthService
 from server.auth.supabase import SupabaseAuthClient, SupabaseTerminalAuthService
@@ -22,6 +23,27 @@ from server.storage import (
 from server.storage.postgres import PostgresAssistantRepository, connect_postgres
 
 from .runtime import AssistantRuntime
+
+
+def load_dotenv() -> None:
+    """Load .env from the repo root if present. No external dependencies.
+
+    Both the terminal and the HTTP server call this so server-held secrets like
+    BLOB_ENCRYPTION_KEY are available without manual export. Existing environment
+    variables always win over .env values.
+    """
+    env_path = Path(__file__).resolve().parents[2] / ".env"
+    if not env_path.exists():
+        return
+    for line in env_path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
 
 
 def build_runtime_from_environment() -> AssistantRuntime:

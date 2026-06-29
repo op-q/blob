@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import os
 import re
+import sys
 
 from server.storage.repositories import (
     ConnectorDefinitionRecord,
@@ -265,15 +267,39 @@ class AssistantRuntime:
         self,
         request: ReasoningRequest,
     ) -> ReasoningResponse:
+        if isinstance(self.reasoning_provider, OfflineReasoningProvider):
+            return self.reasoning_provider.generate(request)
+
         try:
             response = self.reasoning_provider.generate(request)
-        except Exception:
-            return OfflineReasoningProvider().generate(request)
+        except Exception as exc:
+            return self._on_model_failure(
+                repr(exc), OfflineReasoningProvider().generate(request)
+            )
 
         if is_unusable_reasoning_speech(response.speech):
-            return OfflineReasoningProvider().generate(request)
+            return self._on_model_failure(
+                f"unusable output {response.speech[:80]!r}",
+                OfflineReasoningProvider().generate(request),
+            )
 
         return response
+
+    def _on_model_failure(
+        self,
+        reason: str,
+        offline_response: ReasoningResponse,
+    ) -> ReasoningResponse:
+        """Surface model failures instead of silently hiding them behind canned speech.
+
+        Always logs to stderr so whoever runs the server sees the real cause. When
+        BLOB_DEV is set, the failure is also shown in Blob's reply so a dead brain
+        can never masquerade as a polished answer during development.
+        """
+        print(f"[blob] reasoning provider failed: {reason}", file=sys.stderr, flush=True)
+        if _dev_loud_errors():
+            return ReasoningResponse(speech=f"[brain unavailable — {reason}]")
+        return offline_response
 
     def generate_directive_response(
         self,
@@ -286,18 +312,19 @@ class AssistantRuntime:
                 suggested_face_state=directive.face_state,
             )
 
+        directive_fallback = ReasoningResponse(
+            speech=directive.fallback_speech,
+            suggested_face_state=directive.face_state,
+        )
+
         try:
             response = self.reasoning_provider.generate(request)
-        except Exception:
-            return ReasoningResponse(
-                speech=directive.fallback_speech,
-                suggested_face_state=directive.face_state,
-            )
+        except Exception as exc:
+            return self._on_model_failure(repr(exc), directive_fallback)
 
         if is_unusable_reasoning_speech(response.speech):
-            return ReasoningResponse(
-                speech=directive.fallback_speech,
-                suggested_face_state=directive.face_state,
+            return self._on_model_failure(
+                f"unusable output {response.speech[:80]!r}", directive_fallback
             )
 
         return response
@@ -609,6 +636,10 @@ class AssistantRuntime:
         web_search_query = parse_web_search_command(text, command)
         if web_search_query is not None:
             return self.respond_with_web_search(web_search_query)
+
+        codex_request = parse_codex_command(text, command)
+        if codex_request is not None:
+            return self.respond_with_codex(codex_request)
 
         connector_prefixes = ("/connector ", "/show connector ")
         for prefix in connector_prefixes:
@@ -1056,6 +1087,32 @@ class AssistantRuntime:
             speech=format_web_search_result(execution.result),
         )
 
+    def respond_with_codex(self, request: ServiceRequest) -> AssistantResponse:
+        prompt = str(
+            request.parameters.get("prompt")
+            or request.parameters.get("task")
+            or ""
+        ).strip()
+        if not prompt:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Codex",
+                speech='Tell Codex what to do, e.g. /codex how do I debounce in React.',
+            )
+
+        execution = self.execute_connector(request)
+        if execution.approval_request is not None:
+            self.pending_approvals[execution.approval_request.id] = request
+            return response_for_connector_execution(execution, caption="Codex")
+        if execution.result is None:
+            return response_for_connector_execution(execution, caption="Codex")
+
+        return AssistantResponse(
+            face_state=face_state_for_service_result(execution.result),
+            caption="Codex",
+            speech=format_codex_result(execution.result),
+        )
+
     def respond_with_notes(self, request: ServiceRequest) -> AssistantResponse:
         execution = self.execute_connector(request)
         if execution.result is None:
@@ -1182,6 +1239,8 @@ class AssistantRuntime:
         )
         if request.service_name == "calendar":
             return self.respond_with_calendar(approved_request)
+        if request.service_name == "codex_cloud":
+            return self.respond_with_codex(approved_request)
 
         execution = self.execute_connector(approved_request)
         if execution.result is None:
@@ -1401,12 +1460,37 @@ class AssistantRuntime:
                 ),
             )
 
+        if status == "connected":
+            definition = self.connector_repository.get_definition(connector_name)
+            approved_statuses = {"available", "accepted"}
+            if definition is None or definition.status not in approved_statuses:
+                return AssistantResponse(
+                    face_state=FaceState.CONCERNED,
+                    caption="Connector not approved",
+                    speech=(
+                        f"{connector_name} is not approved for connection. "
+                        "The server must approve this connector before it can be used."
+                    ),
+                )
+
         credentials_encrypted: str | None = None
         credential_salt: str | None = None
         if raw_credential and status == "connected":
             credentials_encrypted, credential_salt = _encrypt_credential(
                 connector_name, raw_credential, self.connector_user_id
             )
+            if credentials_encrypted is None:
+                # A key was provided but could not be encrypted (usually a missing
+                # BLOB_ENCRYPTION_KEY). Do not record a misleading "connected"
+                # state with a dropped key — fail loudly instead.
+                return AssistantResponse(
+                    face_state=FaceState.CONCERNED,
+                    caption="Could not store key",
+                    speech=(
+                        f"I could not securely store the {connector_name} key. "
+                        "The server is missing BLOB_ENCRYPTION_KEY. Set it and try again."
+                    ),
+                )
         elif status == "connected" and not raw_credential:
             connect_prompt = _connector_connect_prompt(connector_name)
             if connect_prompt:
@@ -1424,14 +1508,10 @@ class AssistantRuntime:
             credential_salt=credential_salt,
         )
 
-        # If the user just connected codex_cloud, immediately use their key
-        # for reasoning so the CLI works without needing OPENAI_API_KEY in env.
-        if connector_name == "codex_cloud" and raw_credential and credentials_encrypted:
-            try:
-                from server.reasoning.openai_provider import OpenAIResponsesProvider
-                self.reasoning_provider = OpenAIResponsesProvider(api_key=raw_credential)
-            except Exception:
-                pass
+        # Codex Cloud is a delegated coding tool, not Blob's brain. Connecting it
+        # must not replace the reasoning provider — Blob keeps its own (Ollama)
+        # brain and calls Codex as a friend via the `/codex` command. The stored
+        # key is only used to authenticate codex_cloud connector actions.
 
         verb = "connected" if status == "connected" else "disconnected"
         suffix = " Your key is stored encrypted." if credentials_encrypted else ""
@@ -1618,6 +1698,10 @@ def replace_response_speech(
         speech=speech,
         user_id=response.user_id,
         session_id=response.session_id,
+        energy=response.energy,
+        prop=response.prop,
+        face_variant=response.face_variant,
+        face_intensity=response.face_intensity,
     )
 
 
@@ -2019,6 +2103,8 @@ def connector_command_help() -> str:
             "- /connector <name>",
             "- /connect connector <name>",
             "- /disconnect connector <name>",
+            "- /codex <prompt>            (ask Codex a coding question)",
+            "- /codex task <description>  (delegate a coding task; needs approval)",
             "- connect mcp <name> docs=<url> transport=<stdio|http> actions=<tools>",
             "- discover mcp <name> docs=<url> command=\"<stdio command>\"",
         ]
@@ -2093,6 +2179,44 @@ def parse_web_search_command(text: str, command: str) -> str | None:
             return text[len(prefix) :].strip()
 
     return None
+
+
+def parse_codex_command(text: str, command: str) -> ServiceRequest | None:
+    """Parse the /codex command into a codex_cloud connector request.
+
+    - /codex <prompt>            → ask_code  (quick coding answer, no approval)
+    - /codex ask <prompt>        → ask_code
+    - /codex task <description>  → submit_task (requires approval)
+    """
+    if command != "/codex" and not command.startswith("/codex "):
+        return None
+
+    rest = text[len("/codex"):].strip()
+    lowered = rest.lower()
+
+    if lowered.startswith("task "):
+        return ServiceRequest(
+            service_name="codex_cloud",
+            action_name="submit_task",
+            parameters={"task": rest[len("task "):].strip()},
+        )
+    if lowered.startswith("ask "):
+        rest = rest[len("ask "):].strip()
+
+    return ServiceRequest(
+        service_name="codex_cloud",
+        action_name="ask_code",
+        parameters={"prompt": rest},
+    )
+
+
+def format_codex_result(result: ServiceResult) -> str:
+    data = result.data or {}
+    if data.get("error"):
+        return result.summary
+    answer = str(data.get("answer") or data.get("result") or result.summary).strip()
+    model = data.get("model")
+    return f"{answer}\n\n— Codex ({model})" if model else answer
 
 
 def parse_memory_search_command(text: str, command: str) -> str | None:
@@ -2585,14 +2709,20 @@ def format_note(note: ProjectNoteRecord) -> str:
 
 _CONNECTOR_CONNECT_PROMPTS: dict[str, str] = {
     "codex_cloud": (
-        "To connect Codex Cloud, go to platform.openai.com/api-keys and create an API key. "
-        "Then paste it back with: connect connector codex_cloud key=sk-..."
+        "To connect Codex Cloud, get an API key at platform.openai.com/api-keys, "
+        "then open the connect form at localhost:3000?connect=codex_cloud and paste it "
+        "there. Keys go to the form, not the terminal, so they stay out of your shell "
+        "history. Once connected, delegate work with: /codex <prompt>."
     ),
 }
 
 
 def _connector_connect_prompt(connector_name: str) -> str | None:
     return _CONNECTOR_CONNECT_PROMPTS.get(connector_name)
+
+
+def _dev_loud_errors() -> bool:
+    return os.environ.get("BLOB_DEV", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _encrypt_credential(
