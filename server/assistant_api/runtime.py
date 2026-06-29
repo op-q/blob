@@ -186,9 +186,20 @@ class AssistantRuntime:
             )
             return self.finalize_response(text, command, directed_response)
 
+        # If we asked the user for a Codex task last turn, capture this message as
+        # that task before anything else can claim it (coding tasks often contain
+        # words like "connect", which would otherwise be read as a connect request).
+        codex_capture = self.capture_codex_prompt(text, command)
+        if codex_capture is not None:
+            return self.finalize_response(text, command, codex_capture)
+
         connect_response = self.respond_to_connect_intent(text, command)
         if connect_response is not None:
             return self.finalize_response(text, command, connect_response)
+
+        codex_response = self.respond_to_codex_intent(text, command)
+        if codex_response is not None:
+            return self.finalize_response(text, command, codex_response)
 
         request = ReasoningRequest(
             messages=[
@@ -1377,6 +1388,10 @@ class AssistantRuntime:
         target = _match_connector_alias(command, known) or self._recent_connector_mention(
             known
         )
+        # Remember codex as the active topic so a follow-up "yes, use it" routes to
+        # the Codex do-loop instead of falling through to the model.
+        if target == "codex_cloud":
+            self.reflex_state.active_work_topic = "codex"
         status_by_name = {
             str(status["name"]): str(status["status"]) for status in statuses
         }
@@ -1424,6 +1439,65 @@ class AssistantRuntime:
             if match is not None:
                 return match
         return None
+
+    def capture_codex_prompt(self, text: str, command: str) -> AssistantResponse | None:
+        """If we asked 'what should I send to Codex?', use this turn as the task."""
+        state = self.reflex_state
+        if not state.awaiting_codex_prompt:
+            return None
+
+        stripped = text.strip()
+        if _is_codex_cancel(command) or not stripped:
+            state.awaiting_codex_prompt = False
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Codex",
+                speech="Okay, nothing sent to Codex. Pile stays put.",
+            )
+
+        state.awaiting_codex_prompt = False
+        return self.respond_with_codex(_codex_request_for(stripped))
+
+    def respond_to_codex_intent(
+        self, text: str, command: str
+    ) -> AssistantResponse | None:
+        """Turn a plain-language coding request into a real Codex call.
+
+        This is the first end-to-end 'doer' loop: instead of narrating, Blob
+        delegates the work to the codex_cloud connector and returns the real
+        result. Bare mentions of 'codex' are intentionally NOT treated as intent
+        (e.g. 'what should I do in codex') — only explicit use-phrasing, a clear
+        coding request, or an affirmative right after Blob offered Codex.
+        """
+        state = self.reflex_state
+        coding_prompt = _coding_request_prompt(text, command)
+        wants_codex = (
+            coding_prompt is not None
+            or _codex_use_phrasing(command)
+            or (_is_codex_affirmative(command) and state.active_work_topic == "codex")
+        )
+        if not wants_codex:
+            return None
+
+        if "codex_cloud" not in self.current_connected_services():
+            step = _connector_connect_prompt("codex_cloud")
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Codex",
+                speech=f"I can hand that to Codex, but it's not connected yet. {step}",
+            )
+
+        if coding_prompt is not None:
+            return self.respond_with_codex(_codex_request_for(coding_prompt))
+
+        # They want Codex but have not said what yet: ask, then capture next turn.
+        state.awaiting_codex_prompt = True
+        state.active_work_topic = "codex"
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Codex",
+            speech="On it. What should I send to Codex? Describe the task or paste the code.",
+        )
 
     def respond_with_connector_catalog(self) -> AssistantResponse:
         if self.connector_repository is None:
@@ -2853,6 +2927,81 @@ def _match_connector_alias(text: str, known: list[str]) -> str | None:
         if re.search(rf"\b{re.escape(alias)}\b", text):
             return canonical
     return None
+
+
+# --- Codex do-loop intent helpers ---------------------------------------------
+# These deliberately stay narrow: a bare mention of "codex" is conversation, not
+# a delegation. Only explicit use-phrasing, a clear coding request, or a short
+# affirmative right after Blob offered Codex should route to a real Codex call.
+
+_CODEX_AFFIRMATIVES = {
+    "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go", "go ahead",
+    "please", "yes please", "use it", "lets use it", "let's use it",
+    "i want to use it", "yes i want to use it",
+}
+
+_CODEX_CANCELS = {"cancel", "never mind", "nevermind", "stop", "forget it", "no"}
+
+_CODEX_USE_PHRASES = (
+    "use codex", "ask codex", "tell codex", "have codex", "get codex",
+    "send to codex", "send it to codex", "run codex", "open codex", "start codex",
+)
+
+# Imperative coding requests that are clear delegations on their own.
+_CODING_REQUEST_PREFIXES = (
+    "fix this bug", "fix the bug", "fix this code", "fix my code", "fix this error",
+    "debug ", "refactor ", "implement ", "optimize this", "optimize the",
+    "write a function", "write a script", "write code", "write the code",
+    "review this code", "review my code", "explain this code", "explain this error",
+)
+
+# Write-ish requests need approval, so route them to submit_task instead of ask_code.
+_CODEX_WRITE_MARKERS = ("commit", "open a pr", "open a pull request", "make a pr", "push to")
+
+
+def _is_codex_cancel(command: str) -> bool:
+    return command.strip() in _CODEX_CANCELS
+
+
+def _is_codex_affirmative(command: str) -> bool:
+    stripped = command.strip()
+    return stripped in _CODEX_AFFIRMATIVES or "use it" in stripped
+
+
+def _codex_use_phrasing(command: str) -> bool:
+    return any(phrase in command for phrase in _CODEX_USE_PHRASES)
+
+
+def _coding_request_prompt(text: str, command: str) -> str | None:
+    """Return the coding task if the message is a clear Codex delegation, else None."""
+    leads = (
+        "ask codex to ", "tell codex to ", "have codex ", "get codex to ",
+        "send codex ", "run codex ",
+    )
+    for lead in leads:
+        if command.startswith(lead):
+            return text[len(lead):].strip() or None
+    if command.startswith("codex:") or command.startswith("codex,"):
+        sep = ":" if ":" in text else ","
+        return text.split(sep, 1)[1].strip() or None
+    if command.startswith(_CODING_REQUEST_PREFIXES):
+        return text.strip()
+    return None
+
+
+def _codex_request_for(prompt: str) -> ServiceRequest:
+    lowered = prompt.lower()
+    if any(marker in lowered for marker in _CODEX_WRITE_MARKERS):
+        return ServiceRequest(
+            service_name="codex_cloud",
+            action_name="submit_task",
+            parameters={"task": prompt},
+        )
+    return ServiceRequest(
+        service_name="codex_cloud",
+        action_name="ask_code",
+        parameters={"prompt": prompt},
+    )
 
 
 def _dev_loud_errors() -> bool:

@@ -1775,5 +1775,111 @@ class ConnectorGroundingTests(unittest.TestCase):
         self.assertNotIn("Connect what?", response.speech)
 
 
+class CodexDoLoopTests(unittest.TestCase):
+    def _runtime(self):
+        registry = ServiceRegistry()
+        connector = FakeCodexConnector()
+        registry.register(connector)
+        provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"codex_cloud"},
+            reasoning_provider=provider,
+        )
+        return runtime, connector, provider
+
+    def test_connect_codex_then_use_it_runs_codex(self) -> None:
+        runtime, connector, provider = self._runtime()
+
+        offer = runtime.respond(TerminalMessage(text="connect codex cloud"))
+        ask = runtime.respond(TerminalMessage(text="yes i want to use it"))
+        result = runtime.respond(
+            TerminalMessage(text="memoize a heavy react component")
+        )
+
+        self.assertIn("connected", offer.speech.lower())
+        self.assertIn("What should I send to Codex", ask.speech)
+        # The model was never asked to speak — Codex actually ran.
+        self.assertIsNone(provider.last_request)
+        self.assertIsNotNone(connector.last_request)
+        self.assertEqual(connector.last_request.action_name, "ask_code")
+        self.assertEqual(
+            connector.last_request.parameters["prompt"],
+            "memoize a heavy react component",
+        )
+        self.assertIn("Use useCallback to memoize.", result.speech)
+
+    def test_direct_coding_request_runs_codex(self) -> None:
+        runtime, connector, provider = self._runtime()
+
+        result = runtime.respond(TerminalMessage(text="fix this bug in my loop"))
+
+        self.assertIsNotNone(connector.last_request)
+        self.assertEqual(connector.last_request.action_name, "ask_code")
+        self.assertIn("Use useCallback to memoize.", result.speech)
+        self.assertIsNone(provider.last_request)
+
+    def test_ask_codex_to_extracts_the_task(self) -> None:
+        runtime, connector, provider = self._runtime()
+
+        runtime.respond(TerminalMessage(text="ask codex to add a debounce helper"))
+
+        self.assertIsNotNone(connector.last_request)
+        self.assertEqual(connector.last_request.action_name, "ask_code")
+        self.assertEqual(
+            connector.last_request.parameters["prompt"], "add a debounce helper"
+        )
+
+    def test_write_request_requires_approval_before_running(self) -> None:
+        runtime, connector, provider = self._runtime()
+
+        pending = runtime.respond(
+            TerminalMessage(text="ask codex to refactor and commit the auth module")
+        )
+
+        # Write-ish work goes through submit_task, which is approval-gated: Codex
+        # must NOT run until approved.
+        self.assertIsNone(connector.last_request)
+        self.assertTrue(runtime.pending_approvals)
+
+    def test_use_codex_when_not_connected_nudges_connect(self) -> None:
+        registry = ServiceRegistry()
+        connector = FakeCodexConnector()
+        registry.register(connector)
+        provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services=set(),
+            reasoning_provider=provider,
+        )
+
+        response = runtime.respond(TerminalMessage(text="use codex"))
+
+        self.assertIn("not connected yet", response.speech)
+        self.assertIsNone(connector.last_request)
+        self.assertIsNone(provider.last_request)
+
+    def test_bare_codex_mention_is_not_hijacked(self) -> None:
+        runtime, connector, provider = self._runtime()
+
+        runtime.respond(
+            TerminalMessage(text="give me a suggestion on what to do in codex")
+        )
+
+        # Conversation about codex must reach the model, not run a Codex call.
+        self.assertIsNotNone(provider.last_request)
+        self.assertIsNone(connector.last_request)
+
+    def test_awaiting_codex_prompt_can_be_cancelled(self) -> None:
+        runtime, connector, provider = self._runtime()
+
+        runtime.respond(TerminalMessage(text="use codex"))
+        cancelled = runtime.respond(TerminalMessage(text="never mind"))
+
+        self.assertIn("nothing sent to Codex", cancelled.speech)
+        self.assertIsNone(connector.last_request)
+        self.assertFalse(runtime.reflex_state.awaiting_codex_prompt)
+
+
 if __name__ == "__main__":
     unittest.main()
