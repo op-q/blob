@@ -20,8 +20,15 @@ from .models import (
 
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 DEFAULT_OLLAMA_TIMEOUT_SECONDS = 120
-DEFAULT_OLLAMA_NUM_PREDICT = 56
-DEFAULT_OLLAMA_TEMPERATURE = 0.7
+# Enough room for two complete short sentences so the line finishes instead of
+# being truncated mid-word; output is trimmed to two sentences downstream.
+DEFAULT_OLLAMA_NUM_PREDICT = 120
+# Warm temperature + repeat penalty fight the "repeats himself / boring" failure on
+# small local models by discouraging echoing prior turns and prompt examples,
+# without tipping into the run-on incoherence seen at very high temperatures.
+DEFAULT_OLLAMA_TEMPERATURE = 0.9
+DEFAULT_OLLAMA_REPEAT_PENALTY = 1.3
+DEFAULT_OLLAMA_TOP_P = 0.92
 
 
 class OllamaProviderError(RuntimeError):
@@ -35,6 +42,8 @@ class OllamaReasoningProvider(ReasoningProvider):
     timeout_seconds: int = DEFAULT_OLLAMA_TIMEOUT_SECONDS
     num_predict: int = DEFAULT_OLLAMA_NUM_PREDICT
     temperature: float = DEFAULT_OLLAMA_TEMPERATURE
+    repeat_penalty: float = DEFAULT_OLLAMA_REPEAT_PENALTY
+    top_p: float = DEFAULT_OLLAMA_TOP_P
 
     @classmethod
     def from_environment(cls) -> "OllamaReasoningProvider | None":
@@ -53,6 +62,11 @@ class OllamaReasoningProvider(ReasoningProvider):
                 "OLLAMA_TEMPERATURE",
                 DEFAULT_OLLAMA_TEMPERATURE,
             ),
+            repeat_penalty=env_float(
+                "OLLAMA_REPEAT_PENALTY",
+                DEFAULT_OLLAMA_REPEAT_PENALTY,
+            ),
+            top_p=env_float("OLLAMA_TOP_P", DEFAULT_OLLAMA_TOP_P),
         )
 
     @property
@@ -103,6 +117,8 @@ class OllamaReasoningProvider(ReasoningProvider):
             "options": {
                 "num_predict": self.num_predict,
                 "temperature": self.temperature,
+                "repeat_penalty": self.repeat_penalty,
+                "top_p": self.top_p,
             },
             "stream": False,
             "think": False,

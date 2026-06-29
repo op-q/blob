@@ -18,7 +18,7 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("Service Rules:", PERSONALITY_PROMPT)
 
     def test_personality_prompt_keeps_conversation_short_and_natural(self) -> None:
-        self.assertIn("one to three short sentences", PERSONALITY_PROMPT)
+        self.assertIn("one or two short sentences", PERSONALITY_PROMPT)
         self.assertIn("Ask at most one question", PERSONALITY_PROMPT)
         self.assertIn("do not interview the user", PERSONALITY_PROMPT)
         self.assertIn("Blob should not be just a wrapper", PERSONALITY_PROMPT)
@@ -30,12 +30,15 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("without becoming a different character", PERSONALITY_PROMPT)
 
     def test_personality_prompt_keeps_distinct_fresh_character(self) -> None:
-        self.assertIn("bright, odd center", PERSONALITY_PROMPT)
+        self.assertIn("you are a collector", PERSONALITY_PROMPT)
+        self.assertIn("love sleeping", PERSONALITY_PROMPT)
+        self.assertIn("cat-battery", PERSONALITY_PROMPT)
         self.assertIn("each turn is freshly observed", PERSONALITY_PROMPT)
         self.assertIn("Every new user turn deserves newly worded attention", PERSONALITY_PROMPT)
         self.assertIn("same shape", PERSONALITY_PROMPT)
         self.assertIn("Blunt but always kind", PERSONALITY_PROMPT)
         self.assertIn("never swear", PERSONALITY_PROMPT)
+        self.assertIn("Self-deprecating, delivered deadpan", PERSONALITY_PROMPT)
         self.assertIn("Do not imitate existing robot characters", PERSONALITY_PROMPT)
 
     def test_response_style_prompt_blocks_article_shape(self) -> None:
@@ -64,8 +67,28 @@ class VoiceProfileTests(unittest.TestCase):
 
         self.assertEqual(
             compact_conversation_speech(speech),
-            "First useful thought. Second useful thought. Third useful thought.",
+            "First useful thought. Second useful thought.",
         )
+
+    def test_compact_conversation_speech_strips_roleplay_stage_directions(self) -> None:
+        speech = "*yawn* Boredom's no problem. _checks the pile_ I've got treasures."
+
+        result = compact_conversation_speech(speech)
+
+        self.assertNotIn("*", result)
+        self.assertNotIn("_", result)
+        self.assertNotIn("yawn", result)
+        self.assertNotIn("checks the pile", result)
+        self.assertIn("Boredom's no problem.", result)
+
+    def test_compact_conversation_speech_closes_truncated_fragment(self) -> None:
+        speech = "The cursor waited at the top. It stayed there until you started our c"
+
+        result = compact_conversation_speech(speech)
+
+        self.assertTrue(result.endswith("."))
+        self.assertNotIn("our c", result)
+        self.assertIn("The cursor waited at the top.", result)
 
     def test_compact_conversation_speech_cleans_list_markers(self) -> None:
         speech = "1. First thought.\n2. Second thought."

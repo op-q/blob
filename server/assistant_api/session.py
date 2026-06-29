@@ -17,20 +17,25 @@ if TYPE_CHECKING:
 
 class FaceState(StrEnum):
     SLEEPING = "sleeping"
-    KNOCKED_OUT = "knocked_out"
     WAKING = "waking"
+    KNOCKED_OUT = "knocked_out"
     IDLE = "idle"
     LISTENING = "listening"
     THINKING = "thinking"
     SPEAKING = "speaking"
+    FOCUSED = "focused"
+    WORKING = "working"
+    WAITING_FOR_APPROVAL = "waiting_for_approval"
     HAPPY = "happy"
     CONFUSED = "confused"
     CONCERNED = "concerned"
-    FOCUSED = "focused"
-    WAITING_FOR_APPROVAL = "waiting_for_approval"
-    WORKING = "working"
-    ERROR = "error"
     DONE = "done"
+    ERROR = "error"
+
+
+FACE_STATE_NUMBERS: dict[FaceState, int] = {
+    state: index for index, state in enumerate(FaceState)
+}
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,10 @@ class AssistantResponse:
     speech: str
     user_id: str | None = None
     session_id: str | None = None
+    energy: float | None = None
+    prop: int | None = None
+    face_variant: str | None = None
+    face_intensity: float | None = None
 
 
 @dataclass(frozen=True)
@@ -87,7 +96,7 @@ class AssistantSession:
                     AssistantResponse(
                         face_state=FaceState.WAKING,
                         caption="Waking",
-                        speech="I am awake.",
+                        speech="Back. Still a little offended, but back.",
                     )
                 )
 
@@ -95,7 +104,7 @@ class AssistantSession:
                 AssistantResponse(
                     face_state=FaceState.KNOCKED_OUT,
                     caption="Knocked out",
-                    speech='Quiet pause. Type "blob" to wake me.',
+                    speech='Out cold. Say "blob" when you want me back.',
                 )
             )
 
@@ -109,7 +118,7 @@ class AssistantSession:
                 AssistantResponse(
                     face_state=FaceState.KNOCKED_OUT,
                     caption="Knocked out",
-                    speech="Knocked out. I am quiet, but I did not clear the context.",
+                    speech="Wow, lights out mid-thought. Thanks for that. Nothing's cleared, for the record.",
                 )
             )
 

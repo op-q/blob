@@ -27,8 +27,9 @@ class OllamaProviderTests(unittest.TestCase):
 
         self.assertEqual(payload["model"], "llama3.2:3b")
         self.assertEqual(payload["stream"], False)
-        self.assertEqual(payload["options"]["num_predict"], 56)
-        self.assertEqual(payload["options"]["temperature"], 0.7)
+        self.assertEqual(payload["options"]["num_predict"], 120)
+        self.assertEqual(payload["options"]["temperature"], 0.9)
+        self.assertEqual(payload["options"]["repeat_penalty"], 1.3)
         self.assertFalse(payload["think"])
         self.assertEqual(
             payload["messages"],
