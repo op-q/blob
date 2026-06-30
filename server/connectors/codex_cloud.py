@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from dataclasses import dataclass, field
 from urllib.error import HTTPError, URLError
@@ -9,7 +10,10 @@ from urllib.request import Request, urlopen
 from .services import ServiceAction, ServiceRequest, ServiceResult
 
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
-DEFAULT_CODEX_MODEL = "codex-mini-latest"
+# `codex-mini-latest` is a restricted model most keys cannot access (it 404s),
+# which made every Codex call fail. Default to a broadly available chat model and
+# let it be overridden via env or per-request/credential model.
+DEFAULT_CODEX_MODEL = os.environ.get("CODEX_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
 
 CODEX_ACTIONS: tuple[ServiceAction, ...] = (
     ServiceAction(

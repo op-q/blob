@@ -255,6 +255,7 @@ def assistant_response_to_dict(response: Any) -> dict[str, object]:
         "face_state": response.face_state.value,
         "caption": response.caption,
         "speech": response.speech,
+        "content": getattr(response, "content", None),
         "user_id": response.user_id,
         "session_id": response.session_id,
     }

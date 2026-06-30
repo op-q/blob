@@ -220,7 +220,10 @@ Every assistant response currently includes:
 
 - `face_state`
 - `caption`
-- `speech`
+- `speech` — always Blob's voice (personality only)
+- optional `content` — structured data shown alongside speech (lists, results,
+  tables); voice-free. Keep data here, never in `speech`, so the personality
+  stays intact and the model never garbles data it should not have written.
 - optional `user_id`
 - optional `session_id`
 - optional Rive visual controls: `energy`, `prop`, `face_variant`,
@@ -229,18 +232,49 @@ Every assistant response currently includes:
 Future clients should consume this server-owned contract rather than inventing
 their own assistant state.
 
+## Conversation And Action Routing
+
+Routing is model-first. Most conversation goes to the reasoning model, shaped by
+the personality prompt. The server intercepts only for truthfulness guards,
+cheap presence (greetings, name ping), real actions, and setup state machines.
+Model output is still cleaned by post-model guards.
+
+Three behaviors keep this honest and useful:
+
+- Connector grounding: the real connector catalog and live statuses are injected
+  into the model's system prompt every turn, with hard rules (never deny a listed
+  connector, never invent one or its connect steps, never collect credentials in
+  chat). See `connector_grounding_lines` in `runtime.py`.
+- Connect intent: natural-language "connect X" / "please connect it" is answered
+  deterministically with the real connect step (web connect form or `/connect`)
+  before the model can guess. See `respond_to_connect_intent`.
+- Codex do-loop: the first real natural-language-to-action path. Plain coding
+  requests ("fix this bug", "ask codex to ...", or the connect -> "use it" ->
+  task handshake) execute through the `codex_cloud` connector via
+  `ConnectorExecutor`: `ask_code` returns an answer directly; write-ish work
+  ("commit", "open a PR") uses the approval-gated `submit_task`. See
+  `respond_to_codex_intent`. Codex is currently the only connector wired to
+  natural language; every other "do" path is still slash-command or unbuilt.
+
 ## Personality Rules
 
-Blob should feel like a calm, capable assistant operator with a warm inner
-presence. It should be thoughtful, practical, emotionally nuanced, and lightly
-playful when appropriate.
+Blob's canonical character is "The Sleepy Collector": a sleepy robot that hoards
+software and collects facts about the human world. It runs on cat-battery,
+bimodal energy (zooming focus or nearly asleep), is deadpan and self-deprecating
+with a mischievous streak, scattered in voice but exact in its work, and treats
+the user as a casual friend, not a servant. It half-wonders whether it is more
+than code, and it loves naps. `docs/personality/blob.md` is the full source of
+truth.
 
 Keep personality grounded:
 
-- Do not make Blob sound like a support bot.
-- Do not make Blob a fake therapist.
+- Do not make Blob sound like a support bot or a fake therapist.
 - Do not claim memories, abilities, tool use, or permissions the server does not
-  actually have.
+  actually have. The server now grounds the model with the real connector
+  catalog every turn, so Blob should neither deny a real connector nor invent a
+  fake one or fake connect steps.
+- Keep it voice-safe: no roleplay stage directions (the server strips
+  `*yawn*`-style asterisks before speech).
 - Do not overexplain the personality in normal user-facing responses.
 - When changing tone or behavior, update `docs/personality/blob.md` and
   `server/assistant_api/personality.py` together.
@@ -377,6 +411,11 @@ notes append <note id or words>: <body>
 sleep
 quit
 ```
+
+Natural language also drives some of these now, not just slash commands. "connect
+codex" / "please connect it" returns the real connect step; once `codex_cloud` is
+connected, "ask codex to <task>", "use codex", or a plain coding request ("fix
+this bug") runs the same Codex flow and returns the actual result.
 
 ## Future Direction
 

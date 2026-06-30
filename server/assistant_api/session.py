@@ -43,6 +43,11 @@ class AssistantResponse:
     face_state: FaceState
     caption: str
     speech: str
+    # `speech` is always Blob's voice (personality only). `content` is the
+    # structured data shown alongside it — lists, results, tables — and must stay
+    # voice-free. Keeping them separate stops data from drowning the personality
+    # and stops the model from garbling data it should never have written.
+    content: str | None = None
     user_id: str | None = None
     session_id: str | None = None
     energy: float | None = None

@@ -44,3 +44,6 @@ def done_response() -> AssistantResponse:
 def print_response(response: AssistantResponse) -> None:
     print(f"\n[{response.face_state.value}] {response.caption}")
     print(f"assistant> {response.speech}")
+    if response.content:
+        print()
+        print(response.content)
