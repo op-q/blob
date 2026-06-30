@@ -163,6 +163,13 @@ class AssistantRuntime:
         if component_response is not None:
             return component_response
 
+        # Meet-and-remember runs before other reflexes: capturing the name beats
+        # the connect/codex captures, and asking on a first greeting beats the
+        # plain greeting ladder.
+        name_response = self.respond_to_name_flow(text, command)
+        if name_response is not None:
+            return self.finalize_response(text, command, name_response)
+
         # Weather is a real global connector, so route weather requests straight
         # to it (and capture a follow-up location) before the old "routine draft"
         # reflex can intercept them with a canned over-explanation.
@@ -218,6 +225,7 @@ class AssistantRuntime:
                                 "Server intent analysis:",
                                 *intent.context_lines(),
                                 *memory_context_lines(memory_lines),
+                                *self.identity_context_lines(),
                                 *task_context_lines(self.current_task()),
                                 "The server owns connector execution and approval policy.",
                                 *self.connector_grounding_lines(),
@@ -256,6 +264,55 @@ class AssistantRuntime:
                 speech=speech,
             ),
         )
+
+    def identity_context_lines(self) -> list[str]:
+        name = self.memory_book.recall_name()
+        if not name:
+            return []
+        return [
+            f"The user's name is {name}. Use it naturally when it fits, not every line."
+        ]
+
+    def respond_to_name_flow(self, text: str, command: str) -> AssistantResponse | None:
+        """Ask for the user's name on first meeting, then remember it.
+
+        Capture (`awaiting_name`) runs before other reflexes so a one-word name
+        like "yes" or "connect" is not misread as an action.
+        """
+        state = self.reflex_state
+
+        if state.awaiting_name:
+            state.awaiting_name = False
+            name = extract_user_name(text)
+            if name is None:
+                return AssistantResponse(
+                    face_state=FaceState.IDLE,
+                    caption="Hello",
+                    speech="No name then. That's fine. I'll keep a slot open.",
+                )
+            self.memory_book.remember_name(name)
+            return AssistantResponse(
+                face_state=FaceState.HAPPY,
+                caption="Hello",
+                speech=f"{name}. Filed under people I know. Hi.",
+            )
+
+        if (
+            is_greeting(command)
+            and not state.asked_name
+            and self.memory_repository is not None
+            and self.memory_user_id is not None
+            and self.memory_book.recall_name() is None
+        ):
+            state.asked_name = True
+            state.awaiting_name = True
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Hello",
+                speech="Mn. Hi. Don't think we've met yet — what should I call you?",
+            )
+
+        return None
 
     def respond_to_directive(
         self,
@@ -1888,6 +1945,93 @@ def can_repeat_exactly(command: str) -> bool:
     }
 
 
+_GREETING_WORDS = {
+    "blob",
+    "hey",
+    "hi",
+    "hello",
+    "yo",
+    "sup",
+    "hiya",
+    "heya",
+    "hey blob",
+    "hi blob",
+    "good morning",
+}
+
+
+def is_greeting(command: str) -> bool:
+    return command.strip(" .!?") in _GREETING_WORDS
+
+
+_NAME_LEAD_INS = (
+    "my name is",
+    "my names",
+    "the name is",
+    "you can call me",
+    "call me",
+    "i am",
+    "i'm",
+    "im",
+    "it is",
+    "it's",
+    "its",
+    "this is",
+    "name's",
+    "names",
+)
+_NAME_REJECTS = {
+    "no",
+    "nope",
+    "nah",
+    "why",
+    "idk",
+    "dunno",
+    "nothing",
+    "none",
+    "stop",
+    "nobody",
+    "secret",
+    "guess",
+    "you",
+    "blob",
+    "good",
+    "fine",
+    "ok",
+    "okay",
+    "here",
+    "tired",
+    "busy",
+    "great",
+    "yes",
+    "yeah",
+}
+
+
+def extract_user_name(text: str) -> str | None:
+    """Pull a plausible name out of a free-form reply like "i'm Sam" or "Sam"."""
+    raw = text.strip().rstrip(".!?")
+    lowered = raw.lower()
+    for lead in _NAME_LEAD_INS:
+        if lowered.startswith(lead + " "):
+            raw = raw[len(lead):].strip()
+            break
+
+    raw = raw.strip(" ,:'\"")
+    if not raw or raw.lower() in _NAME_REJECTS:
+        return None
+
+    words = raw.split()
+    if not (1 <= len(words) <= 3):
+        return None
+    if any(word.lower() in _NAME_REJECTS for word in words):
+        return None
+    if not all(re.fullmatch(r"[A-Za-z][A-Za-z'\-]*", word) for word in words):
+        return None
+
+    return " ".join(word.capitalize() for word in words)
+
+
 def can_use_reply_cache(command: str) -> bool:
     compact = command.strip().lower()
     if not compact:
@@ -2294,7 +2438,7 @@ def format_task_packet(
             "Run targeted tests for touched behavior, then broader checks when shared code changes.",
             "",
             "Handoff:",
-            "Update docs/checklist.md and saves/blob-version-history.md after meaningful work.",
+            "Update docs/checklist.md and docs/saves/blob-version-history.md after meaningful work.",
         ]
     )
 
@@ -2312,14 +2456,14 @@ def task_packet_agent_lines(agent: str) -> list[str]:
         return [
             "Agent target: Codex",
             "Start:",
-            "Read AGENTS.md, saves/blob-version-history.md, and docs/checklist.md before edits.",
+            "Read AGENTS.md, docs/saves/blob-version-history.md, and docs/checklist.md before edits.",
             "",
         ]
     if agent == "claude":
         return [
             "Agent target: Claude",
             "Start:",
-            "Read AGENTS.md, saves/blob-version-history.md, and docs/checklist.md before edits.",
+            "Read AGENTS.md, docs/saves/blob-version-history.md, and docs/checklist.md before edits.",
             "",
         ]
 

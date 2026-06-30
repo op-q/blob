@@ -25,10 +25,11 @@ New to the project, read these first, in order:
 docs/
   architecture/   system boundaries and durable architecture rules
   product/        product behavior, interaction model, and UX decisions
-  personality/    Blob's character source of truth and voice examples
+  personality/    Blob's character source of truth and voice rules
   services/       per-service connector/provider reference docs
   rules/          reusable engineering rules for future work
   dev/            local development setup notes for specific tools
+  saves/          cross-agent handoff/save files for continuity
   checklist.md    living milestone roadmap (tactical)
   CODEX_COMMANDS.md  short commands humans/agents can run
 ```
@@ -65,13 +66,11 @@ docs/
   extended Rive visual contract.
 - `blob-rive-build-plan.md` — pixel-art starter build plan for the Rive
   character.
-- `ponchii-reuse-notes.md` — historical notes on what to reuse from the Ponchii
-  prototype.
 
 ## Personality (`personality/`)
 
-- `blob.md` — Blob personality design and the canonical character.
-- `examples.md` — canonical voice examples (shaping, not scripts to repeat).
+- `blob.md` — Blob personality design and the canonical character, including the
+  signature voice direction.
 - `workshop.md` — open questions for evolving the personality thoroughly.
 
 ## Services (`services/`)
@@ -99,16 +98,14 @@ Local setup notes for specific tools.
   install-script rules.
 - `mobile-rive-dev-build.md` — fresh-computer mobile, Rive, and EAS dev-build
   setup.
-- `web-search.md` — older/fuller web-search dev note; overlaps
-  `services/web-search.md` and is a candidate for consolidation into it.
 
-## Saves (`../saves/`)
+## Saves (`saves/`)
 
-Lightweight cross-agent handoff files, not part of `docs/`:
+Lightweight cross-agent handoff files:
 
-- `../saves/blob-version-history.md` — current save, message-level work history,
+- `saves/blob-version-history.md` — current save, message-level work history,
   small goals, and V1 continuity for Codex/Claude handoff.
-- `../saves/rive-character-handoff.md` — designer handoff for authoring the
+- `saves/rive-character-handoff.md` — designer handoff for authoring the
   actual `.riv` art.
 
 ## Conventions
@@ -122,8 +119,6 @@ Lightweight cross-agent handoff files, not part of `docs/`:
 
 Tracked so it is not lost, but left alone for now to avoid breaking references:
 
-- `dev/web-search.md` and `services/web-search.md` overlap; fold the dev note
-  into the service doc when convenient.
 - `CODEX_COMMANDS.md` and `rules/SERVICE_DOCS.md` use SHOUTING_CASE while the
   rest of `docs/` is kebab-case; rename only with a sweep of references in
   `AGENTS.md`, `CLAUDE.md`, and cross-doc links.

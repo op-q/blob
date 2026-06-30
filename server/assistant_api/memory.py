@@ -30,6 +30,9 @@ class MemoryItem:
         return f"- {self.kind.value}: {self.content}"
 
 
+USER_NAME_FACT_PREFIX = "User's name is "
+
+
 class MemoryRepositoryProtocol(Protocol):
     def upsert(
         self,
@@ -122,6 +125,25 @@ class MemoryBook:
         )
         self.items.append(item)
         return item
+
+    def remember_name(self, name: str) -> MemoryItem | None:
+        cleaned = " ".join(name.strip().split())
+        if not cleaned:
+            return None
+
+        current = self.recall_name()
+        if current is not None and current.casefold() != cleaned.casefold():
+            self.forget(USER_NAME_FACT_PREFIX)
+
+        return self.remember(MemoryKind.FACT, f"{USER_NAME_FACT_PREFIX}{cleaned}.")
+
+    def recall_name(self) -> str | None:
+        for item in self.items:
+            if item.kind == MemoryKind.FACT and item.content.startswith(USER_NAME_FACT_PREFIX):
+                tail = item.content[len(USER_NAME_FACT_PREFIX):].strip().rstrip(".").strip()
+                if tail:
+                    return tail
+        return None
 
     def capture_from_exchange(
         self,

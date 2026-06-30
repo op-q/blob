@@ -121,14 +121,42 @@ Definition of done:
 - A user can see what Blob knows, what it can access, and what it did.
 - Blob can fail gracefully without pretending it succeeded.
 
+## Phase 6: Real Doer Loop
+
+Goal: make Blob actually *do* work from plain conversation while keeping its own
+local brain. This is the current headline.
+
+Must land:
+
+- Codex do-loop: natural language -> real Codex execution (landed).
+- Connector grounding so Blob never invents or denies a connector (landed).
+- Speech/content split across all result types and clients.
+- Name on first meeting and greet-by-name personalization.
+- Project-scoped vs global connectors.
+- GitHub connector: a Blob/Codex diff becomes a branch + PR.
+- The full pipeline: talk -> Codex -> PR -> CI -> staging -> manual prod.
+
+Definition of done:
+
+- A user can describe a code change in plain words and get a real PR back.
+- Blob remembers who it is talking to and renders data (not just voice) on
+  every client.
+- Non-Codex intents route to real backends instead of being narrated.
+
 ## Current Focus
 
-The current focus is Phase 1: Operator Spine.
+Phase 1 (Operator Spine) has largely landed: DB-backed connector status,
+connect/disconnect, activity events, and approval records all exist. The focus
+has moved to **Phase 6: Real Doer Loop**.
 
 Immediate sequence:
 
-1. Finish stored connector status and explicit connect/disconnect flows.
-2. Add activity events for connector reads and writes.
-3. Add approval request records for connector writes.
-4. Wire web connector status to the DB-backed source of truth.
-5. Start Calendar as read/draft only.
+1. Ask and store the user's name on first meeting, then greet by name.
+2. Extend the Codex do-loop into a GitHub connector that opens a branch + PR.
+3. Finish the speech/content split (notes, calendar, memory) and render
+   `content` in mobile, desktop, and web.
+4. Add project-scoped vs global connector selection.
+
+Phase 1 loose ends to mop up alongside: persist activity events and approval
+requests to SQLite/Postgres, wire the web connector status row to DB-backed
+state, and add friendly timeout + API serialization tests.

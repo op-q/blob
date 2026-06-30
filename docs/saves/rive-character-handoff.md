@@ -5,7 +5,7 @@ tokens mid-project; pick up here.
 
 ## Read first (in order)
 1. `AGENTS.md` — canonical repo guide.
-2. `saves/blob-version-history.md` — current save + full message log of this session.
+2. `docs/saves/blob-version-history.md` — current save + full message log of this session.
 3. `docs/personality/blob.md` — Blob's character: **The Sleepy Collector**.
 4. `docs/product/blob-face-language.md` — the visual design source of truth
    (rewritten this session; the full state catalog + Rive contract live here).

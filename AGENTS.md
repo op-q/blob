@@ -71,11 +71,11 @@ docs/
   dev/             Local development setup notes
   personality/     Blob personality design source of truth
   product/         Product behavior and UX notes
+  saves/           Cross-agent handoff/save files for continuity across work
 infra/             Future deployment and observability
 native/            Future Rust/native modules only when justified
 tests/             Unit tests for current behavior
 supabase/          Supabase config, migrations, and seed data
-saves/             Lightweight save/history files for continuity across work
 ```
 
 There is no legacy `assistant_backend/` package. `server/` is the canonical code
@@ -109,7 +109,7 @@ home.
 - `docs/CODEX_COMMANDS.md`: short commands for common validation and setup.
 - `docs/dev/autonomous-agent-workflow.md`: dev-first workflow and prompt
   templates for Codex, Claude, and future coding-worker coordination.
-- `saves/blob-version-history.md`: cross-agent handoff save for Codex, Claude,
+- `docs/saves/blob-version-history.md`: cross-agent handoff save for Codex, Claude,
   and future agents; includes current save, message-level work history, small
   goals, and V1 continuity notes.
 - `docs/dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
@@ -287,7 +287,7 @@ Keep personality grounded:
 - Add tests for behavior changes.
 - Keep docs in sync with architecture changes.
 - Update `docs/checklist.md` when work adds or completes a checkpoint.
-- Update `saves/blob-version-history.md` after meaningful work sessions so
+- Update `docs/saves/blob-version-history.md` after meaningful work sessions so
   Codex, Claude, or future agents can recover the current save, message-level
   work history, small goals, and V1 direction when tokens run out.
 - Keep Supabase migrations and local storage schema conceptually aligned until

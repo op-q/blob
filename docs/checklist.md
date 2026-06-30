@@ -249,9 +249,41 @@ permission.
 - [ ] Add prompt-injection handling for connector/tool results before MCP or web
   content can influence actions.
 
+## Milestone 8: Real Doer Loop (talk -> shipped work)
+
+Goal: make Blob actually *do* things from plain conversation, not just talk
+about them. The headline path is talk-to-Blob -> Codex -> GitHub branch/PR ->
+CI -> staging -> manual prod, with Blob keeping its own local brain.
+
+- [x] Keep Blob's brain local (Ollama) and treat Codex Cloud as a delegated
+  coding tool, not the reasoning provider.
+- [x] Add the Codex do-loop: plain-language coding requests run through the
+  `codex_cloud` connector (`ask_code` for answers, approval-gated `submit_task`
+  for write-ish work).
+- [x] Ground the model in the real connector catalog every turn so Blob neither
+  denies a real connector nor invents fake ones or fake connect steps.
+- [x] Split the response contract into `speech` (voice only) and `content`
+  (voice-free data shown alongside).
+- [x] Add a global keyless weather connector (Open-Meteo) with one-shot fetch.
+- [x] Ask and store the user's name on first meeting; remember it durably and
+  ground the model with it afterward.
+- [ ] Roll the speech/content split through notes, calendar, and memory results.
+- [ ] Render server-owned `content` in mobile, desktop, and web, not just terminal.
+- [ ] Add project-scoped vs global connectors with `[global]` / `[project:X]`
+  context selection.
+- [ ] Add a GitHub connector that turns a Blob/Codex diff into a branch and PR.
+- [ ] Take the Blob -> Codex -> GitHub PR through CI to a staging deploy, with
+  manual promotion to prod.
+- [ ] Widen coding-intent detection (e.g. bare "build X") and add a goal router
+  so non-Codex actions (image gen, search, email) have real backends.
+- [ ] Serve cheap greetings/name-pings from the built-in pool instead of
+  round-tripping the local model.
+- [ ] Make approval UX mainstream-friendly instead of `/approve <id>`.
+- [ ] Switch local storage from SQLite to Postgres (separate track).
+
 ## Standing Hygiene
 
-- [ ] Keep `saves/blob-version-history.md` updated after meaningful work sessions
+- [ ] Keep `docs/saves/blob-version-history.md` updated after meaningful work sessions
   so Codex-to-Claude handoff stays cheap.
 - [ ] Keep `docs/product/blob-v1-goals.md` aligned with roadmap changes.
 - [ ] Keep `AGENTS.md` updated when architecture or commands change.

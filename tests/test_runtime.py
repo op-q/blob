@@ -247,7 +247,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertIn("Created storage.", status.speech)
             self.assertIn("Objective:\nBuild the operator loop.", packet.speech)
             self.assertIn("Approval required:", packet.speech)
-            self.assertIn("saves/blob-version-history.md", packet.speech)
+            self.assertIn("docs/saves/blob-version-history.md", packet.speech)
             self.assertIn("Agent target: Codex", codex_packet.speech)
             self.assertIn("Agent target: Claude", claude_packet.speech)
         finally:
