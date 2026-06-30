@@ -918,8 +918,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNotNone(connector.last_request)
         self.assertEqual(connector.last_request.action_name, "ask_code")
         self.assertEqual(connector.last_request.parameters["prompt"], "how do I memoize")
-        self.assertIn("Use useCallback to memoize.", response.speech)
-        self.assertIn("Codex", response.speech)
+        self.assertIn("Use useCallback to memoize.", response.content)
+        self.assertEqual(response.caption, "Codex")
 
     def test_runtime_codex_task_requires_approval_then_runs(self) -> None:
         registry = ServiceRegistry()
@@ -940,7 +940,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(connector.last_request.action_name, "submit_task")
         self.assertEqual(connector.last_request.parameters["task"], "add dark mode")
         self.assertTrue(connector.last_request.approved)
-        self.assertIn("Use useCallback to memoize.", approved.speech)
+        self.assertIn("Use useCallback to memoize.", approved.content)
 
     def test_connecting_codex_does_not_replace_reasoning_brain(self) -> None:
         connection = sqlite3.connect(":memory:")
@@ -1060,14 +1060,14 @@ class RuntimeTests(unittest.TestCase):
         )
         status_after_disconnect = runtime.respond(TerminalMessage(text="/connector status"))
 
-        self.assertIn("web_search: not_connected", status_before.speech)
+        self.assertIn("web_search: not_connected", status_before.content)
         self.assertEqual(connected.face_state, FaceState.DONE)
         self.assertIn("web_search is now connected", connected.speech)
-        self.assertIn("web_search: connected", status_after_connect.speech)
+        self.assertIn("web_search: connected", status_after_connect.content)
         self.assertEqual(searched.face_state, FaceState.FOCUSED)
         self.assertEqual(disconnected.face_state, FaceState.DONE)
         self.assertIn("web_search is now disconnected", disconnected.speech)
-        self.assertIn("web_search: not_connected", status_after_disconnect.speech)
+        self.assertIn("web_search: not_connected", status_after_disconnect.content)
 
     def test_runtime_does_not_connect_internal_connector(self) -> None:
         runtime = AssistantRuntime()
@@ -1218,9 +1218,9 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(definitions[0].source_type, "mcp")
         self.assertEqual(definitions[0].source_locator, "npx")
         self.assertEqual(definitions[0].status, "accepted")
-        self.assertIn("playwright: accepted; source=mcp", catalog.speech)
-        self.assertIn("browser_snapshot", catalog.speech)
-        self.assertIn("browser_click", catalog.speech)
+        self.assertIn("playwright: accepted; source=mcp", catalog.content)
+        self.assertIn("browser_snapshot", catalog.content)
+        self.assertIn("browser_click", catalog.content)
         connection.close()
 
     def test_runtime_keeps_incomplete_mcp_candidate_pending(self) -> None:
@@ -1326,8 +1326,8 @@ for line in sys.stdin:
             self.assertFalse(search_action.requires_approval)
             self.assertEqual(search_action.policy_status, "allowed")
             self.assertEqual(search_action.approval_mode, "none")
-            self.assertIn("create_note(write, allowed, per_call, schema)", catalog.speech)
-            self.assertIn("search_notes(read, allowed, none, schema)", catalog.speech)
+            self.assertIn("create_note(write, allowed, per_call, schema)", catalog.content)
+            self.assertIn("search_notes(read, allowed, none, schema)", catalog.content)
         finally:
             connection.close()
 
@@ -1807,7 +1807,7 @@ class CodexDoLoopTests(unittest.TestCase):
             connector.last_request.parameters["prompt"],
             "memoize a heavy react component",
         )
-        self.assertIn("Use useCallback to memoize.", result.speech)
+        self.assertIn("Use useCallback to memoize.", result.content)
 
     def test_direct_coding_request_runs_codex(self) -> None:
         runtime, connector, provider = self._runtime()
@@ -1816,7 +1816,7 @@ class CodexDoLoopTests(unittest.TestCase):
 
         self.assertIsNotNone(connector.last_request)
         self.assertEqual(connector.last_request.action_name, "ask_code")
-        self.assertIn("Use useCallback to memoize.", result.speech)
+        self.assertIn("Use useCallback to memoize.", result.content)
         self.assertIsNone(provider.last_request)
 
     def test_ask_codex_to_extracts_the_task(self) -> None:
@@ -1879,6 +1879,116 @@ class CodexDoLoopTests(unittest.TestCase):
         self.assertIn("nothing sent to Codex", cancelled.speech)
         self.assertIsNone(connector.last_request)
         self.assertFalse(runtime.reflex_state.awaiting_codex_prompt)
+
+
+def _fake_weather_http(url, params):
+    if "geocoding" in url:
+        return {
+            "results": [
+                {
+                    "name": "Stockholm",
+                    "country": "Sweden",
+                    "latitude": 59.33,
+                    "longitude": 18.07,
+                }
+            ]
+        }
+    return {
+        "current": {
+            "temperature_2m": 7.2,
+            "relative_humidity_2m": 81,
+            "wind_speed_10m": 12.0,
+            "weather_code": 3,
+        }
+    }
+
+
+class WeatherDoLoopTests(unittest.TestCase):
+    def test_weather_in_place_fetches_and_splits_speech_from_content(self) -> None:
+        from unittest import mock
+
+        provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        with mock.patch(
+            "server.connectors.weather._http_json", side_effect=_fake_weather_http
+        ):
+            response = runtime.respond(
+                TerminalMessage(text="what is the weather in Stockholm")
+            )
+
+        # The model never speaks; weather data lands in content, voice in speech.
+        self.assertIsNone(provider.last_request)
+        self.assertEqual(response.caption, "Weather")
+        self.assertNotIn("Stockholm", response.speech)
+        self.assertIn("Stockholm, Sweden", response.content)
+        self.assertIn("overcast", response.content)
+        self.assertIn("7.2", response.content)
+
+    def test_weather_without_location_asks_then_fetches(self) -> None:
+        from unittest import mock
+
+        runtime = AssistantRuntime()
+
+        ask = runtime.respond(TerminalMessage(text="fetch some weather info"))
+        self.assertEqual(ask.caption, "Weather")
+        self.assertTrue(runtime.reflex_state.awaiting_weather_location)
+
+        with mock.patch(
+            "server.connectors.weather._http_json", side_effect=_fake_weather_http
+        ):
+            result = runtime.respond(TerminalMessage(text="stockholm"))
+
+        self.assertIn("Stockholm, Sweden", result.content)
+        self.assertFalse(runtime.reflex_state.awaiting_weather_location)
+
+    def test_recurring_weather_stays_a_routine_not_a_fetch(self) -> None:
+        # "every morning" is a routine, not a one-shot lookup: it must NOT hit the
+        # weather connector.
+        from unittest import mock
+
+        runtime = AssistantRuntime()
+
+        with mock.patch(
+            "server.connectors.weather._http_json", side_effect=_fake_weather_http
+        ) as http:
+            response = runtime.respond(
+                TerminalMessage(text="give me the weather every morning")
+            )
+
+        http.assert_not_called()
+        self.assertIn("global routine", response.speech)
+        self.assertFalse(runtime.reflex_state.awaiting_weather_location)
+
+
+class WeatherConnectorTests(unittest.TestCase):
+    def test_current_weather_returns_structured_data(self) -> None:
+        from unittest import mock
+
+        from server.connectors.weather import WeatherConnector
+
+        request = ServiceRequest(
+            service_name="weather",
+            action_name="current",
+            parameters={"location": "Stockholm"},
+        )
+        with mock.patch(
+            "server.connectors.weather._http_json", side_effect=_fake_weather_http
+        ):
+            result = WeatherConnector().run(request)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["location"], "Stockholm, Sweden")
+        self.assertEqual(result.data["description"], "overcast")
+
+    def test_missing_location_is_missing_input(self) -> None:
+        from server.connectors.services import ServiceResultStatus
+        from server.connectors.weather import WeatherConnector
+
+        result = WeatherConnector().run(
+            ServiceRequest(service_name="weather", action_name="current")
+        )
+        self.assertEqual(result.status, ServiceResultStatus.MISSING_INPUT)
 
 
 if __name__ == "__main__":

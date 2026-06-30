@@ -6,6 +6,7 @@ from .calendar import GoogleCalendarConnector
 from .codex_cloud import CodexCloudConnector
 from .notes import NotesConnector, NotesStore
 from .services import ServiceAction, ServiceConnector, ServiceRequest, ServiceResult
+from .weather import WeatherConnector
 from .web_search import BraveSearchConnector
 
 
@@ -27,6 +28,7 @@ def default_connectors(
     return (
         CodexCloudConnector(),
         GoogleCalendarConnector(),
+        WeatherConnector(),
         StaticConnector(
             name="files",
             actions=(

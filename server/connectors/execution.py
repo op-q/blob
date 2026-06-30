@@ -69,7 +69,9 @@ class ConnectorExecution:
 
 
 class ConnectorPolicyGate:
-    internal_services: frozenset[str] = frozenset({"notes"})
+    # Services that need no user connection/credential: first-party (notes) and
+    # keyless public read APIs (weather). These are always available.
+    internal_services: frozenset[str] = frozenset({"notes", "weather"})
 
     def evaluate(
         self,

@@ -163,6 +163,13 @@ class AssistantRuntime:
         if component_response is not None:
             return component_response
 
+        # Weather is a real global connector, so route weather requests straight
+        # to it (and capture a follow-up location) before the old "routine draft"
+        # reflex can intercept them with a canned over-explanation.
+        weather_response = self.respond_to_weather_intent(text, command)
+        if weather_response is not None:
+            return self.finalize_response(text, command, weather_response)
+
         intent = analyze_intent(text, self.service_registry.names())
         memory_lines = self.memory_book.brief_for(text)
         reflex_response = respond_to_conversation_reflex(
@@ -848,10 +855,17 @@ class AssistantRuntime:
 
         if action == "list":
             projects = self.project_repository.list_for_user(self.project_user_id)
+            if not projects:
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Projects",
+                    speech='Nothing in the project pile yet. Say "create project <name>".',
+                )
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Projects",
-                speech=format_project_list(projects),
+                speech="Here's the project pile —",
+                content=format_project_list(projects),
             )
 
         if action == "create":
@@ -889,7 +903,8 @@ class AssistantRuntime:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption=project.name,
-                speech=format_project_detail(project, connectors, notes),
+                speech=f"Here's {project.name} —",
+                content=format_project_detail(project, connectors, notes),
             )
 
         if action == "add_connector":
@@ -1123,10 +1138,20 @@ class AssistantRuntime:
         if execution.result is None:
             return response_for_connector_execution(execution, caption="Codex")
 
+        # Split voice from data: Blob reacts in its own voice (speech), the actual
+        # Codex output is shown as content rather than jammed into the speech line.
+        result = execution.result
+        failed = bool((result.data or {}).get("error"))
+        speech = (
+            "Codex tripped on that one. Here's what it choked on —"
+            if failed
+            else "Codex got back to me. Pulled this from the pile —"
+        )
         return AssistantResponse(
-            face_state=face_state_for_service_result(execution.result),
+            face_state=face_state_for_service_result(result),
             caption="Codex",
-            speech=format_codex_result(execution.result),
+            speech=speech,
+            content=format_codex_result(result),
         )
 
     def respond_with_notes(self, request: ServiceRequest) -> AssistantResponse:
@@ -1345,7 +1370,8 @@ class AssistantRuntime:
         return AssistantResponse(
             face_state=FaceState.FOCUSED,
             caption="Connector status",
-            speech=format_connector_statuses(self.connector_statuses()),
+            speech="Here's my current hoard —",
+            content=format_connector_statuses(self.connector_statuses()),
         )
 
     def connector_grounding_lines(self) -> list[str]:
@@ -1364,6 +1390,11 @@ class AssistantRuntime:
             "connect steps for one that is not listed. You never collect usernames, "
             "passwords, or API keys in chat — the user connects a service through the "
             "web connect form or a /connect command."
+        )
+        lines.append(
+            "codex_cloud is for coding/dev delegation ONLY. Never offer or imply it "
+            "for non-coding tasks like weather, email, or search; use the matching "
+            "connector instead (e.g. weather for weather)."
         )
         return lines
 
@@ -1499,6 +1530,69 @@ class AssistantRuntime:
             speech="On it. What should I send to Codex? Describe the task or paste the code.",
         )
 
+    def respond_to_weather_intent(
+        self, text: str, command: str
+    ) -> AssistantResponse | None:
+        """Fetch real weather through the global weather connector.
+
+        Weather is a keyless public capability, so this is a one-shot 'doer' loop:
+        a request with a location fetches immediately; without one, Blob asks for a
+        place and captures the next message as the location.
+        """
+        state = self.reflex_state
+
+        if state.awaiting_weather_location:
+            location = text.strip()
+            if not location or _is_codex_cancel(command):
+                state.awaiting_weather_location = False
+                return AssistantResponse(
+                    face_state=FaceState.IDLE,
+                    caption="Weather",
+                    speech="No worries, dropped the weather check.",
+                )
+            state.awaiting_weather_location = False
+            return self._fetch_weather(location)
+
+        if not _is_weather_intent(command):
+            return None
+
+        location = _extract_weather_location(text, command)
+        if location:
+            return self._fetch_weather(location)
+
+        state.awaiting_weather_location = True
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Weather",
+            speech="Sure — which place?",
+        )
+
+    def _fetch_weather(self, location: str) -> AssistantResponse:
+        execution = self.execute_connector(
+            ServiceRequest(
+                service_name="weather",
+                action_name="current",
+                parameters={"location": location},
+            )
+        )
+        if execution.result is None:
+            return response_for_connector_execution(execution, caption="Weather")
+
+        result = execution.result
+        if not result.ok:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Weather",
+                speech="Couldn't grab that one.",
+                content=result.summary,
+            )
+        return AssistantResponse(
+            face_state=FaceState.HAPPY,
+            caption="Weather",
+            speech="Here's the sky right now —",
+            content=_format_weather(result),
+        )
+
     def respond_with_connector_catalog(self) -> AssistantResponse:
         if self.connector_repository is None:
             return AssistantResponse(
@@ -1511,7 +1605,8 @@ class AssistantRuntime:
         return AssistantResponse(
             face_state=FaceState.FOCUSED,
             caption="Connector catalog",
-            speech=format_connector_catalog(self.connector_repository, definitions),
+            speech="The full catalog, straight from the pile —",
+            content=format_connector_catalog(self.connector_repository, definitions),
         )
 
     def respond_to_mcp_discovery(self, raw_candidate: str) -> AssistantResponse:
@@ -3002,6 +3097,63 @@ def _codex_request_for(prompt: str) -> ServiceRequest:
         action_name="ask_code",
         parameters={"prompt": prompt},
     )
+
+
+# --- Weather intent helpers ---------------------------------------------------
+
+_WEATHER_MARKERS = ("weather", "forecast", "temperature", "how hot", "how cold")
+_WEATHER_LOCATION_LEADS = (" in ", " for ", " at ", " near ")
+# Recurring phrasings are routines (a future scheduler feature), not a one-shot
+# lookup — leave those to the routine path instead of fetching once.
+_WEATHER_ROUTINE_MARKERS = (
+    "every",
+    "each",
+    "daily",
+    "morning",
+    "schedule",
+    "routine",
+    "recurring",
+    "weekly",
+    "hourly",
+)
+
+
+def _is_weather_intent(command: str) -> bool:
+    if not any(marker in command for marker in _WEATHER_MARKERS):
+        return False
+    return not any(marker in command for marker in _WEATHER_ROUTINE_MARKERS)
+
+
+def _extract_weather_location(text: str, command: str) -> str | None:
+    """Pull a location out of phrasings like 'weather in Stockholm'."""
+    for lead in _WEATHER_LOCATION_LEADS:
+        index = command.find(lead)
+        if index != -1:
+            location = text[index + len(lead):].strip(" ?.!")
+            if location:
+                return location
+    return None
+
+
+def _format_weather(result: ServiceResult) -> str:
+    data = result.data or {}
+    location = data.get("location") or "Unknown place"
+    lines = [str(location)]
+    description = data.get("description")
+    temperature = data.get("temperature_c")
+    if description is not None and temperature is not None:
+        lines.append(f"{description}, {temperature}°C")
+    elif description is not None:
+        lines.append(str(description))
+
+    extras = []
+    if data.get("wind_speed") is not None:
+        extras.append(f"wind {data['wind_speed']}")
+    if data.get("humidity") is not None:
+        extras.append(f"humidity {data['humidity']}%")
+    if extras:
+        lines.append(" · ".join(extras))
+    return "\n".join(lines)
 
 
 def _dev_loud_errors() -> bool:
