@@ -93,6 +93,10 @@ python -m server.assistant_api.http
 That path runs locally without any external keys. The API listens on
 `http://127.0.0.1:8000` by default.
 
+Server env examples live at both `.env.example` and `server/.env.example`.
+Copy either one to the repository root as `.env`; the server auto-loads root
+`.env` on startup and does not read `server/.env`.
+
 Root validation scripts:
 
 ```bash

@@ -118,6 +118,10 @@ Goal: connect the one-view mobile app to the server-owned live session.
 - [x] Wire React Native wake/listen/sleep state to the live WebSocket API.
 - [x] Render the knocked-out face state with mic closed and content preserved.
 - [x] Close the mic immediately on app background and sleep after about 15 minutes backgrounded.
+- [x] Add the first mobile audio-turn loop: record an utterance, POST it to
+  `/v1/audio/message`, speak Blob's reply, then reopen the mic.
+- [x] Play server-generated ElevenLabs speech audio when available, with
+  on-device `expo-speech` fallback.
 - [ ] Render server-owned face state, caption, speech, transcript, and mic state.
 - [ ] Create and export the first production Blob `.riv` artboard/state machine.
 - [x] Send mobile TTS playback events as `assistant.speech.started` and `assistant.speech.ended`.
@@ -137,6 +141,7 @@ Goal: add more useful tools without letting model text bypass policy.
 - [x] Keep connector UI prompts connect-only; normal edits happen through conversation.
 - [x] Document that external connectors must be directly reversible from the account surface.
 - [x] Add one web account connector status row with a disconnect-all escape hatch.
+- [x] Add server-owned ElevenLabs TTS for Blob's custom voice.
 - [ ] Define connector permission levels.
 - [ ] Define connector approval requirements.
 - [x] Add connector execution result types.

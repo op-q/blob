@@ -3,6 +3,14 @@
 This file is the durable context for coding agents working in this repo. Read it
 before making changes, then use the linked docs for deeper product context.
 
+## Branch Workflow (read first)
+
+Always work on the `dev` branch. Do not create feature, worktree, or throwaway
+branches — only `main` and `dev` should ever exist locally. Keep work local and
+never push to origin unless explicitly asked. If a background agent is forced to
+stage edits in a temporary worktree, it must fast-forward the result onto `dev`
+and delete that branch immediately so nothing else lingers.
+
 ## Product Thesis
 
 This is a server-first assistant operator prototype named Blob.

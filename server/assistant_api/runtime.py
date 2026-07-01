@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import os
 import re
 import sys
@@ -118,6 +118,7 @@ class AssistantRuntime:
     seen_speech_counts: dict[str, int] = field(default_factory=dict)
     pending_approvals: dict[str, ServiceRequest] = field(default_factory=dict)
     activity_events: list[ServiceActivityEvent] = field(default_factory=list)
+    current_project_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.memory_repository is not None and self.memory_user_id is not None:
@@ -438,6 +439,13 @@ class AssistantRuntime:
         response: AssistantResponse,
     ) -> AssistantResponse:
         fresh_response = self.avoid_exact_repeat(command, response)
+        if fresh_response.current_project is None:
+            current_project = self.current_project()
+            if current_project is not None:
+                fresh_response = replace(
+                    fresh_response,
+                    current_project=current_project.name,
+                )
         self.remember_exchange(user_text, fresh_response.speech)
         self.memory_book.capture_from_exchange(user_text, fresh_response.speech)
         self.cache_reply(user_text, command, fresh_response)
@@ -925,33 +933,13 @@ class AssistantRuntime:
                 content=format_project_list(projects),
             )
 
-        if action == "create":
-            name, description = _split_project_payload(payload)
-            if not name:
-                return AssistantResponse(
-                    face_state=FaceState.CONFUSED,
-                    caption="Projects",
-                    speech='Say "create project <name>" or "create project <name>: <description>".',
-                )
-            project = self.project_repository.create(
-                user_id=self.project_user_id,
-                name=name,
-                description=description,
-            )
-            return AssistantResponse(
-                face_state=FaceState.DONE,
-                caption="Project created",
-                speech=f'Project "{project.name}" created.'
-                + (f" {project.description}" if project.description else ""),
-            )
-
-        if action == "show":
-            project = self.project_repository.get_by_name(self.project_user_id, payload)
+        if action == "current":
+            project = self.current_project()
             if project is None:
                 return AssistantResponse(
-                    face_state=FaceState.CONFUSED,
-                    caption="Project not found",
-                    speech=f'No project named "{payload}".',
+                    face_state=FaceState.FOCUSED,
+                    caption="Project",
+                    speech='No current project. Say "create project <name>" or "enter project <name>".',
                 )
             connectors = self.project_repository.list_connectors(project.id)
             notes: list[ProjectNoteRecord] = []
@@ -960,8 +948,61 @@ class AssistantRuntime:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption=project.name,
-                speech=f"Here's {project.name} —",
+                speech=f"Current project: {project.name}.",
                 content=format_project_detail(project, connectors, notes),
+                current_project=project.name,
+            )
+
+        if action == "create":
+            name, description = _split_project_payload(payload)
+            if not name:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Projects",
+                    speech='Say "create project <name>" or "create project <name>: <description>".',
+                )
+            existing = self.project_repository.get_by_name(self.project_user_id, name)
+            if existing is not None:
+                self.enter_project(existing)
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Project entered",
+                    speech=f'Project "{existing.name}" already exists. I am inside it now.',
+                    current_project=existing.name,
+                )
+            project = self.project_repository.create(
+                user_id=self.project_user_id,
+                name=name,
+                description=description,
+            )
+            self.enter_project(project)
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Project entered",
+                speech=f'Project "{project.name}" created. I am inside it now.'
+                + (f" {project.description}" if project.description else ""),
+                current_project=project.name,
+            )
+
+        if action in {"show", "enter"}:
+            project = self.project_repository.get_by_name(self.project_user_id, payload)
+            if project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Project not found",
+                    speech=f'No project named "{payload}".',
+                )
+            self.enter_project(project)
+            connectors = self.project_repository.list_connectors(project.id)
+            notes: list[ProjectNoteRecord] = []
+            if self.project_note_repository is not None:
+                notes = self.project_note_repository.list_for_project(project.id)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption=project.name,
+                speech=f"Inside {project.name}.",
+                content=format_project_detail(project, connectors, notes),
+                current_project=project.name,
             )
 
         if action == "add_connector":
@@ -973,16 +1014,18 @@ class AssistantRuntime:
                     face_state=FaceState.CONFUSED,
                     caption="Projects",
                     speech='Say "project <name> add connector <connector>".',
-                )
+            )
             if not project_name:
-                projects = self.project_repository.list_for_user(self.project_user_id)
-                if not projects:
+                project = self.current_project()
+                if project is None:
+                    projects = self.project_repository.list_for_user(self.project_user_id)
+                    project = projects[0] if projects else None
+                if project is None:
                     return AssistantResponse(
                         face_state=FaceState.CONFUSED,
                         caption="Projects",
                         speech="No active projects. Create one first.",
                     )
-                project = projects[0]
             else:
                 project = self.project_repository.get_by_name(
                     self.project_user_id, project_name
@@ -1031,14 +1074,16 @@ class AssistantRuntime:
 
         project = self.project_repository.get_by_name(self.project_user_id, project_name)
         if project is None:
-            projects = self.project_repository.list_for_user(self.project_user_id)
-            if not projects:
+            project = self.current_project()
+            if project is None:
+                projects = self.project_repository.list_for_user(self.project_user_id)
+                project = projects[0] if projects else None
+            if project is None:
                 return AssistantResponse(
                     face_state=FaceState.CONFUSED,
                     caption="Projects",
                     speech="No active projects. Create one first.",
                 )
-            project = projects[0]
             if not title:
                 title = project_name
                 raw_body = ""
@@ -1115,6 +1160,23 @@ class AssistantRuntime:
             return None
 
         return task_component(current)
+
+    def current_project(self) -> ProjectRecord | None:
+        if (
+            self.current_project_id is None
+            or self.project_repository is None
+            or self.project_user_id is None
+        ):
+            return None
+
+        project = self.project_repository.get(self.current_project_id)
+        if project is None or project.user_id != self.project_user_id:
+            self.current_project_id = None
+            return None
+        return project
+
+    def enter_project(self, project: ProjectRecord) -> None:
+        self.current_project_id = project.id
 
     def component_definitions(self) -> list[ComponentDefinition]:
         components = self.component_registry.list()
@@ -1376,7 +1438,14 @@ class AssistantRuntime:
         if self.connector_repository is None or self.connector_user_id is None:
             return set(self.connected_services)
 
-        return self.connector_repository.connected_service_names(self.connector_user_id)
+        return {
+            connection.connector_name
+            for connection in self.connector_repository.list_connections_for_user(
+                self.connector_user_id,
+                status="connected",
+            )
+            if _connector_connection_is_effectively_connected(connection)
+        }
 
     def connector_statuses(self) -> list[dict[str, object]]:
         connected_services = self.current_connected_services()
@@ -1420,6 +1489,8 @@ class AssistantRuntime:
             connector_name,
         )
         if connection is None:
+            return "not_connected"
+        if not _connector_connection_is_effectively_connected(connection):
             return "not_connected"
         return connection.status
 
@@ -1519,6 +1590,7 @@ class AssistantRuntime:
             face_state=FaceState.FOCUSED,
             caption="Connect",
             speech=f"{target} isn't in my pile yet. {step}",
+            needs_connect=target,
         )
 
     def _recent_connector_mention(self, known: list[str]) -> str | None:
@@ -3023,6 +3095,9 @@ def format_approval_request(approval: ApprovalRequest) -> str:
 
 
 def parse_project_command(text: str, command: str) -> tuple[str, str] | None:
+    if command in {"project", "/project", "current project", "/current project"}:
+        return "current", ""
+
     if command in {"/projects", "projects", "list projects", "/list projects"}:
         return "list", ""
 
@@ -3035,6 +3110,22 @@ def parse_project_command(text: str, command: str) -> tuple[str, str] | None:
     for prefix in project_prefixes:
         if command.startswith(prefix):
             return "create", text[len(prefix):].strip()
+
+    enter_prefixes = (
+        "enter project ",
+        "/enter project ",
+        "open project ",
+        "/open project ",
+        "switch to project ",
+        "/switch to project ",
+        "go into project ",
+        "/go into project ",
+        "use project ",
+        "/use project ",
+    )
+    for prefix in enter_prefixes:
+        if command.startswith(prefix):
+            return "enter", text[len(prefix):].strip()
 
     note_prefixes = (
         "project note ",
@@ -3115,16 +3206,32 @@ def format_note(note: ProjectNoteRecord) -> str:
 
 _CONNECTOR_CONNECT_PROMPTS: dict[str, str] = {
     "codex_cloud": (
-        "To connect Codex Cloud, get an API key at platform.openai.com/api-keys, "
+        "To connect ChatGPT/OpenAI for Codex Cloud, get an API key at "
+        "platform.openai.com/api-keys, "
         "then open the connect form at localhost:3000?connect=codex_cloud and paste it "
         "there. Keys go to the form, not the terminal, so they stay out of your shell "
-        "history. Once connected, delegate work with: /codex <prompt>."
+        "history. Once connected, Blob can delegate coding work through that connector."
     ),
 }
 
 
 def _connector_connect_prompt(connector_name: str) -> str | None:
     return _CONNECTOR_CONNECT_PROMPTS.get(connector_name)
+
+
+_CONNECTORS_REQUIRING_STORED_CREDENTIALS = {"codex_cloud"}
+
+
+def _connector_connection_is_effectively_connected(connection: object) -> bool:
+    status = getattr(connection, "status", "")
+    if status != "connected":
+        return False
+
+    connector_name = getattr(connection, "connector_name", "")
+    if connector_name in _CONNECTORS_REQUIRING_STORED_CREDENTIALS:
+        return bool(getattr(connection, "credentials_encrypted", None))
+
+    return True
 
 
 # Conversational aliases the user might say -> real connector name. Only used to
@@ -3136,6 +3243,10 @@ _CONNECTOR_ALIASES: dict[str, str] = {
     "codex_cloud": "codex_cloud",
     "openai": "codex_cloud",
     "chatgpt": "codex_cloud",
+    "elevenlabs": "elevenlabs",
+    "eleven labs": "elevenlabs",
+    "tts": "elevenlabs",
+    "voice": "elevenlabs",
     "github": "github",
     "git hub": "github",
     "calendar": "calendar",

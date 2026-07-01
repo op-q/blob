@@ -32,7 +32,16 @@ class PlatformStructureTests(unittest.TestCase):
 
         self.assertEqual(
             registry.names(),
-            ["calendar", "files", "github", "notes", "web_search"],
+            [
+                "calendar",
+                "codex_cloud",
+                "elevenlabs",
+                "files",
+                "github",
+                "notes",
+                "weather",
+                "web_search",
+            ],
         )
         self.assertIsInstance(model_response, ReasoningResponse)
 

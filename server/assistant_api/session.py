@@ -50,6 +50,8 @@ class AssistantResponse:
     content: str | None = None
     user_id: str | None = None
     session_id: str | None = None
+    needs_connect: str | None = None
+    current_project: str | None = None
     energy: float | None = None
     prop: int | None = None
     face_variant: str | None = None

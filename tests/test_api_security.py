@@ -43,9 +43,29 @@ class ApiSecurityTests(unittest.TestCase):
 
     def test_websocket_origin_allowlist(self) -> None:
         self.assertTrue(websocket_origin_allowed("https://example.com", ("*",)))
+        self.assertTrue(websocket_origin_allowed(None, ("https://example.com",)))
         self.assertTrue(
             websocket_origin_allowed(
                 "https://example.com",
+                ("https://example.com",),
+            )
+        )
+        self.assertTrue(
+            websocket_origin_allowed(
+                "http://10.107.49.71:8081",
+                ("https://example.com",),
+            )
+        )
+        self.assertTrue(websocket_origin_allowed("null", ("https://example.com",)))
+        self.assertTrue(
+            websocket_origin_allowed(
+                "exp://10.107.49.71:8081",
+                ("https://example.com",),
+            )
+        )
+        self.assertTrue(
+            websocket_origin_allowed(
+                "exp+blob-mobile://expo-development-client",
                 ("https://example.com",),
             )
         )

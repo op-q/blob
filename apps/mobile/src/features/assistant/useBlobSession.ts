@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, Linking } from "react-native";
 
+import { sendAudioTurn, sendTextTurn, type BlobSpeechAudioStatus } from "./blobApi";
 import { useBlobLiveSession, type LiveEvent } from "./useBlobLiveSession";
 import { useBlobVoice } from "../voice/useBlobVoice";
-import type {
-  AssistantComponent,
-  BlobFaceState,
-  BlobFaceVisuals
+import {
+  toBlobFaceState,
+  type BlobFaceState,
+  type BlobFaceVisuals,
+  type BlobPrompt
 } from "../../types/blob";
 
 type UseBlobSessionParams = {
@@ -17,16 +19,20 @@ type UseBlobSessionParams = {
 
 export type BlobSessionState = {
   activity: number;
-  components: AssistantComponent[];
+  currentProject: string | null;
   faceState: BlobFaceState;
   faceVisuals: BlobFaceVisuals;
-  handleComponentAction: (component: AssistantComponent) => void;
+  prompt: BlobPrompt | null;
   pressBlob: () => Promise<void>;
+  sendTextMessage: (text: string) => Promise<void>;
   sleepBlob: () => Promise<void>;
+  triggerConnect: () => void;
   wakeBlob: () => Promise<void>;
 };
 
 const BACKGROUND_SLEEP_MS = 15 * 60 * 1000;
+const DEFAULT_WEB_URL = "https://blob.lifbom.com";
+const MIC_ENABLED = false;
 
 export function useBlobSession({
   accessToken,
@@ -34,13 +40,17 @@ export function useBlobSession({
   sessionEmail
 }: UseBlobSessionParams): BlobSessionState {
   const [faceState, setFaceState] = useState<BlobFaceState>("sleeping");
+  const [currentProject, setCurrentProject] = useState<string | null>(null);
   const [faceVisuals, setFaceVisuals] = useState<BlobFaceVisuals>({});
-  const [components, setComponents] = useState<AssistantComponent[]>([]);
+  const [prompt, setPrompt] = useState<BlobPrompt | null>(null);
   const [pendingSpeech, setPendingSpeech] = useState<string | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backgroundSleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const serverSleepingRef = useRef(true);
   const voiceModeRef = useRef("sleeping");
+  // Set once the voice hook exists so `onUtterance` can reach the turn handler
+  // without a render-order cycle (the handler needs speakAssistant/startListening).
+  const runVoiceTurnRef = useRef<(audioUri: string) => void>(() => undefined);
 
   const clearIdleTimer = useCallback(() => {
     if (!idleTimerRef.current) {
@@ -117,7 +127,7 @@ export function useBlobSession({
 
     if (event.type === "session.sleeping") {
       serverSleepingRef.current = true;
-      setComponents([]);
+      setPrompt(null);
       applyFaceState("sleeping", faceVisualsFromPayload(payload));
       return;
     }
@@ -172,10 +182,11 @@ export function useBlobSession({
 
   const live = useBlobLiveSession({
     accessToken,
-    enabled: isSignedIn,
+    enabled: isSignedIn && MIC_ENABLED,
     onEvent: handleLiveEvent
   });
   const {
+    apiUrl,
     connectionState: liveConnectionState,
     error: liveError,
     sendEvent: sendLiveEvent,
@@ -189,7 +200,8 @@ export function useBlobSession({
     onListening: handleListening,
     onProcessing: handleProcessing,
     onSleeping: handleSleeping,
-    onSpeaking: handleSpeaking
+    onSpeaking: handleSpeaking,
+    onUtterance: (audioUri) => runVoiceTurnRef.current(audioUri)
   });
   const { activity, knockOut, mode, sleep, speakAssistant, startListening } = voice;
 
@@ -197,8 +209,176 @@ export function useBlobSession({
     voiceModeRef.current = mode;
   }, [mode]);
 
+  const resumeListening = useCallback(() => {
+    if (!isSignedIn || !MIC_ENABLED) {
+      return;
+    }
+
+    startListening().catch(() => undefined);
+  }, [isSignedIn, startListening]);
+
+  const settleAfterSpeech = useCallback(() => {
+    sendLiveEvent({ type: "assistant.speech.ended" });
+    if (MIC_ENABLED) {
+      resumeListening();
+      return;
+    }
+
+    knockOut().catch(() => applyFaceState("knocked_out"));
+  }, [applyFaceState, knockOut, resumeListening, sendLiveEvent]);
+
+  const noteSpeechAudioFallback = useCallback((
+    hasGeneratedAudio: boolean,
+    status: BlobSpeechAudioStatus | null
+  ) => {
+    if (hasGeneratedAudio) {
+      setPrompt((current) =>
+        current?.label.startsWith("elevenlabs ") ? null : current
+      );
+      return;
+    }
+
+    const statusLabel = status?.status ? `elevenlabs ${status.status}` : "elevenlabs missing";
+    setPrompt({
+      kind: "offline",
+      label: status?.summary ?? statusLabel
+    });
+  }, []);
+
+  // One full conversational turn: the captured utterance goes to the server
+  // (transcribe -> Blob), Blob speaks the reply, then the mic reopens. This is
+  // the loop that makes "you talk, it listens, it talks back" actually work.
+  const runVoiceTurn = useCallback(
+    async (audioUri: string) => {
+      if (!apiUrl) {
+        resumeListening();
+        return;
+      }
+
+      applyFaceState("thinking");
+
+      try {
+        const result = await sendAudioTurn(apiUrl, accessToken, audioUri);
+
+        if (result.needsConnect) {
+          setPrompt({
+            connector: result.needsConnect,
+            kind: "connect",
+            label: "connect"
+          });
+        } else if (!result.error) {
+          setPrompt((current) => (current?.kind === "connect" ? null : current));
+        }
+
+        if (result.faceState) {
+          applyFaceState(result.faceState);
+        }
+        setCurrentProject(result.currentProject);
+
+        if (result.speech) {
+          noteSpeechAudioFallback(Boolean(result.speechAudio), result.speechAudioStatus);
+          speakAssistant(result.speech, {
+            audio: result.speechAudio,
+            onEnd: settleAfterSpeech,
+            onStart: () => sendLiveEvent({ type: "assistant.speech.started" })
+          });
+          return;
+        }
+
+        resumeListening();
+      } catch {
+        applyFaceState("error");
+        speakAssistant("I glitched for a second there. Say that again?", {
+          onEnd: () => resumeListening()
+        });
+      }
+    },
+    [
+      accessToken,
+      apiUrl,
+      applyFaceState,
+      noteSpeechAudioFallback,
+      settleAfterSpeech,
+      resumeListening,
+      sendLiveEvent,
+      speakAssistant
+    ]
+  );
+
+  const sendTextMessage = useCallback(
+    async (text: string) => {
+      const message = text.trim();
+      if (!isSignedIn || !message) {
+        return;
+      }
+
+      if (!apiUrl) {
+        setPrompt({ kind: "offline", label: "set EXPO_PUBLIC_BLOB_API_URL" });
+        return;
+      }
+
+      clearIdleTimer();
+      await knockOut();
+      applyFaceState("thinking");
+
+      try {
+        const result = await sendTextTurn(apiUrl, accessToken, message);
+
+        if (result.needsConnect) {
+          setPrompt({
+            connector: result.needsConnect,
+            kind: "connect",
+            label: "connect"
+          });
+        } else if (!result.error) {
+          setPrompt((current) => (current?.kind === "connect" ? null : current));
+        }
+
+        if (result.faceState) {
+          applyFaceState(result.faceState);
+        }
+        setCurrentProject(result.currentProject);
+
+        if (result.speech) {
+          noteSpeechAudioFallback(Boolean(result.speechAudio), result.speechAudioStatus);
+          speakAssistant(result.speech, {
+            audio: result.speechAudio,
+            onEnd: settleAfterSpeech,
+            onStart: () => sendLiveEvent({ type: "assistant.speech.started" })
+          });
+          return;
+        }
+
+        resumeListening();
+      } catch {
+        applyFaceState("error");
+        speakAssistant("I glitched on that typed note. Try it again?", {
+          onEnd: () => resumeListening()
+        });
+      }
+    },
+    [
+      accessToken,
+      apiUrl,
+      applyFaceState,
+      clearIdleTimer,
+      isSignedIn,
+      knockOut,
+      noteSpeechAudioFallback,
+      resumeListening,
+      sendLiveEvent,
+      settleAfterSpeech,
+      speakAssistant
+    ]
+  );
+
   useEffect(() => {
-    setComponents([]);
+    runVoiceTurnRef.current = runVoiceTurn;
+  }, [runVoiceTurn]);
+
+  useEffect(() => {
+    setPrompt(null);
+    setCurrentProject(null);
     applyFaceState("sleeping");
     serverSleepingRef.current = true;
     setPendingSpeech(null);
@@ -213,35 +393,17 @@ export function useBlobSession({
     }
 
     if (liveConnectionState === "missing_config") {
-      setComponents([
-        {
-          id: "live-status",
-          kind: "status",
-          label: "Server missing",
-          value: "Set EXPO_PUBLIC_BLOB_API_URL.",
-          tone: "grey"
-        }
-      ]);
+      setPrompt({ kind: "offline", label: "set EXPO_PUBLIC_BLOB_API_URL" });
       return;
     }
 
     if (liveConnectionState === "error") {
-      setComponents([
-        {
-          id: "live-status",
-          kind: "status",
-          label: "Server offline",
-          value: liveError ?? "Blob live session failed.",
-          tone: "red"
-        }
-      ]);
+      setPrompt({ kind: "offline", label: liveError ?? "Blob is offline" });
       return;
     }
 
     if (liveConnectionState === "connected") {
-      setComponents((currentComponents) =>
-        currentComponents.filter((component) => component.id !== "live-status")
-      );
+      setPrompt((current) => (current?.kind === "offline" ? null : current));
     }
   }, [isSignedIn, liveConnectionState, liveError]);
 
@@ -253,10 +415,10 @@ export function useBlobSession({
     const speech = pendingSpeech;
     setPendingSpeech(null);
     speakAssistant(speech, {
-      onEnd: () => sendLiveEvent({ type: "assistant.speech.ended" }),
+      onEnd: settleAfterSpeech,
       onStart: () => sendLiveEvent({ type: "assistant.speech.started" })
     });
-  }, [isSignedIn, pendingSpeech, sendLiveEvent, speakAssistant]);
+  }, [isSignedIn, pendingSpeech, sendLiveEvent, settleAfterSpeech, speakAssistant]);
 
   useEffect(() => {
     return () => {
@@ -266,13 +428,16 @@ export function useBlobSession({
   }, [clearBackgroundSleepTimer, clearIdleTimer]);
 
   const wakeBlob = useCallback(async () => {
+    if (!MIC_ENABLED) {
+      return;
+    }
+
     if (!isSignedIn || (mode !== "sleeping" && mode !== "knocked_out")) {
       return;
     }
 
     clearIdleTimer();
     clearBackgroundSleepTimer();
-    setComponents([]);
     applyFaceState("waking");
     sendLiveWake();
     await startListening();
@@ -296,6 +461,10 @@ export function useBlobSession({
   }, [clearIdleTimer, isSignedIn, knockOut, mode]);
 
   const pressBlob = useCallback(async () => {
+    if (!MIC_ENABLED) {
+      return;
+    }
+
     if (!isSignedIn) {
       return;
     }
@@ -315,10 +484,26 @@ export function useBlobSession({
 
     clearIdleTimer();
     clearBackgroundSleepTimer();
-    setComponents([]);
+    setPrompt(null);
     sendLiveSleep();
     await sleep();
   }, [clearBackgroundSleepTimer, clearIdleTimer, isSignedIn, sendLiveSleep, sleep]);
+
+  const triggerConnect = useCallback(() => {
+    if (prompt?.kind !== "connect") {
+      return;
+    }
+
+    const base = (process.env.EXPO_PUBLIC_BLOB_WEB_URL || DEFAULT_WEB_URL).replace(
+      /\/$/,
+      ""
+    );
+    // The key is entered on the web form and posted straight to the user's own
+    // server; it never passes through the app or blob.lifbom.com.
+    Linking.openURL(
+      `${base}/?connect=${encodeURIComponent(prompt.connector)}`
+    ).catch(() => undefined);
+  }, [prompt]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
@@ -344,64 +529,18 @@ export function useBlobSession({
     return () => subscription.remove();
   }, [clearBackgroundSleepTimer, isSignedIn, knockOutBlob, sleepBlob]);
 
-  const handleComponentAction = useCallback(
-    (component: AssistantComponent) => {
-      clearIdleTimer();
-      applyFaceState("waiting_for_approval");
-      setComponents([
-        {
-          id: `${Date.now()}`,
-          kind: "status",
-          label: "Waiting",
-          value: "Tell Blob what to do next.",
-          tone: "grey"
-        }
-      ]);
-      idleTimerRef.current = setTimeout(() => applyFaceState("listening"), 900);
-    },
-    [applyFaceState, clearIdleTimer]
-  );
-
   return {
     activity,
-    components,
+    currentProject,
     faceState,
     faceVisuals,
-    handleComponentAction,
+    prompt,
     pressBlob,
+    sendTextMessage,
     sleepBlob,
+    triggerConnect,
     wakeBlob
   };
-}
-
-const FACE_STATES = new Set<BlobFaceState>([
-  "sleeping",
-  "waking",
-  "knocked_out",
-  "idle",
-  "listening",
-  "thinking",
-  "speaking",
-  "focused",
-  "working",
-  "waiting_for_approval",
-  "happy",
-  "confused",
-  "concerned",
-  "done",
-  "error"
-]);
-
-function toBlobFaceState(value: unknown): BlobFaceState | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-
-  return FACE_STATES.has(value as BlobFaceState) ? (value as BlobFaceState) : null;
-}
-
-function stringValue(value: unknown) {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 function faceVisualsFromPayload(payload: Record<string, unknown>): BlobFaceVisuals {
@@ -473,4 +612,8 @@ function triggerSignal(value: unknown) {
   }
 
   return numberValue(value);
+}
+
+function stringValue(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }

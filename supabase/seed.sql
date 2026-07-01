@@ -3,6 +3,7 @@ insert into public.connector_definitions
 values
     ('calendar', 'Calendar Connector', 'Connect and use calendar.', 'oauth', 'available', 'calendar'),
     ('codex_cloud', 'Codex Cloud', 'Connect your OpenAI account to use Codex for coding tasks.', 'api_key', 'available', 'codex_cloud'),
+    ('elevenlabs', 'ElevenLabs', 'Server-owned Blob voice text-to-speech provider.', 'manual', 'available', 'elevenlabs'),
     ('files', 'Files Connector', 'Connect and use files.', 'manual', 'available', 'files'),
     ('github', 'Github Connector', 'Connect and use github.', 'oauth', 'available', 'github'),
     ('notes', 'Notes Connector', 'Create, search, list, append, and update Blob notes.', 'manual', 'available', 'notes'),
@@ -22,6 +23,7 @@ values
     ('calendar', 'create_event', 'Create a new calendar event.', true),
     ('codex_cloud', 'ask_code', 'Ask Codex a coding question and get an immediate answer.', false),
     ('codex_cloud', 'submit_task', 'Submit a coding task to Codex for full implementation.', true),
+    ('elevenlabs', 'synthesize_speech', 'Generate spoken audio from Blob speech text.', false),
     ('files', 'search', 'Search readable files.', false),
     ('files', 'summarize', 'Summarize a selected file.', false),
     ('github', 'list_issues', 'Read repository issues.', false),

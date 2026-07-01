@@ -73,16 +73,6 @@ export function LoginPanel({
         </View>
       )}
 
-      <View style={styles.statusSlot}>
-        {status ? (
-          <Text accessibilityLiveRegion="polite" style={styles.inlineStatus}>
-            {status}
-          </Text>
-        ) : (
-          <Text style={styles.inlineStatusEmpty}>ready</Text>
-        )}
-      </View>
-
       <Button
         accessibilityLabel={submitLabel}
         disabled={isSubmitting}
@@ -91,6 +81,14 @@ export function LoginPanel({
         onPress={onSubmit}
         tone="green"
       />
+
+      {status ? (
+        <View style={styles.statusSlot}>
+          <Text accessibilityLiveRegion="polite" style={styles.inlineStatus}>
+            {status}
+          </Text>
+        </View>
+      ) : null}
 
       {authStep === "code" ? (
         <View style={styles.helpRow}>
@@ -161,14 +159,6 @@ const styles = StyleSheet.create({
   },
   inlineStatus: {
     color: colors.danger,
-    fontFamily: typography.family.regular,
-    fontSize: 13,
-    lineHeight: 18,
-    paddingHorizontal: spacing.xl,
-    textAlign: "center"
-  },
-  inlineStatusEmpty: {
-    color: "transparent",
     fontFamily: typography.family.regular,
     fontSize: 13,
     lineHeight: 18,

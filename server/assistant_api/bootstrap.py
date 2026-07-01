@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from server.auth.services import EmailOtpAuthService
@@ -51,6 +52,11 @@ def build_runtime_from_environment() -> AssistantRuntime:
         OllamaReasoningProvider.from_environment()
         or OpenAIResponsesProvider.from_environment()
     )
+    if reasoning_provider is not None:
+        print(
+            f"[blob] reasoning provider: {reasoning_provider.__class__.__name__}",
+            file=sys.stderr,
+        )
     repos = build_local_repositories_from_environment()
     kwargs: dict = {
         "memory_repository": repos[0],
@@ -68,6 +74,11 @@ def build_runtime_from_environment() -> AssistantRuntime:
     # without setting OPENAI_API_KEY in their environment.
     if reasoning_provider is None and repos[2] is not None and repos[3] is not None:
         reasoning_provider = _reasoning_provider_from_stored_key(repos[2], repos[3])
+        if reasoning_provider is not None:
+            print(
+                "[blob] reasoning provider: stored codex_cloud OpenAI key",
+                file=sys.stderr,
+            )
     if reasoning_provider is not None:
         kwargs["reasoning_provider"] = reasoning_provider
     return AssistantRuntime(**kwargs)

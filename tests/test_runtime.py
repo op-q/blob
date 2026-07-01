@@ -22,6 +22,7 @@ from server.connectors.services import (
 from server.storage import (
     ConnectorRepository,
     MemoryRepository,
+    ProjectRepository,
     TaskRepository,
     UserRecord,
     UserRepository,
@@ -1731,7 +1732,51 @@ class ConnectorGroundingTests(unittest.TestCase):
         self.assertIsNone(provider.last_request)
         self.assertIn("codex_cloud", response.speech)
         self.assertIn("connect=codex_cloud", response.speech)
+        self.assertEqual(response.needs_connect, "codex_cloud")
         self.assertNotIn("MODEL SPOKE", response.speech)
+
+    def test_connect_chatgpt_alias_returns_codex_cloud_connect_need(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="help me connect ChatGPT"))
+
+        self.assertIsNone(provider.last_request)
+        self.assertIn("codex_cloud", response.speech)
+        self.assertEqual(response.needs_connect, "codex_cloud")
+
+    def test_codex_cloud_without_stored_key_is_not_reported_connected(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        connector_repository = ConnectorRepository(connection)
+        registry = ServiceRegistry()
+        registry.register(FakeCodexConnector())
+        connector_repository.seed_from_registry(registry)
+        connector_repository.create_connection(
+            user_id="user-1",
+            connector_name="codex_cloud",
+            status="connected",
+        )
+
+        provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
+        runtime = AssistantRuntime(
+            reasoning_provider=provider,
+            service_registry=registry,
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        )
+
+        response = runtime.respond(TerminalMessage(text="connect ChatGPT"))
+
+        self.assertEqual(runtime.connector_status_for("codex_cloud"), "not_connected")
+        self.assertIn("codex_cloud", response.speech)
+        self.assertEqual(response.needs_connect, "codex_cloud")
+        self.assertNotIn("Already in the pile", response.speech)
 
     def test_bare_connect_lists_real_connectors(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
@@ -1773,6 +1818,64 @@ class ConnectorGroundingTests(unittest.TestCase):
         self.assertIsNotNone(provider.last_request)
         self.assertNotIn("isn't in my pile", response.speech)
         self.assertNotIn("Connect what?", response.speech)
+
+
+class ProjectRuntimeTests(unittest.TestCase):
+    def _runtime(self) -> tuple[AssistantRuntime, sqlite3.Connection]:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        project_repository = ProjectRepository(connection)
+        runtime = AssistantRuntime(
+            project_repository=project_repository,
+            project_user_id="user-1",
+        )
+        return runtime, connection
+
+    def test_create_project_enters_it_and_reports_current_project(self) -> None:
+        runtime, _connection = self._runtime()
+
+        response = runtime.respond(TerminalMessage(text="create project ponchii"))
+
+        self.assertIn("created", response.speech)
+        self.assertIn("inside", response.speech)
+        self.assertEqual(response.current_project, "ponchii")
+        self.assertEqual(runtime.current_project().name, "ponchii")
+
+    def test_duplicate_create_enters_existing_project_without_recreating(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project ponchii"))
+
+        response = runtime.respond(TerminalMessage(text="create project ponchii"))
+        projects = runtime.project_repository.list_for_user("user-1")
+
+        self.assertEqual(len(projects), 1)
+        self.assertIn("already exists", response.speech)
+        self.assertEqual(response.current_project, "ponchii")
+
+    def test_enter_project_switches_current_project(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project ponchii"))
+        runtime.respond(TerminalMessage(text="create project blob"))
+
+        response = runtime.respond(TerminalMessage(text="enter project ponchii"))
+
+        self.assertIn("Inside ponchii", response.speech)
+        self.assertEqual(response.current_project, "ponchii")
+        self.assertEqual(runtime.current_project().name, "ponchii")
+
+    def test_bare_project_reports_current_project(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project ponchii"))
+
+        response = runtime.respond(TerminalMessage(text="project"))
+
+        self.assertIn("Current project: ponchii", response.speech)
+        self.assertEqual(response.current_project, "ponchii")
 
 
 class CodexDoLoopTests(unittest.TestCase):

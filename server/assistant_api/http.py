@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import os
+import sys
+import time
+import uuid
+from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any
 
 # Imported at module level so FastAPI can resolve the `Request` annotation on
@@ -23,10 +28,19 @@ from .security import (
 )
 from .session import TerminalMessage
 
+SPEECH_AUDIO_TTL_SECONDS = 10 * 60
+
+
+@dataclass(frozen=True)
+class SpeechAudioCacheEntry:
+    audio_bytes: bytes
+    mime_type: str
+    created_at: float
+
 
 def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     try:
-        from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+        from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
     except ModuleNotFoundError as error:
         raise RuntimeError(
             "FastAPI is not installed. Run `python3 -m pip install -e .` first."
@@ -41,12 +55,20 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     fastapi_app.state.blob_application = application
     security_settings = ApiSecuritySettings.from_environment()
     install_api_security(fastapi_app, security_settings)
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry] = {}
 
     @fastapi_app.get("/health")
     def health() -> dict[str, object]:
         return {
             "status": "ok",
             "name": application.name,
+            "reasoning_provider": reasoning_provider_status(),
+            "elevenlabs_configured": bool(
+                os.environ.get("ELEVENLABS_API_KEY", "").strip()
+                and os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
+            ),
+            "elevenlabs_key_fingerprint": fingerprint_env_value("ELEVENLABS_API_KEY"),
+            "elevenlabs_voice_fingerprint": fingerprint_env_value("ELEVENLABS_VOICE_ID"),
         }
 
     @fastapi_app.post("/v1/sessions")
@@ -134,7 +156,25 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             raise HTTPException(status_code=400, detail="text is required")
         message = TerminalMessage(text=text)
         response = application.runtime.respond(message)
-        return assistant_response_to_dict(response)
+        return attach_speech_audio(
+            assistant_response_to_dict(response),
+            application.runtime,
+            speech_audio_cache,
+        )
+
+    @fastapi_app.get("/v1/audio/replies/{audio_id}")
+    def get_speech_audio(audio_id: str) -> Any:
+        from fastapi import HTTPException
+
+        cleanup_speech_audio_cache(speech_audio_cache)
+        entry = speech_audio_cache.get(audio_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Speech audio expired or not found.")
+        return Response(
+            content=entry.audio_bytes,
+            media_type=entry.mime_type,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @fastapi_app.post("/v1/audio/message")
     async def audio_message(request: Request) -> dict[str, object]:
@@ -151,16 +191,20 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         api_key = creds.get("key", "") or os.environ.get("OPENAI_API_KEY", "").strip()
 
         if not api_key:
-            return {
-                "error": "No OpenAI key available for transcription",
-                "transcript": "",
-                "face_state": "concerned",
-                "caption": "Not connected",
-                "speech": (
-                    "Connect your OpenAI account first. Say "
-                    "\"connect codex_cloud key=sk-...\" to set your key."
-                ),
-            }
+            return attach_speech_audio(
+                {
+                    "error": "No OpenAI key available for transcription",
+                    "transcript": "",
+                    "face_state": "concerned",
+                    "caption": "Not connected",
+                    "speech": (
+                        "Connect your OpenAI account first. Tap connect and paste "
+                        "the key in the web form; I do not take keys in chat."
+                    ),
+                },
+                application.runtime,
+                speech_audio_cache,
+            )
 
         audio_bytes = await audio_file.read()
         filename = getattr(audio_file, "filename", None) or "audio.webm"
@@ -169,35 +213,49 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             from server.connectors.codex_cloud import transcribe_audio_bytes
             transcript = transcribe_audio_bytes(audio_bytes, filename, api_key)
         except Exception as exc:
-            return {
-                "error": f"Transcription failed: {exc}",
-                "transcript": "",
-                "face_state": "error",
-                "caption": "Transcription failed",
-                "speech": "I couldn't hear that clearly. Try again.",
-            }
+            return attach_speech_audio(
+                {
+                    "error": f"Transcription failed: {exc}",
+                    "transcript": "",
+                    "face_state": "error",
+                    "caption": "Transcription failed",
+                    "speech": "I couldn't hear that clearly. Try again.",
+                },
+                application.runtime,
+                speech_audio_cache,
+            )
 
         if not transcript:
-            return {
-                "transcript": "",
-                "face_state": "confused",
-                "caption": "Nothing heard",
-                "speech": "I didn't catch anything. Try speaking a bit louder.",
-            }
+            return attach_speech_audio(
+                {
+                    "transcript": "",
+                    "face_state": "confused",
+                    "caption": "Nothing heard",
+                    "speech": "I didn't catch anything. Try speaking a bit louder.",
+                },
+                application.runtime,
+                speech_audio_cache,
+            )
 
         message = TerminalMessage(text=transcript)
         response = application.runtime.respond(message)
         result = assistant_response_to_dict(response)
         result["transcript"] = transcript
-        return result
+        return attach_speech_audio(result, application.runtime, speech_audio_cache)
 
     @fastapi_app.websocket("/v1/sessions/{session_id}/stream")
     async def live_session_stream(websocket: WebSocket, session_id: str) -> None:
         session = application.live_sessions.get(session_id)
+        origin = websocket.headers.get("origin")
         if not websocket_origin_allowed(
-            websocket.headers.get("origin"),
+            origin,
             security_settings.allowed_origins,
         ):
+            print(
+                "Rejected live WebSocket origin "
+                f"{origin!r}; allowed={security_settings.allowed_origins!r}",
+                file=sys.stderr,
+            )
             await websocket.close(code=1008)
             return
 
@@ -258,6 +316,8 @@ def assistant_response_to_dict(response: Any) -> dict[str, object]:
         "content": getattr(response, "content", None),
         "user_id": response.user_id,
         "session_id": response.session_id,
+        "needs_connect": getattr(response, "needs_connect", None),
+        "current_project": getattr(response, "current_project", None),
     }
     add_visual_response_fields(payload, response)
     return payload
@@ -274,6 +334,144 @@ def add_visual_response_fields(payload: dict[str, object], response: Any) -> Non
         value = getattr(response, field_name, None)
         if value is not None:
             payload[field_name] = value
+
+
+def attach_speech_audio(
+    payload: dict[str, object],
+    runtime: Any,
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry],
+) -> dict[str, object]:
+    speech = str(payload.get("speech") or "").strip()
+    if not speech:
+        return payload
+
+    payload["speech_audio"] = synthesize_speech_audio(
+        runtime,
+        speech,
+        speech_audio_cache,
+    )
+    return payload
+
+
+def synthesize_speech_audio(
+    runtime: Any,
+    speech: str,
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry],
+) -> dict[str, object]:
+    from server.connectors.services import ServiceRequest
+
+    execution = runtime.execute_connector(
+        ServiceRequest(
+            service_name="elevenlabs",
+            action_name="synthesize_speech",
+            parameters={"text": speech},
+        )
+    )
+    if not execution.decision.allowed:
+        status = execution.decision.status.value
+        data: dict[str, object] = {
+            "status": status,
+            "provider": "elevenlabs",
+            "summary": execution.decision.reason,
+        }
+        print(
+            f"ElevenLabs speech audio unavailable: {status} "
+            f"({execution.decision.reason})",
+            file=sys.stderr,
+        )
+        return data
+
+    result = execution.result
+    if result is None:
+        print(
+            "ElevenLabs speech audio unavailable: no result",
+            file=sys.stderr,
+        )
+        return {
+            "status": "failed",
+            "provider": "elevenlabs",
+            "summary": "elevenlabs did not return a result.",
+        }
+
+    audio_bytes = result.data.get("audio_bytes")
+    if result.ok and isinstance(audio_bytes, bytes) and audio_bytes:
+        mime_type = str(result.data.get("mime_type") or "audio/mpeg")
+        audio_id = cache_speech_audio(speech_audio_cache, audio_bytes, mime_type)
+        print(
+            "ElevenLabs speech audio ready: "
+            f"key={result.data.get('api_key_fingerprint', '')} "
+            f"voice={result.data.get('voice_fingerprint', '')} "
+            f"model={result.data.get('model_id', '')} "
+            f"bytes={len(audio_bytes)}",
+            file=sys.stderr,
+        )
+        return {
+            "status": "ready",
+            "provider": "elevenlabs",
+            "url": f"/v1/audio/replies/{audio_id}",
+            "mime_type": mime_type,
+            "expires_in_seconds": SPEECH_AUDIO_TTL_SECONDS,
+            "model_id": str(result.data.get("model_id") or ""),
+        }
+
+    detail = str(result.data.get("detail") or "").strip()
+    detail_suffix = f" detail={detail}" if detail else ""
+    print(
+        f"ElevenLabs speech audio unavailable: {result.status.value} "
+        f"({result.summary}) "
+        f"key={result.data.get('api_key_fingerprint', '')} "
+        f"voice={result.data.get('voice_fingerprint', '')}"
+        f"{detail_suffix}",
+        file=sys.stderr,
+    )
+    return {
+        "status": result.status.value,
+        "provider": "elevenlabs",
+        "summary": result.summary,
+    }
+
+
+def cache_speech_audio(
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry],
+    audio_bytes: bytes,
+    mime_type: str,
+) -> str:
+    cleanup_speech_audio_cache(speech_audio_cache)
+    audio_id = uuid.uuid4().hex
+    speech_audio_cache[audio_id] = SpeechAudioCacheEntry(
+        audio_bytes=audio_bytes,
+        mime_type=mime_type,
+        created_at=time.time(),
+    )
+    return audio_id
+
+
+def cleanup_speech_audio_cache(
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry],
+) -> None:
+    cutoff = time.time() - SPEECH_AUDIO_TTL_SECONDS
+    expired_ids = [
+        audio_id
+        for audio_id, entry in speech_audio_cache.items()
+        if entry.created_at < cutoff
+    ]
+    for audio_id in expired_ids:
+        del speech_audio_cache[audio_id]
+
+
+def reasoning_provider_status() -> str:
+    if os.environ.get("OLLAMA_MODEL", "").strip():
+        return "ollama"
+    if os.environ.get("OPENAI_API_KEY", "").strip():
+        return "openai"
+    return "offline_or_stored"
+
+
+def fingerprint_env_value(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return ""
+    return sha256(value.encode("utf-8")).hexdigest()[:10]
 
 
 def component_to_dict(component: Any) -> dict[str, object]:

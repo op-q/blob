@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { StatusBar } from "expo-status-bar";
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -19,6 +20,7 @@ type BlobScreenLayoutProps = {
   activity: number;
   children: ReactNode;
   contentFills?: boolean;
+  currentProject?: string | null;
   faceState: BlobFaceState;
   faceVisuals?: BlobFaceVisuals;
   isSignedIn: boolean;
@@ -31,6 +33,7 @@ export function BlobScreenLayout({
   activity,
   children,
   contentFills = false,
+  currentProject,
   faceState,
   faceVisuals,
   isSignedIn,
@@ -38,11 +41,28 @@ export function BlobScreenLayout({
   onLogout,
   onPressBlob
 }: BlobScreenLayoutProps) {
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const compactForKeyboard = isKeyboardVisible;
+
+  useEffect(() => {
+    const showSubscription = Keyboard.addListener("keyboardDidShow", () => {
+      setIsKeyboardVisible(true);
+    });
+    const hideSubscription = Keyboard.addListener("keyboardDidHide", () => {
+      setIsKeyboardVisible(false);
+    });
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, []);
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" />
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.screen}
       >
         {isSignedIn && onLogout ? (
@@ -52,9 +72,17 @@ export function BlobScreenLayout({
             onPress={onLogout}
             style={styles.logoutButton}
           >
-            <Text style={styles.logoutText}>out</Text>
+            <Text style={styles.logoutText}>←</Text>
           </Pressable>
         ) : null}
+
+        <View pointerEvents="none" style={styles.stateBadge}>
+          <Text numberOfLines={1} style={styles.stateBadgeText}>
+            {currentProject
+              ? `${faceState.replace(/_/g, " ")} / ${currentProject}`
+              : faceState.replace(/_/g, " ")}
+          </Text>
+        </View>
 
         <Pressable
           accessibilityLabel="Blob"
@@ -62,17 +90,32 @@ export function BlobScreenLayout({
           disabled={!isSignedIn}
           onLongPress={onLongPressBlob}
           onPress={onPressBlob}
-          style={[styles.faceDock, !isSignedIn ? styles.faceDockLocked : null]}
+          style={[
+            styles.faceDock,
+            !isSignedIn ? styles.faceDockLocked : null,
+            compactForKeyboard ? styles.faceDockKeyboardCompact : null
+          ]}
         >
           <BlobFaceSurface activity={activity} state={faceState} visuals={faceVisuals} />
         </Pressable>
 
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[
+            styles.content,
+            !contentFills ? styles.contentAuth : null,
+            compactForKeyboard ? styles.contentKeyboardVisible : null
+          ]}
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
           keyboardShouldPersistTaps="handled"
           style={styles.scroll}
         >
-          <View style={[styles.contentFrame, contentFills ? styles.contentFrameFill : null]}>
+          <View
+            style={[
+              styles.contentFrame,
+              contentFills ? styles.contentFrameFill : null,
+              compactForKeyboard ? styles.contentFrameKeyboardVisible : null
+            ]}
+          >
             {children}
           </View>
         </ScrollView>
@@ -100,6 +143,11 @@ const styles = StyleSheet.create({
   faceDockLocked: {
     opacity: 0.76
   },
+  faceDockKeyboardCompact: {
+    minHeight: 128,
+    paddingBottom: spacing.md,
+    paddingTop: spacing.lg
+  },
   scroll: {
     flex: 1
   },
@@ -110,6 +158,14 @@ const styles = StyleSheet.create({
     padding: spacing.xxl,
     paddingBottom: spacing.xxxl
   },
+  contentAuth: {
+    justifyContent: "flex-start"
+  },
+  contentKeyboardVisible: {
+    paddingBottom: spacing.xxxl * 2,
+    paddingTop: spacing.md,
+    justifyContent: "flex-start"
+  },
   contentFrame: {
     maxWidth: 420,
     width: "100%"
@@ -118,21 +174,44 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: "center"
   },
+  contentFrameKeyboardVisible: {
+    justifyContent: "flex-start"
+  },
   logoutButton: {
     alignItems: "center",
-    backgroundColor: colors.card,
+    backgroundColor: "transparent",
     borderRadius: radius.secondary,
-    height: 38,
+    height: 44,
     justifyContent: "center",
     left: spacing.lg,
     position: "absolute",
-    top: spacing.lg,
-    width: 46,
+    top: spacing.xxxl + spacing.lg,
+    width: 52,
     zIndex: 4
   },
   logoutText: {
-    color: colors.textLight,
-    fontFamily: typography.family.bold,
-    fontSize: 13
+    color: colors.textDark,
+    fontSize: 36,
+    lineHeight: 38
+  },
+  stateBadge: {
+    alignItems: "center",
+    backgroundColor: "transparent",
+    borderRadius: radius.secondary,
+    minHeight: 34,
+    justifyContent: "center",
+    maxWidth: 220,
+    paddingHorizontal: spacing.lg,
+    position: "absolute",
+    right: spacing.lg,
+    top: spacing.xxxl + spacing.lg,
+    zIndex: 4
+  },
+  stateBadgeText: {
+    color: colors.textDark,
+    fontFamily: typography.family.semiBold,
+    fontSize: typography.sizeMicro,
+    letterSpacing: typography.letterSpacing,
+    textTransform: "lowercase"
   }
 });

@@ -10,20 +10,21 @@ is continuity, not release history.
 
 ## Current Save
 
-- Date: 2026-06-30 (session 4 → docs reorg, checklist refresh, name-on-first-meeting)
-- Current focus: Direction is the "Real Doer Loop" (Milestone 8 / roadmap Phase
-  6) — talk to Blob → Codex → GitHub PR → CI → staging → manual prod, brain stays
-  local Ollama. Name-on-first-meeting is now built.
-- Current small goal: next engineering checkpoint is the GitHub connector that
-  turns a Blob/Codex diff into a branch + PR. Then finish the speech/content
-  split (notes/calendar/memory + render `content` in mobile/desktop/web), then
-  project-scoped vs global connectors.
+- Date: 2026-07-01 (mobile voice MVP → ElevenLabs TTS loop)
+- Current focus: Nail the MVP mobile loop first: user speaks to the Blob face,
+  server transcribes/thinks/returns `speech`, ElevenLabs speaks Blob's custom
+  voice, then the mic reopens. Second pass is a ChatGPT MCP connector showcase.
+- Current small goal: verify the physical-phone loop end to end with connected
+  `codex_cloud` for Whisper and server-owned ElevenLabs TTS configured with
+  `ELEVENLABS_API_KEY` + `ELEVENLABS_VOICE_ID`. After that, build the ChatGPT
+  MCP connection demo, then return to GitHub branch/PR and project-scoped
+  connectors.
 - Decided: Blob is a full-body slime (not face-only, not humanoid) with the
   asymmetric face on the body, two arms, a bimodal `energy` axis, and a `prop`
   layer (glasses/book/magnifier/hat/cartridge/nightcap/dizzy).
-- Next engineering checkpoint (after Rive): ask/store the user's name on first
-  meeting; then GitHub connector (branch+PR from a Blob diff) → CI/staging →
-  manual prod; then shared SQLite/Postgres schema.
+- Next engineering checkpoint: physical-device voice validation, then ChatGPT
+  MCP connector showcase, then GitHub connector (branch+PR from a Blob diff)
+  → CI/staging → manual prod.
 
 ## Handoff Instructions For The Next Agent
 
@@ -122,6 +123,7 @@ prompt.
 | 2026-06-29 | Built the first real "doer" loop: natural language → Codex execution. | User feedback: Blob "talks but never does"; chose (of 3 options) "prove one real loop (Codex)". Added `respond_to_codex_intent()` + `capture_codex_prompt()` so plain-language coding requests actually run through the `codex_cloud` connector and return the real result instead of narrating. Flow: "connect codex" sets `active_work_topic="codex"`; a following affirmative ("yes, use it") → "what should I send to Codex?" (`awaiting_codex_prompt`) → next message is sent as `ask_code` and the answer is returned (model never invoked). Also direct routing for `ask/tell/run codex …` and clear coding prefixes (`fix this bug`, `refactor …`, `write a function`, …); write-ish asks (commit/PR/push) go to approval-gated `submit_task`; not-connected → truthful connect nudge. Detector is deliberately narrow: a bare mention like "what to do in codex" still reaches the model. `awaiting` capture runs before connect-intent so coding tasks containing "connect" aren't hijacked. Added `CodexDoLoopTests` (7). 217 tests pass. FOLLOW-UPS: (1) greeting latency — "hey"/"yo" still round-trip the CPU model via a directive; serve from the built-in pool instead (quick, but touches 3 greeting tests). (2) widen coding-intent (bare "build X" not caught). (3) mainstream goal router + non-codex action backends (e.g. image generation) are still unbuilt — Blob can still only *do* codex. (4) approval UX is `/approve <id>`, not mainstream-friendly. |
 | 2026-06-30 | Speech/content split + global weather connector + Codex 404 fix. | User: Blob loses personality (data jammed into speech), over-relies on codex_cloud, weather should just work, "I only see speech". Chose storage=switch-local-to-Postgres (separate track, not started) and build-first=speech/content split. Added `content` to `AssistantResponse` (`speech` = voice only, `content` = data); serialized in http, rendered in terminal; applied to Codex result, connector status/catalog, and project list/show. Fixed the Codex 404: `DEFAULT_CODEX_MODEL` `codex-mini-latest` → `gpt-4o-mini` (env/credential overridable). New global `WeatherConnector` (Open-Meteo, keyless; added to `internal_services` so it needs no connect); `respond_to_weather_intent` fetches one-shot weather ("weather in X" or ask-then-capture location) and returns data in `content` — recurring phrasings ("every morning") still go to the routine path. Added grounding line: codex_cloud is coding-only, never offered for weather/email/search. Added `WeatherDoLoopTests` + `WeatherConnectorTests`. 222 tests pass. FOLLOW-UPS: roll content split to notes/calendar/memory + clients (mobile/desktop/web don't render `content` yet); project-scoped (global vs project) connectors + `[global]`/`[project:X]` context still unbuilt; storage switch to Postgres not started; remaining behavior-doc updates (`discussion-behavior.md` still says Blob "can't wire Codex by itself"). |
 | 2026-06-30 | Session 4 — docs reorg + checklist refresh + name-on-first-meeting. | Reorganized docs: moved `saves/` → `docs/saves/` (updated refs in AGENTS.md, CLAUDE.md, README, checklist, autonomous-agent-workflow, `runtime.py` task-packets + `test_runtime.py`); deleted stale `personality/examples.md` (contradicts the "don't parrot example lines" rule) and `product/ponchii-reuse-notes.md`; folded duplicate `dev/web-search.md` into `services/web-search.md`. Reevaluated the checklist: it had drifted (roadmap "Current Focus" still said Phase 1, which is basically done; the last ~5 sessions of direction weren't on it). Added **Milestone 8: Real Doer Loop** and rewrote the roadmap into **Phase 6: Real Doer Loop** + refreshed Current Focus. Built **name-on-first-meeting**: `MemoryBook.remember_name/recall_name` (stored as a FACT, prefix `User's name is `), `ConversationReflexState.asked_name/awaiting_name`, `runtime.respond_to_name_flow` (asks on the first greeting when durable memory is bound, captures the reply via `extract_user_name`, then grounds the model with the name via `identity_context_lines`). Gated the ask on a bound memory repo so unbound/offline runtimes keep plain greetings (no broken greeting tests). Added `tests/test_name_flow.py` (6). 228 tests pass. NOTE: this session's work is being kept as uncommitted changes in the user's local checkout per their request (no commit on `dev`, nothing pushed). FOLLOW-UPS: greet-by-name is model-grounded only (no hard by-name greeting reflex yet); next is the GitHub connector (diff → branch + PR). |
+| 2026-07-01 | Added ElevenLabs TTS to the mobile voice MVP loop. | Added `elevenlabs` connector (`synthesize_speech`) as server-owned Blob voice infrastructure using `ELEVENLABS_API_KEY` + `ELEVENLABS_VOICE_ID`/model/output env, service docs, seed/catalog entry, and tests. `/v1/audio/message` now returns normal Blob `speech` plus optional short-lived `speech_audio.url`; if ElevenLabs is unconfigured/fails, mobile falls back to `expo-speech` and still reopens the mic. Mobile parses `speech_audio`, plays generated MP3 with `expo-audio`, and sends speech start/end events. Users do not connect ElevenLabs themselves. Work remains uncommitted on `dev`. FOLLOW-UPS: physical phone validation with real server voice config; then ChatGPT MCP connector showcase. |
 
 ## Update Rules
 

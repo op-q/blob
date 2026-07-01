@@ -37,6 +37,7 @@ class HttpApiTests(unittest.TestCase):
                 face_state=FaceState.FOCUSED,
                 caption="Focused",
                 speech="Locked in.",
+                current_project="ponchii",
                 energy=0.62,
                 prop=1,
                 face_variant="squint",
@@ -46,7 +47,9 @@ class HttpApiTests(unittest.TestCase):
 
         self.assertNotIn("energy", minimal)
         self.assertNotIn("prop", minimal)
+        self.assertIsNone(minimal["needs_connect"])
         self.assertEqual(rich["energy"], 0.62)
+        self.assertEqual(rich["current_project"], "ponchii")
         self.assertEqual(rich["prop"], 1)
         self.assertEqual(rich["face_variant"], "squint")
         self.assertEqual(rich["face_intensity"], 0.85)
@@ -57,7 +60,12 @@ class HttpApiTests(unittest.TestCase):
 
         payload = route()
 
-        self.assertEqual(payload, {"status": "ok", "name": "assistant-api"})
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["name"], "assistant-api")
+        self.assertIn("reasoning_provider", payload)
+        self.assertIn("elevenlabs_configured", payload)
+        self.assertIn("elevenlabs_key_fingerprint", payload)
+        self.assertIn("elevenlabs_voice_fingerprint", payload)
 
     def test_session_route_serializes_opening_live_events(self) -> None:
         app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
@@ -120,6 +128,54 @@ class HttpApiTests(unittest.TestCase):
             )
         )
 
+    def test_audio_message_returns_optional_elevenlabs_audio_url(self) -> None:
+        import server.connectors.codex_cloud as codex_cloud
+
+        runtime, connection = runtime_with_elevenlabs_repository()
+        self.addCleanup(connection.close)
+        app = create_fastapi_app(create_app(runtime=runtime))
+        audio_route = route_endpoint(app, "/v1/audio/message")
+        reply_audio_route = route_endpoint(app, "/v1/audio/replies/{audio_id}")
+
+        original_transcribe = codex_cloud.transcribe_audio_bytes
+        codex_cloud.transcribe_audio_bytes = lambda *_args, **_kwargs: "hello Blob"
+        self.addCleanup(lambda: setattr(codex_cloud, "transcribe_audio_bytes", original_transcribe))
+
+        with patched_env("OPENAI_API_KEY", "sk-test"):
+            payload = asyncio.run(audio_route(FakeFormRequest()))
+
+        self.assertEqual(payload["transcript"], "hello Blob")
+        self.assertEqual(payload["speech_audio"]["status"], "ready")
+        self.assertEqual(payload["speech_audio"]["provider"], "elevenlabs")
+        audio_url = payload["speech_audio"]["url"]
+        self.assertTrue(str(audio_url).startswith("/v1/audio/replies/"))
+
+        audio_id = str(audio_url).rsplit("/", 1)[-1]
+        response = reply_audio_route(audio_id)
+        self.assertEqual(response.body, b"mp3-bytes")
+        self.assertEqual(response.media_type, "audio/mpeg")
+
+    def test_text_message_returns_optional_elevenlabs_audio_url(self) -> None:
+        runtime, connection = runtime_with_elevenlabs_repository()
+        self.addCleanup(connection.close)
+        app = create_fastapi_app(create_app(runtime=runtime))
+        message_route = route_endpoint(app, "/v1/message")
+
+        payload = asyncio.run(message_route({"text": "hello Blob"}))
+
+        self.assertEqual(payload["speech_audio"]["status"], "ready")
+        self.assertEqual(payload["speech_audio"]["provider"], "elevenlabs")
+        self.assertTrue(str(payload["speech_audio"]["url"]).startswith("/v1/audio/replies/"))
+
+    def test_text_message_returns_structured_connect_need(self) -> None:
+        runtime = AssistantRuntime()
+        app = create_fastapi_app(create_app(runtime=runtime))
+        message_route = route_endpoint(app, "/v1/message")
+
+        payload = asyncio.run(message_route({"text": "help me connect ChatGPT"}))
+
+        self.assertEqual(payload["needs_connect"], "codex_cloud")
+
 
 class FakeRequest:
     """Minimal stand-in for a Starlette Request for direct endpoint calls."""
@@ -130,6 +186,18 @@ class FakeRequest:
 
     async def json(self) -> dict:
         return self._body
+
+
+class FakeUploadFile:
+    filename = "utterance.m4a"
+
+    async def read(self) -> bytes:
+        return b"audio-bytes"
+
+
+class FakeFormRequest:
+    async def form(self) -> dict[str, object]:
+        return {"audio": FakeUploadFile()}
 
 
 def route_endpoint(app, path):  # type: ignore[no-untyped-def]
@@ -188,6 +256,29 @@ def runtime_with_task_repository() -> tuple[AssistantRuntime, sqlite3.Connection
     )
 
 
+def runtime_with_elevenlabs_repository() -> tuple[AssistantRuntime, sqlite3.Connection]:
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_database(connection)
+
+    UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+    connector_repository = ConnectorRepository(connection)
+
+    registry = ServiceRegistry()
+    registry.register(FakeElevenLabsConnector())
+    connector_repository.seed_from_registry(registry)
+
+    return (
+        AssistantRuntime(
+            service_registry=registry,
+            connector_repository=connector_repository,
+            connector_user_id="user-1",
+        ),
+        connection,
+    )
+
+
 class FakeSearchConnector:
     name = "web_search"
     actions = (
@@ -199,6 +290,48 @@ class FakeSearchConnector:
 
     def run(self, request: ServiceRequest) -> ServiceResult:
         return ServiceResult("ok")
+
+
+class FakeElevenLabsConnector:
+    name = "elevenlabs"
+    actions = (
+        ServiceAction(
+            "synthesize_speech",
+            "Generate speech.",
+        ),
+    )
+
+    def run(self, request: ServiceRequest) -> ServiceResult:
+        return ServiceResult(
+            "ok",
+            data={
+                "audio_bytes": b"mp3-bytes",
+                "mime_type": "audio/mpeg",
+                "model_id": "test-model",
+            },
+        )
+
+
+class patched_env:
+    def __init__(self, key: str, value: str) -> None:
+        self.key = key
+        self.value = value
+        self.previous: str | None = None
+
+    def __enter__(self) -> None:
+        import os
+
+        self.previous = os.environ.get(self.key)
+        os.environ[self.key] = self.value
+
+    def __exit__(self, *args):  # type: ignore[no-untyped-def]
+        import os
+
+        if self.previous is None:
+            os.environ.pop(self.key, None)
+        else:
+            os.environ[self.key] = self.previous
+        return None
 
 
 if __name__ == "__main__":

@@ -188,7 +188,15 @@ def _chat_completion(
 def transcribe_audio_bytes(audio_bytes: bytes, filename: str, api_key: str) -> str:
     """Transcribe audio via OpenAI Whisper. Returns the transcript text."""
     boundary = uuid.uuid4().hex
-    content_type = "audio/webm" if filename.endswith(".webm") else "audio/wav"
+    lowered = filename.lower()
+    if lowered.endswith(".webm"):
+        content_type = "audio/webm"
+    elif lowered.endswith(".m4a") or lowered.endswith(".mp4"):
+        # The mobile app records m4a; Whisper reads the filename extension but
+        # send a matching content type instead of mislabeling it as wav.
+        content_type = "audio/mp4"
+    else:
+        content_type = "audio/wav"
 
     body = (
         f"--{boundary}\r\n"

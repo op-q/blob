@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from .calendar import GoogleCalendarConnector
 from .codex_cloud import CodexCloudConnector
+from .elevenlabs import ElevenLabsConnector
 from .notes import NotesConnector, NotesStore
 from .services import ServiceAction, ServiceConnector, ServiceRequest, ServiceResult
 from .weather import WeatherConnector
@@ -27,6 +28,7 @@ def default_connectors(
 ) -> tuple[ServiceConnector, ...]:
     return (
         CodexCloudConnector(),
+        ElevenLabsConnector(),
         GoogleCalendarConnector(),
         WeatherConnector(),
         StaticConnector(

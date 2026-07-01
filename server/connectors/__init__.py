@@ -2,6 +2,7 @@
 
 from .builtin import StaticConnector, default_connectors
 from .calendar import CalendarEvent, GoogleCalendarConnector
+from .elevenlabs import ElevenLabsConnector
 from .execution import (
     ApprovalRequest,
     ConnectorExecution,
@@ -31,6 +32,7 @@ __all__ = [
     "ConnectorExecutionStatus",
     "ConnectorExecutor",
     "ConnectorPolicyGate",
+    "ElevenLabsConnector",
     "GoogleCalendarConnector",
     "InMemoryNotesStore",
     "NoteRecord",
