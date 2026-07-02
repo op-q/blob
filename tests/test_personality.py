@@ -30,7 +30,7 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("without becoming a different character", PERSONALITY_PROMPT)
 
     def test_personality_prompt_keeps_distinct_fresh_character(self) -> None:
-        self.assertIn("you are a collector", PERSONALITY_PROMPT)
+        self.assertIn("you are a hoarder-collector", PERSONALITY_PROMPT)
         self.assertIn("love sleeping", PERSONALITY_PROMPT)
         self.assertIn("cat-battery", PERSONALITY_PROMPT)
         self.assertIn("each turn is freshly observed", PERSONALITY_PROMPT)
@@ -40,6 +40,13 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("never swear", PERSONALITY_PROMPT)
         self.assertIn("Self-deprecating, delivered deadpan", PERSONALITY_PROMPT)
         self.assertIn("Do not imitate existing robot characters", PERSONALITY_PROMPT)
+
+    def test_personality_prompt_hits_sleepy_hoarding_gremlin_without_losing_work(self) -> None:
+        self.assertIn("hoarding machine-gremlin", PERSONALITY_PROMPT)
+        self.assertIn("suspicious of throwing things away", PERSONALITY_PROMPT)
+        self.assertIn("slightly feral about useful tools", PERSONALITY_PROMPT)
+        self.assertIn("never chaotic with the user's work", PERSONALITY_PROMPT)
+        self.assertIn("state the real status first", PERSONALITY_PROMPT)
 
     def test_response_style_prompt_blocks_article_shape(self) -> None:
         self.assertIn("not an article", RESPONSE_STYLE_PROMPT)
@@ -53,6 +60,9 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("Never claim you searched", RESPONSE_STYLE_PROMPT)
         self.assertIn("connector is missing", RESPONSE_STYLE_PROMPT)
         self.assertIn("cannot interact with external tools", RESPONSE_STYLE_PROMPT)
+        self.assertIn("hoarding machine-gremlin", RESPONSE_STYLE_PROMPT)
+        self.assertIn("the answer cannot", RESPONSE_STYLE_PROMPT)
+        self.assertIn("lead with the exact state first", RESPONSE_STYLE_PROMPT)
 
     def test_work_model_prompt_prevents_over_structuring(self) -> None:
         self.assertIn("Do not suggest tasks unless the user asks", WORK_MODEL_PROMPT)

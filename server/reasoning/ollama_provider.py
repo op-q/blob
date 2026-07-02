@@ -23,6 +23,7 @@ DEFAULT_OLLAMA_TIMEOUT_SECONDS = 120
 # Enough room for two complete short sentences so the line finishes instead of
 # being truncated mid-word; output is trimmed to two sentences downstream.
 DEFAULT_OLLAMA_NUM_PREDICT = 120
+DEFAULT_OLLAMA_CLOUD_NUM_PREDICT = 512
 # Warm temperature + repeat penalty fight the "repeats himself / boring" failure on
 # small local models by discouraging echoing prior turns and prompt examples,
 # without tipping into the run-on incoherence seen at very high temperatures.
@@ -39,6 +40,7 @@ class OllamaProviderError(RuntimeError):
 class OllamaReasoningProvider(ReasoningProvider):
     model: str
     base_url: str = DEFAULT_OLLAMA_BASE_URL
+    api_key: str = ""
     timeout_seconds: int = DEFAULT_OLLAMA_TIMEOUT_SECONDS
     num_predict: int = DEFAULT_OLLAMA_NUM_PREDICT
     temperature: float = DEFAULT_OLLAMA_TEMPERATURE
@@ -47,16 +49,17 @@ class OllamaReasoningProvider(ReasoningProvider):
 
     @classmethod
     def from_environment(cls) -> "OllamaReasoningProvider | None":
-        model = os.environ.get("OLLAMA_MODEL")
+        model = os.environ.get("OLLAMA_MODEL", "").strip()
         if not model:
             return None
 
         return cls(
             model=model,
-            base_url=os.environ.get("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL),
-            num_predict=env_int(
-                "OLLAMA_NUM_PREDICT",
-                DEFAULT_OLLAMA_NUM_PREDICT,
+            base_url=os.environ.get("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL).strip()
+            or DEFAULT_OLLAMA_BASE_URL,
+            api_key=os.environ.get("OLLAMA_API_KEY", "").strip(),
+            num_predict=ollama_num_predict_from_environment(
+                base_url=os.environ.get("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL),
             ),
             temperature=env_float(
                 "OLLAMA_TEMPERATURE",
@@ -74,11 +77,18 @@ class OllamaReasoningProvider(ReasoningProvider):
         return f"ollama:{self.model}"
 
     def generate(self, request_payload: ReasoningRequest) -> ReasoningResponse:
+        if self.requires_cloud_api_key() and not self.api_key:
+            raise OllamaProviderError(
+                "Ollama Cloud direct API requires OLLAMA_API_KEY when "
+                "OLLAMA_BASE_URL=https://ollama.com. Create an Ollama API key, "
+                "or use local Ollama cloud offload with OLLAMA_BASE_URL=http://localhost:11434."
+            )
+
         body = json.dumps(self._build_body(request_payload)).encode("utf-8")
         http_request = request.Request(
             f"{self.base_url.rstrip('/')}/api/chat",
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers=self._headers(),
             method="POST",
         )
 
@@ -87,6 +97,11 @@ class OllamaReasoningProvider(ReasoningProvider):
                 payload = json.loads(response.read().decode("utf-8"))
         except error.HTTPError as exc:
             message = exc.read().decode("utf-8", errors="replace")
+            if exc.code == 401 and self.requires_cloud_api_key():
+                raise OllamaProviderError(
+                    "Ollama Cloud rejected the API key. Check OLLAMA_API_KEY, "
+                    "then restart the Blob server."
+                ) from exc
             raise OllamaProviderError(
                 f"Ollama request failed: {exc.code} {message}"
             ) from exc
@@ -115,7 +130,7 @@ class OllamaReasoningProvider(ReasoningProvider):
                 for message in request_payload.messages
             ],
             "options": {
-                "num_predict": self.num_predict,
+                "num_predict": self.effective_num_predict(),
                 "temperature": self.temperature,
                 "repeat_penalty": self.repeat_penalty,
                 "top_p": self.top_p,
@@ -123,6 +138,20 @@ class OllamaReasoningProvider(ReasoningProvider):
             "stream": False,
             "think": False,
         }
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def requires_cloud_api_key(self) -> bool:
+        return self.base_url.rstrip("/") == "https://ollama.com"
+
+    def effective_num_predict(self) -> int:
+        if self.requires_cloud_api_key():
+            return max(self.num_predict, DEFAULT_OLLAMA_CLOUD_NUM_PREDICT)
+        return self.num_predict
 
 
 def ollama_role(message: ConversationMessage) -> str:
@@ -158,6 +187,13 @@ def env_int(name: str, default: int) -> int:
         return int(value)
     except ValueError:
         return default
+
+
+def ollama_num_predict_from_environment(*, base_url: str) -> int:
+    configured = env_int("OLLAMA_NUM_PREDICT", DEFAULT_OLLAMA_NUM_PREDICT)
+    if base_url.strip().rstrip("/") == "https://ollama.com":
+        return max(configured, DEFAULT_OLLAMA_CLOUD_NUM_PREDICT)
+    return configured
 
 
 def env_float(name: str, default: float) -> float:

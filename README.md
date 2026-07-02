@@ -225,6 +225,9 @@ POST /v1/sessions
 GET  /v1/components
 GET  /v1/task
 GET  /v1/connectors
+POST /v1/message
+POST /v1/audio/message
+GET  /v1/work/{run_id}
 WS   /v1/sessions/{session_id}/stream
 ```
 
@@ -254,6 +257,12 @@ The current task capsule is available at `GET /v1/task`. Temporary
 client-renderable components, including `task.current` when a task exists, are
 available at `GET /v1/components`.
 
+For the two-lane MVP loop, work-shaped chat turns can start a background run.
+The chat route immediately returns Blob's quick acknowledgement plus `work_run`,
+then the client polls `GET /v1/work/{run_id}` for queued/running/succeeded
+events and the final assistant response. The mobile app uses that to let Blob
+speak while the real work continues.
+
 ## Reasoning Setup
 
 The terminal can discuss ideas in two modes:
@@ -270,6 +279,24 @@ back to the deterministic offline provider.
 Inside the terminal, `/status` shows the current face state and active brain.
 `/mode` prints the longer routing summary, including whether memory is durable
 for the local runtime or only in-process.
+
+The terminal renders one Blob reply at a time: pixel face above, latest Blob
+speech/content centered, and the input prompt below. Sent user text is cleared
+from the screen after submit, and the view uses a locked alternate terminal
+screen while Blob runs. While Blob is awake, it can also speak first after quiet
+time; sleeping and knocked-out Blob stay quiet. Tune that with:
+
+```bash
+export ASSISTANT_TERMINAL_IDLE_NUDGE_SECONDS=45
+```
+
+Terminal runs and the HTTP chat routes (`/v1/message`, `/v1/audio/message`,
+`/v1/nudge`) write local JSONL debug transcripts to `logs/chats/`. The folder is
+gitignored. Disable logging with:
+
+```bash
+export ASSISTANT_CHAT_LOG=0
+```
 
 Ollama setup:
 
@@ -290,11 +317,23 @@ CUDA_VISIBLE_DEVICES=-1 OLLAMA_LLM_LIBRARY=cpu \
   ollama serve
 ```
 
-For shorter or slower local responses, tune:
+For local response speed/variety, tune:
 
 ```bash
-export OLLAMA_NUM_PREDICT=56
-export OLLAMA_TEMPERATURE=0.7
+export OLLAMA_NUM_PREDICT=120
+export OLLAMA_TEMPERATURE=0.9
+export OLLAMA_REPEAT_PENALTY=1.3
+export OLLAMA_TOP_P=0.92
+```
+
+Direct Ollama Cloud models such as `gpt-oss:120b` need a larger output budget
+because reasoning models may spend tokens before producing final speech:
+
+```bash
+export OLLAMA_MODEL="gpt-oss:120b"
+export OLLAMA_BASE_URL="https://ollama.com"
+export OLLAMA_API_KEY="..."
+export OLLAMA_NUM_PREDICT=512
 ```
 
 If Ollama runs somewhere else:
