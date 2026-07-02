@@ -29,18 +29,20 @@ Autopilot authority extends only to the owner's explicitly connected
 workspace. Blob must never assume access across users, repos, organizations,
 projects, secrets, or deployments.
 
-Two hats, one rule (clarified by the product owner 2026-07-02):
+Access comes from connectors, not from Blob (clarified by the product owner
+2026-07-02):
 
-- **Product owner (developer hat)**: only the product owner has access to
-  Blob's own source repositories. "Blob builds Blob" — autopilot targeting
-  the Blob codebase — exists only on the owner's instance, because the owner
-  owns the GitHub repo and grants that access explicitly.
-- **Customers (user hat)**: everyone else uses Blob as their personal
-  operator for *their own* work — their repos, projects, notes, calendars,
-  and keys. A customer's Blob never has access to Blob's source code, and
-  product improvements ship only from the owner. Self-improvement for a
-  customer means improving how it serves them (memory, routines, their
-  projects), never modifying the product.
+- There is **no built-in "product owner mode"**. Every user gains capability
+  the same way: by connecting their own services (GitHub, Codex, and so on).
+  Whatever those credentials can reach is what that user's Blob can reach —
+  the connected service's own permissions are the access control.
+- The owner "building Blob with Blob" is just this general model applied to
+  one user whose connected GitHub happens to include Blob's own repo. It is
+  not a special code path, flag, or privilege inside Blob.
+- A customer's Blob cannot touch Blob's source for the same ordinary reason:
+  their credentials have no access to it. Product improvements ship only
+  from whoever holds repo access — outside Blob, that is just GitHub
+  permissions working as normal.
 
 ## Operating Model
 
