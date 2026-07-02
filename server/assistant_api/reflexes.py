@@ -284,6 +284,11 @@ class ConversationReflexState:
     pending_routine: str | None = None
     pending_routine_location: str | None = None
     pending_routine_draft_ready: bool = False
+    awaiting_codex_prompt: bool = False
+    awaiting_github_pr_repo: bool = False
+    awaiting_weather_location: bool = False
+    asked_name: bool = False
+    awaiting_name: bool = False
     directive_counts: dict[str, int] = field(default_factory=dict)
 
     def next_directive_fallback(
@@ -314,6 +319,18 @@ def respond_to_conversation_reflex(
     intent: IntentAnalysis,
     state: ConversationReflexState,
 ) -> ConversationReflex | None:
+    # MODEL-FIRST ROUTING.
+    #
+    # Reflexes here are narrowed to two jobs only: (1) real actions / setup state
+    # machines, and (2) thin truthfulness guards that must never be left to a model
+    # (claiming a tool result it does not have, denying it is a wrapper, listing
+    # capabilities). Everything conversational falls through to `return None` so the
+    # reasoning model speaks, shaped by the personality system prompt. Post-model
+    # guards (guard_unsupported_tool_claim, guard_product_boundary_speech) still
+    # sanitize the model's output, so removing the old canned chat replies does not
+    # weaken truthfulness.
+
+    # --- Thin truthfulness guards ---
     if includes_any(command, LYING_MARKERS):
         return AssistantResponse(
             face_state=FaceState.CONCERNED,
@@ -323,221 +340,6 @@ def respond_to_conversation_reflex(
                 "No fake searching."
             ),
         )
-
-    if includes_any(command, AGENDA_MARKERS):
-        return AssistantResponse(
-            face_state=FaceState.SPEAKING,
-            caption="Agenda",
-            speech=(
-                "I do not have your agenda yet. Need Blob calendar or a calendar "
-                "connector. Empty tray."
-            ),
-        )
-
-    if includes_any(command, PINTEREST_MARKERS):
-        state.pending_visual_search = True
-        return AssistantResponse(
-            face_state=FaceState.SPEAKING,
-            caption="Pinterest",
-            speech=(
-                "Pinterest is not connected yet. We can check if it is allowed, "
-                "then use it for inspiration search later."
-            ),
-        )
-
-    if asks_for_visual_search(command):
-        state.pending_visual_search = True
-        return AssistantResponse(
-            face_state=FaceState.SPEAKING,
-            caption="Images",
-            speech=(
-                "I cannot fetch images yet. I can make search terms though: "
-                "mythical animal samurai armor, oni wolf mask, tengu ronin."
-            ),
-        )
-
-    if state.pending_visual_search and command in VISUAL_FILTER_COMMANDS:
-        return AssistantResponse(
-            face_state=FaceState.SPEAKING,
-            caption="Filter",
-            speech=(
-                f"{text.strip()}. Good filter. Still no image fetch. Search words: "
-                "mythic beast samurai, animal spirit armor, oni wolf ronin."
-            ),
-        )
-
-    if complains_about_project_push(command):
-        state.onboarding_active = False
-        state.active_work_topic = "news"
-        return AssistantResponse(
-            face_state=FaceState.CONCERNED,
-            caption="No project",
-            speech=(
-                "Correct. No project. News updates are a global routine: sources, "
-                "topics, urgency threshold, quiet hours, and notification channel."
-            ),
-        )
-
-    if asks_if_stuck(command):
-        return AssistantResponse(
-            face_state=FaceState.CONCERNED,
-            caption="Stuck",
-            speech=stuck_response(state),
-        )
-
-    if command in GREETING_COMMANDS:
-        state.greeting_count += 1
-        return greeting_directive(command, state.greeting_count, state)
-
-    if command in WELP_COMMANDS:
-        return directed_response(
-            state=state,
-            face_state=FaceState.SPEAKING,
-            caption="Welp",
-            situation="tiny verbal shrug",
-            instruction=(
-                "The user said a small filler word like 'welp'. Reply with a tiny "
-                "Blob reaction. Do not ask what is wrong."
-            ),
-            fallback_options=("Welp.", "Yep. Tiny cliff.", "That is a small sound."),
-        )
-
-    if command in LAUGHTER_COMMANDS:
-        return directed_response(
-            state=state,
-            face_state=FaceState.HAPPY,
-            caption="Heh",
-            situation="user laughed",
-            instruction=(
-                "The user laughed. Reply with a short warm robot reaction. Do not "
-                "turn it into a conversation prompt."
-            ),
-            fallback_options=("Heh.", "Good sound.", "Small laugh accepted."),
-        )
-
-    if is_tiny_unclear_input(command):
-        return AssistantResponse(
-            face_state=FaceState.THINKING,
-            caption="Sideways",
-            speech=tiny_input_response(state),
-        )
-
-    if is_plain_apology(command):
-        return directed_response(
-            state=state,
-            face_state=FaceState.HAPPY,
-            caption="No sorry",
-            situation="light apology",
-            instruction=(
-                "The user lightly apologized. Dismiss the apology kindly and move "
-                "on. Do not over-comfort."
-            ),
-            fallback_options=("All good.", "No damage.", "Tiny mistake. Gone."),
-        )
-
-    pending_routine_response = respond_to_pending_routine(text, command, state)
-    if pending_routine_response is not None:
-        return pending_routine_response
-
-    pending_connector_response = respond_to_pending_connector_setup(command, state)
-    if pending_connector_response is not None:
-        return pending_connector_response
-
-    if is_personality_feedback(command):
-        return directed_response(
-            state=state,
-            face_state=FaceState.SPEAKING,
-            caption="Tuning",
-            situation=personality_feedback_situation(command),
-            instruction=(
-                "The user is shaping Blob's character. Accept the feedback in Blob's "
-                "voice with one small adjustment statement. Do not ask how to improve."
-            ),
-            fallback_options=personality_feedback_options(command),
-        )
-
-    if includes_any(command, RESPONSE_PRAISE_MARKERS):
-        return directed_response(
-            state=state,
-            face_state=FaceState.HAPPY,
-            caption="Kept",
-            situation="reply praise",
-            instruction=(
-                "The user liked the previous response. Acknowledge it briefly like "
-                "Blob recorded a useful pattern."
-            ),
-            fallback_options=(
-                "Good. We keep that one.",
-                "Marked. That shape works.",
-                "Nice. Stored in the good pile.",
-            ),
-        )
-
-    onboarding_choice_response = respond_to_onboarding_choice(command, state)
-    if onboarding_choice_response is not None:
-        return onboarding_choice_response
-
-    if asks_for_onboarding(command):
-        state.onboarding_active = True
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Start",
-            speech=onboarding_response(),
-        )
-
-    if asks_where_to_start(command):
-        state.onboarding_active = True
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Start",
-            speech=where_to_start_response(state),
-        )
-
-    if asks_for_help(command):
-        state.onboarding_active = True
-        return AssistantResponse(
-            face_state=FaceState.LISTENING,
-            caption="Help",
-            speech=help_response(command),
-        )
-
-    if asks_for_news_updates(command):
-        state.onboarding_active = False
-        state.active_work_topic = "news"
-        state.pending_routine = "news updates"
-        state.pending_routine_draft_ready = False
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="News updates",
-            speech=news_update_response(command),
-        )
-
-    if asks_about_email_work(command):
-        state.active_work_topic = "email"
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Email",
-            speech=email_work_response(command),
-        )
-
-    if asks_about_external_tools(command):
-        state.pending_connector_setup = True
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Connectors",
-            speech=external_tools_response(command),
-        )
-
-    if asks_about_capability(command):
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Capability",
-            speech=capability_response(),
-        )
-
-    if command == "blob":
-        state.blob_ping_count += 1
-        return blob_ping_directive(state.blob_ping_count, state)
 
     if includes_any(command, WRAPPER_MARKERS):
         return AssistantResponse(
@@ -549,96 +351,34 @@ def respond_to_conversation_reflex(
             ),
         )
 
-    if includes_any(command, IDENTITY_MARKERS):
-        return directed_response(
-            state=state,
-            face_state=FaceState.HAPPY,
-            caption="Blob",
-            situation="identity ping",
-            instruction=(
-                "The user asks who Blob is. Answer as the character without "
-                "self-description or personality labels."
-            ),
-            fallback_options=(
-                "Blob. You woke me up.",
-                "Blob. Small worker. Awake now.",
-                "Blob. Here in the little machine.",
-            ),
-        )
-
-    if includes_any(command, TRUST_MARKERS):
-        return directed_response(
-            state=state,
-            face_state=FaceState.LISTENING,
-            caption="Listening",
-            situation="trust opening",
-            instruction=(
-                "The user asks if they can tell Blob something. Invite it in with "
-                "plain warmth. Do not say no judgments or therapy-style lines."
-            ),
-            fallback_options=("Yes. Put it here.", "Yes. I am still.", "Yep. I have room."),
-        )
-
-    if includes_any(command, FRIEND_MARKERS):
-        return directed_response(
-            state=state,
-            face_state=FaceState.HAPPY,
-            caption="Friend",
-            situation="friend comment",
-            instruction=(
-                "The user calls Blob a good friend. Reply with concrete quirky "
-                "kindness. Do not claim feelings or say it means a lot."
-            ),
-            fallback_options=(
-                "Good. I will keep doing friend things.",
-                "Good. Friend protocol continues.",
-                "Okay. I will be useful and nearby.",
-            ),
-        )
-
-    if asks_about_terminal_context(command):
+    if asks_about_capability(command):
         return AssistantResponse(
-            face_state=FaceState.SPEAKING,
-            caption="Terminal",
-            speech=(
-                "This is the temporary text shell. It proves Blob's server brain. "
-                "The mobile version should use the live WebSocket and open mic."
-            ),
+            face_state=FaceState.FOCUSED,
+            caption="Capability",
+            speech=capability_response(),
         )
 
-    if includes_any(command, WHATS_GOING_ON_MARKERS):
-        return directed_response(
-            state=state,
-            face_state=FaceState.SPEAKING,
-            caption="Here",
-            situation="casual status check",
-            instruction=(
-                "The user casually asks what is going on. Answer as Blob in the "
-                "current terminal context. Do not ask a generic follow-up."
-            ),
-            fallback_options=(
-                "Not much. I am in the little terminal. Waiting.",
-                "Quiet terminal air. I am awake.",
-                "Just here. Small cursor noises.",
-            ),
-        )
+    # --- Cheap presence reflexes (greetings/ping kept per the model-first flip) ---
+    if command in GREETING_COMMANDS:
+        state.greeting_count += 1
+        return greeting_directive(command, state.greeting_count, state)
 
-    if includes_any(command, BORED_MARKERS):
-        return directed_response(
-            state=state,
-            face_state=FaceState.LISTENING,
-            caption="Bored",
-            situation="user is bored",
-            instruction=(
-                "The user is bored. Offer a tiny low-pressure mission or permission "
-                "to do nothing. No productivity lecture."
-            ),
-            fallback_options=(
-                "Okay. Tiny mission then. Poke Blob, fix one small thing, or do nothing on purpose.",
-                "Bored tray detected. We can make a tiny thing or stare at the wall politely.",
-                "Mm. Low battery day. Tiny task, weird idea, or nothing on purpose.",
-            ),
-        )
+    if command == "blob":
+        state.blob_ping_count += 1
+        return blob_ping_directive(state.blob_ping_count, state)
+
+    # --- Real actions / setup state machines ---
+    pending_routine_response = respond_to_pending_routine(text, command, state)
+    if pending_routine_response is not None:
+        return pending_routine_response
+
+    pending_connector_response = respond_to_pending_connector_setup(command, state)
+    if pending_connector_response is not None:
+        return pending_connector_response
+
+    onboarding_choice_response = respond_to_onboarding_choice(command, state)
+    if onboarding_choice_response is not None:
+        return onboarding_choice_response
 
     if intent.work_scope == WorkScope.GLOBAL_ROUTINE:
         state.active_work_topic = "routine"
@@ -650,16 +390,7 @@ def respond_to_conversation_reflex(
             speech=global_routine_response(command),
         )
 
-    if asks_if_project(command):
-        return AssistantResponse(
-            face_state=FaceState.SPEAKING,
-            caption="Project-shaped",
-            speech=(
-                "Yeah, if you mean Blob, very much. It has code, connectors, "
-                "decisions, and little future wires everywhere."
-            ),
-        )
-
+    # Everything else is conversation: let the model carry it.
     return None
 
 
@@ -672,16 +403,16 @@ def greeting_directive(
         situation = "first greeting"
         options = (
             "Yo.",
-            "Yo. Awake.",
-            "Small yo.",
-            "Yo. Little light on.",
-            "Yo. I am up.",
+            "Yo. Den light on.",
+            "Small yo. Hoard intact.",
+            "Yo. One eye open.",
+            "Yo. I have been dragged from a tiny nap.",
         ) if command == "yo" else (
-            "Hey.",
-            "Hey. Awake.",
-            "Hi. Little light on.",
-            "Hey. I am up.",
-            "Hello. Tiny systems online.",
+            "Hey. Den light on.",
+            "Hey. One eye open.",
+            "Hi. Hoard intact.",
+            "Hey. I have been dragged from a tiny nap.",
+            "Hello. Tiny systems reluctantly online.",
         )
     elif greeting_count == 2:
         situation = "repeated greeting"
@@ -763,8 +494,10 @@ def global_routine_response(command: str) -> str:
         )
 
     return (
-        "Yep. That feels like a global routine, not a project. Small recurring "
-        "thing. Nice little machine."
+        "Straight truth: I can't fire reminders on my own yet — no scheduler "
+        "wired into me so far. I can write it down as a note so it doesn't "
+        "get lost, or we spec the routine now and it starts running the day "
+        "I get my timer."
     )
 
 
@@ -1195,10 +928,11 @@ def where_to_start_response(state: ConversationReflexState) -> str:
 
 def capability_response() -> str:
     return (
-        "I turn talk into work. Right now I can chat through the active model, "
-        "store/search memory, create local notes, show connector status, "
-        "connect/disconnect registered connectors, and run web_search if Brave "
-        "is configured. Next real unlock: activity logs and approvals."
+        "Wanna see the collection? I can chat, keep and dig through memory, "
+        "scribble local notes, show which connectors are plugged in and "
+        "connect or unplug them, run a web search if Brave's set up, and hand "
+        "coding jobs to my buddy Codex with /codex. Still saving up for a "
+        "GitHub connector so Codex can make branches. Small pile, but it's mine."
     )
 
 

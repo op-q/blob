@@ -17,20 +17,25 @@ if TYPE_CHECKING:
 
 class FaceState(StrEnum):
     SLEEPING = "sleeping"
-    KNOCKED_OUT = "knocked_out"
     WAKING = "waking"
+    KNOCKED_OUT = "knocked_out"
     IDLE = "idle"
     LISTENING = "listening"
     THINKING = "thinking"
     SPEAKING = "speaking"
+    FOCUSED = "focused"
+    WORKING = "working"
+    WAITING_FOR_APPROVAL = "waiting_for_approval"
     HAPPY = "happy"
     CONFUSED = "confused"
     CONCERNED = "concerned"
-    FOCUSED = "focused"
-    WAITING_FOR_APPROVAL = "waiting_for_approval"
-    WORKING = "working"
-    ERROR = "error"
     DONE = "done"
+    ERROR = "error"
+
+
+FACE_STATE_NUMBERS: dict[FaceState, int] = {
+    state: index for index, state in enumerate(FaceState)
+}
 
 
 @dataclass(frozen=True)
@@ -38,8 +43,20 @@ class AssistantResponse:
     face_state: FaceState
     caption: str
     speech: str
+    # `speech` is always Blob's voice (personality only). `content` is the
+    # structured data shown alongside it — lists, results, tables — and must stay
+    # voice-free. Keeping them separate stops data from drowning the personality
+    # and stops the model from garbling data it should never have written.
+    content: str | None = None
     user_id: str | None = None
     session_id: str | None = None
+    needs_connect: str | None = None
+    current_project: str | None = None
+    response_source: str | None = None
+    energy: float | None = None
+    prop: int | None = None
+    face_variant: str | None = None
+    face_intensity: float | None = None
 
 
 @dataclass(frozen=True)
@@ -87,7 +104,7 @@ class AssistantSession:
                     AssistantResponse(
                         face_state=FaceState.WAKING,
                         caption="Waking",
-                        speech="I am awake.",
+                        speech="Back. Still a little offended, but back.",
                     )
                 )
 
@@ -95,7 +112,7 @@ class AssistantSession:
                 AssistantResponse(
                     face_state=FaceState.KNOCKED_OUT,
                     caption="Knocked out",
-                    speech='Quiet pause. Type "blob" to wake me.',
+                    speech='Out cold. Say "blob" when you want me back.',
                 )
             )
 
@@ -109,7 +126,7 @@ class AssistantSession:
                 AssistantResponse(
                     face_state=FaceState.KNOCKED_OUT,
                     caption="Knocked out",
-                    speech="Knocked out. I am quiet, but I did not clear the context.",
+                    speech="Wow, lights out mid-thought. Thanks for that. Nothing's cleared, for the record.",
                 )
             )
 
@@ -207,6 +224,12 @@ class AssistantSession:
                 ),
             )
         )
+
+    def idle_nudge_response(self) -> AssistantResponse | None:
+        if not self.awake or self.knocked_out or self.runtime is None:
+            return None
+
+        return self._remember(self.runtime.respond_to_idle_nudge())
 
     def _respond_while_sleeping(self, command: str) -> AssistantResponse:
         if is_wake_command(command):

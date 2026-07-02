@@ -20,13 +20,23 @@ export function CodeInput({
   const refs = useRef<Array<TextInput | null>>([]);
 
   const updateFrom = (index: number, rawValue: string) => {
-    const numbers = rawValue.replace(/\D/g, "");
+    let numbers = rawValue.replace(/\D/g, "");
 
     if (!numbers) {
       const next = [...digits];
       next[index] = "";
       onChangeDigits(next);
       return;
+    }
+
+    if (numbers.length >= OTP_LENGTH) {
+      onChangeDigits(numbers.slice(0, OTP_LENGTH).split(""));
+      refs.current[OTP_LENGTH - 1]?.focus();
+      return;
+    }
+
+    if (numbers.length > 1 && digits[index] && numbers.startsWith(digits[index])) {
+      numbers = numbers.slice(-1);
     }
 
     const next = [...digits];
@@ -43,7 +53,14 @@ export function CodeInput({
   };
 
   const handleBackspace = (index: number) => {
-    if (digits[index] || index === 0) return;
+    if (digits[index]) {
+      const next = [...digits];
+      next[index] = "";
+      onChangeDigits(next);
+      return;
+    }
+
+    if (index === 0) return;
 
     const next = [...digits];
     next[index - 1] = "";
@@ -64,7 +81,7 @@ export function CodeInput({
             editable={!disabled}
             inputMode="numeric"
             keyboardType="number-pad"
-            maxLength={index === 0 ? OTP_LENGTH : 1}
+            maxLength={OTP_LENGTH}
             onChangeText={(value) => updateFrom(index, value)}
             onKeyPress={({ nativeEvent }) => {
               if (nativeEvent.key === "Backspace") handleBackspace(index);
@@ -74,6 +91,7 @@ export function CodeInput({
               refs.current[index] = node;
             }}
             returnKeyType="done"
+            selectTextOnFocus
             style={styles.input}
             textContentType={index === 0 ? "oneTimeCode" : "none"}
             value={digit}

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .background_work import BackgroundWorkManager
 from .live import LiveSessionManager
 from .runtime import AssistantRuntime
 
@@ -12,6 +13,7 @@ class ApiApplication:
     name: str
     runtime: AssistantRuntime
     live_sessions: LiveSessionManager
+    work_runs: BackgroundWorkManager
 
 
 def create_app(
@@ -37,4 +39,5 @@ def create_app(
         name="assistant-api",
         runtime=runtime,
         live_sessions=LiveSessionManager(runtime_factory=runtime_factory),
+        work_runs=BackgroundWorkManager(),
     )

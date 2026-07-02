@@ -5,12 +5,38 @@ from server.assistant_api.personality import VoiceProfile
 from server.assistant_api.session import (
     AssistantResponse,
     AssistantSession,
+    FACE_STATE_NUMBERS,
     FaceState,
     parse_terminal_message,
 )
 
 
 class AssistantSessionTests(unittest.TestCase):
+    def test_face_state_numbers_match_rive_contract_order(self) -> None:
+        expected_order = [
+            FaceState.SLEEPING,
+            FaceState.WAKING,
+            FaceState.KNOCKED_OUT,
+            FaceState.IDLE,
+            FaceState.LISTENING,
+            FaceState.THINKING,
+            FaceState.SPEAKING,
+            FaceState.FOCUSED,
+            FaceState.WORKING,
+            FaceState.WAITING_FOR_APPROVAL,
+            FaceState.HAPPY,
+            FaceState.CONFUSED,
+            FaceState.CONCERNED,
+            FaceState.DONE,
+            FaceState.ERROR,
+        ]
+
+        self.assertEqual(list(FaceState), expected_order)
+        self.assertEqual(
+            FACE_STATE_NUMBERS,
+            {state: number for number, state in enumerate(expected_order)},
+        )
+
     def test_assistant_starts_sleeping(self) -> None:
         session = AssistantSession()
 
@@ -103,9 +129,9 @@ class AssistantSessionTests(unittest.TestCase):
         self.assertFalse(session.knocked_out)
         self.assertTrue(session.awake)
         self.assertEqual(knocked_out.face_state, FaceState.KNOCKED_OUT)
-        self.assertIn("did not clear the context", knocked_out.speech)
+        self.assertIn("Nothing's cleared", knocked_out.speech)
         self.assertEqual(ignored.face_state, FaceState.KNOCKED_OUT)
-        self.assertIn("Quiet pause", ignored.speech)
+        self.assertIn("Out cold", ignored.speech)
         self.assertEqual(waking.face_state, FaceState.WAKING)
 
     def test_knockout_accepts_common_typo(self) -> None:

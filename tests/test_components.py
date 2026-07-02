@@ -14,7 +14,7 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(component.kind, ComponentKind.CONNECTOR)
         self.assertEqual(component.fields["service"], "github")
         self.assertEqual(component.fields["action_count"], "2")
-        self.assertEqual(component.actions[0].name, "list_issues")
+        self.assertEqual(component.actions[0].name, "read_repo")
         self.assertTrue(component.actions[1].requires_approval)
 
 

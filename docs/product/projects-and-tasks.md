@@ -71,6 +71,11 @@ Blob should create or suggest queued tasks only when the user asks for task
 capture or when the user is explicitly planning work. It can still make a small
 next-step statement in normal conversation without creating a task.
 
+The first implementation form is a task capsule: one compact current-objective
+record with objective, scope, status, next action, blocker, budget, and recent
+run log. This is the local prototype substrate for Blob continuing work without
+asking the user to rebuild context after every small step.
+
 ## Scheduled Tasks
 
 A scheduled task is time-based or recurring.

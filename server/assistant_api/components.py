@@ -8,6 +8,7 @@ from server.connectors.services import ServiceAction, ServiceConnector, ServiceR
 
 class ComponentKind(StrEnum):
     CONNECTOR = "connector"
+    TASK = "task"
 
 
 @dataclass(frozen=True)

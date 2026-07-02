@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  createAudioPlayer,
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
+  type AudioPlayer,
   useAudioRecorder,
   useAudioRecorderState
 } from "expo-audio";
 import * as Speech from "expo-speech";
+
+import type { BlobSpeechAudio } from "../assistant/blobApi";
 
 type VoicePermission = "unknown" | "granted" | "denied";
 type BlobVoiceMode = "sleeping" | "knocked_out" | "listening" | "processing" | "speaking";
@@ -19,9 +23,15 @@ type UseBlobVoiceParams = {
   onSleeping?: () => void;
   onSpeaking?: () => void;
   onSpeechCaptured?: () => void;
+  // Handed the recorded audio file when an utterance finishes. When present, the
+  // caller owns the turn (transcribe -> respond -> speak) and is responsible for
+  // resuming listening via `startListening`.
+  onUtterance?: (audioUri: string) => void;
 };
 
 type SpeakAssistantOptions = {
+  allowDeviceFallback?: boolean;
+  audio?: BlobSpeechAudio | null;
   onEnd?: () => void;
   onStart?: () => void;
 };
@@ -32,6 +42,7 @@ const SILENCE_AFTER_SPEECH_MS = 850;
 const PROCESSING_PAUSE_MS = 450;
 const MIN_METERING = -68;
 const MAX_METERING = -24;
+const MAX_GENERATED_SPEECH_MS = 180000;
 
 export function useBlobVoice({
   enabled,
@@ -40,7 +51,8 @@ export function useBlobVoice({
   onProcessing,
   onSleeping,
   onSpeaking,
-  onSpeechCaptured
+  onSpeechCaptured,
+  onUtterance
 }: UseBlobVoiceParams) {
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
@@ -54,6 +66,9 @@ export function useBlobVoice({
   const isHandlingUtteranceRef = useRef(false);
   const wantsAwakeRef = useRef(false);
   const processingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechPlayerRef = useRef<AudioPlayer | null>(null);
+  const speechPlayerSubscriptionRef = useRef<{ remove: () => void } | null>(null);
+  const speechPlayerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const requestMicrophone = useCallback(async () => {
     const status = await requestRecordingPermissionsAsync();
@@ -87,6 +102,39 @@ export function useBlobVoice({
     processingTimerRef.current = null;
   }, []);
 
+  const clearGeneratedSpeech = useCallback(() => {
+    if (speechPlayerSubscriptionRef.current) {
+      speechPlayerSubscriptionRef.current.remove();
+      speechPlayerSubscriptionRef.current = null;
+    }
+
+    if (speechPlayerTimerRef.current) {
+      clearTimeout(speechPlayerTimerRef.current);
+      speechPlayerTimerRef.current = null;
+    }
+
+    const player = speechPlayerRef.current;
+    speechPlayerRef.current = null;
+    if (player) {
+      try {
+        player.pause();
+      } catch {
+        // Playback cleanup is best-effort.
+      }
+
+      try {
+        player.remove();
+      } catch {
+        // Playback cleanup is best-effort.
+      }
+    }
+  }, []);
+
+  const stopAssistantSpeech = useCallback(() => {
+    clearGeneratedSpeech();
+    Speech.stop();
+  }, [clearGeneratedSpeech]);
+
   const stopRecorder = useCallback(async () => {
     if (!isRecorderRecording()) {
       return;
@@ -95,17 +143,7 @@ export function useBlobVoice({
     await recorder.stop().catch(() => undefined);
   }, [isRecorderRecording, recorder]);
 
-  useEffect(() => {
-    if (!enabled || permission !== "unknown") {
-      return;
-    }
-
-    requestMicrophone().catch(() => {
-      setPermission("denied");
-    });
-  }, [enabled, permission, requestMicrophone]);
-
-  const speakAssistant = useCallback(
+  const speakWithDeviceVoice = useCallback(
     (text: string, options: SpeakAssistantOptions = {}) => {
       const speech = text.trim();
       if (!speech) {
@@ -122,7 +160,7 @@ export function useBlobVoice({
         options.onEnd?.();
       };
 
-      Speech.stop();
+      stopAssistantSpeech();
       setMode("speaking");
       onSpeaking?.();
       options.onStart?.();
@@ -135,7 +173,92 @@ export function useBlobVoice({
         onStopped: finish
       });
     },
-    [onSpeaking]
+    [onSpeaking, stopAssistantSpeech]
+  );
+
+  const speakWithGeneratedAudio = useCallback(
+    async (
+      audio: BlobSpeechAudio,
+      fallbackText: string,
+      options: SpeakAssistantOptions = {}
+    ) => {
+      let didFinish = false;
+      const finish = () => {
+        if (didFinish) {
+          return;
+        }
+
+        didFinish = true;
+        clearGeneratedSpeech();
+        options.onEnd?.();
+      };
+
+      try {
+        stopAssistantSpeech();
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true
+        });
+
+        const player = createAudioPlayer(
+          { uri: audio.uri },
+          { keepAudioSessionActive: true, updateInterval: 120 }
+        );
+        speechPlayerRef.current = player;
+        speechPlayerSubscriptionRef.current = player.addListener(
+          "playbackStatusUpdate",
+          (status) => {
+            if (status.didJustFinish) {
+              finish();
+            }
+          }
+        );
+        speechPlayerTimerRef.current = setTimeout(finish, MAX_GENERATED_SPEECH_MS);
+
+        player.play();
+        setMode("speaking");
+        onSpeaking?.();
+        options.onStart?.();
+      } catch {
+        clearGeneratedSpeech();
+        if (options.allowDeviceFallback ?? true) {
+          speakWithDeviceVoice(fallbackText, options);
+          return;
+        }
+
+        finish();
+      }
+    },
+    [clearGeneratedSpeech, onSpeaking, speakWithDeviceVoice, stopAssistantSpeech]
+  );
+
+  const speakAssistant = useCallback(
+    (text: string, options: SpeakAssistantOptions = {}) => {
+      const speech = text.trim();
+      if (!speech) {
+        return;
+      }
+
+      if (options.audio) {
+        speakWithGeneratedAudio(options.audio, speech, options).catch(() => {
+          if (options.allowDeviceFallback ?? true) {
+            speakWithDeviceVoice(speech, options);
+            return;
+          }
+
+          options.onEnd?.();
+        });
+        return;
+      }
+
+      if (options.allowDeviceFallback === false) {
+        options.onEnd?.();
+        return;
+      }
+
+      speakWithDeviceVoice(speech, options);
+    },
+    [speakWithDeviceVoice, speakWithGeneratedAudio]
   );
 
   const speak = useCallback(
@@ -162,7 +285,7 @@ export function useBlobVoice({
       return false;
     }
 
-    Speech.stop();
+    stopAssistantSpeech();
 
     if (isRecorderRecording()) {
       setMode("listening");
@@ -195,26 +318,27 @@ export function useBlobVoice({
     recorder,
     isRecorderRecording,
     requestMicrophone,
-    speak
+    speak,
+    stopAssistantSpeech
   ]);
 
   const sleep = useCallback(async () => {
     wantsAwakeRef.current = false;
     clearProcessingTimer();
-    Speech.stop();
+    stopAssistantSpeech();
     await stopRecorder();
     setMode("sleeping");
     onSleeping?.();
-  }, [clearProcessingTimer, onSleeping, stopRecorder]);
+  }, [clearProcessingTimer, onSleeping, stopAssistantSpeech, stopRecorder]);
 
   const knockOut = useCallback(async () => {
     wantsAwakeRef.current = false;
     clearProcessingTimer();
-    Speech.stop();
+    stopAssistantSpeech();
     await stopRecorder();
     setMode("knocked_out");
     onKnockedOut?.();
-  }, [clearProcessingTimer, onKnockedOut, stopRecorder]);
+  }, [clearProcessingTimer, onKnockedOut, stopAssistantSpeech, stopRecorder]);
 
   const handleUtterance = useCallback(async () => {
     if (isHandlingUtteranceRef.current || !isRecorderRecording()) {
@@ -226,6 +350,16 @@ export function useBlobVoice({
     onProcessing?.();
     onSpeechCaptured?.();
     await stopRecorder();
+
+    if (onUtterance) {
+      const audioUri = recorder.uri;
+      if (audioUri) {
+        // The caller drives the rest of the turn and resumes listening (which
+        // resets isHandlingUtteranceRef). Do not auto-restart on a timer here.
+        onUtterance(audioUri);
+        return;
+      }
+    }
 
     processingTimerRef.current = setTimeout(() => {
       isHandlingUtteranceRef.current = false;
@@ -247,6 +381,8 @@ export function useBlobVoice({
     onKnockedOut,
     onProcessing,
     onSpeechCaptured,
+    onUtterance,
+    recorder,
     startListening,
     stopRecorder
   ]);
@@ -300,10 +436,10 @@ export function useBlobVoice({
     return () => {
       wantsAwakeRef.current = false;
       clearProcessingTimer();
-      Speech.stop();
+      stopAssistantSpeech();
       stopRecorder().catch(() => undefined);
     };
-  }, [clearProcessingTimer, stopRecorder]);
+  }, [clearProcessingTimer, stopAssistantSpeech, stopRecorder]);
 
   const activity = mode === "listening"
     ? meteringToActivity(recorderState.metering)

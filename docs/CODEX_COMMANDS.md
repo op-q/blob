@@ -47,17 +47,31 @@ Initializes the local SQLite database.
 
 ## DB Push
 
+Direct database URL path, minimum env:
+
+```bash
+set -a
+. ./.env.supabase
+set +a
+npx --yes supabase db push --db-url "$DATABASE_URL" --dry-run
+npx --yes supabase db push --db-url "$DATABASE_URL"
+```
+
+Linked project path:
+
 ```bash
 cp .env.supabase.example .env.supabase
 set -a
 . ./.env.supabase
 set +a
-supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
-supabase db push
+npx --yes supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+npx --yes supabase db push
 ```
 
 Create `.env.supabase` in the repository root and keep it uncommitted. Only run
 after `python3 -m server.assistant_api.doctor` reports Supabase push readiness.
+If using `supabase login` instead of `SUPABASE_ACCESS_TOKEN`, the minimum linked
+env is `SUPABASE_PROJECT_REF` and `SUPABASE_DB_PASSWORD`.
 
 ## API Run
 
@@ -152,3 +166,29 @@ pnpm --dir apps/web build
 ```
 
 Builds the Next.js web SPA.
+
+## Desktop Typecheck
+
+```bash
+npm run desktop:typecheck
+```
+
+Runs the Electron/Vite desktop TypeScript checks.
+
+## Desktop Build
+
+```bash
+npm run desktop:build
+```
+
+Builds the desktop Electron main/preload files and Vite renderer.
+
+## Desktop Source Install
+
+```bash
+scripts/install-desktop.sh --from-source
+```
+
+Prototype installer flow from a checked-out repository. The future public shape
+is `curl -fsSL https://<blob-site>/install.sh | sh` once signed release
+artifacts exist.

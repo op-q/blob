@@ -3,15 +3,46 @@
 This file is the durable context for coding agents working in this repo. Read it
 before making changes, then use the linked docs for deeper product context.
 
+## Branch Workflow (read first)
+
+Always work on the `dev` branch. Do not create feature, worktree, or throwaway
+branches — only `main` and `dev` should ever exist locally. Keep work local and
+never push to origin unless explicitly asked. If a background agent is forced to
+stage edits in a temporary worktree, it must fast-forward the result onto `dev`
+and delete that branch immediately so nothing else lingers.
+
 ## Product Thesis
 
 This is a server-first assistant operator prototype named Blob.
+
+Before the architecture: the point is the experience. To the user, Blob should
+feel like a fun, distinct character they just talk to, not a tool they
+operate. The promise is one companion that can juggle a lot of tools and
+threads of work at once while the user only ever has one conversation. See
+`docs/product/companion-thesis.md` for the product thesis and
+`docs/personality/blob.md` for the character. Everything below is the
+mechanism that protects that feeling; it is not the point on its own.
 
 The product is not a wrapper around an AI agent. The server is the assistant
 operator: it owns state, identity, wake/sleep behavior, face-state transitions,
 conversation policy, approvals, connectors, execution, activity, audit trails,
 and future memory. A hosted or local model is only a replaceable reasoning
 adapter behind server policy.
+
+Blob is the only normal writer to Blob-owned product state. Users should not
+manage projects, tasks, memory, routines, notes, or connector scope through CRUD
+screens or manual database-style forms. The user talks to Blob; Blob interprets,
+asks for missing intent, reads/writes its own database through server-owned
+repositories, and reports what changed. The narrow exception is credential,
+auth, billing, and approval moments where the user must provide a key, sign in,
+or explicitly grant permission through a safe UI.
+
+The core feel is "infinite pile, tiny interface." Blob can hold millions of
+notes, many connectors, projects, routines, memories, and background threads,
+but the user should experience the easiest interface in the world: one
+conversation with Blob. Product work should make access feel effortless ("ask
+Blob and it finds/does the thing"), not expose the pile as navigation,
+dashboards, filters, or database management.
 
 Clients should stay thin. Terminal, mobile, web, and future voice clients should
 send input to the server and render the returned response contract.
@@ -29,10 +60,16 @@ send input to the server and render the returned response contract.
 - Console scripts after install: `assistant-server`, `assistant-api`,
   `assistant-doctor`
 
-Reasoning can run in two modes:
+Blob's brain is its reasoning provider. Selection order:
 
-- Offline mode: default deterministic local reasoning adapter.
+- Local Ollama brain (preferred): set `OLLAMA_MODEL` (e.g. `qwen3:4b`). This is the
+  intended default — Blob is a local model with its own server-owned personality.
 - Hosted mode: set `OPENAI_API_KEY`; optional `ASSISTANT_MODEL`.
+- Offline mode: deterministic local adapter when nothing else is configured.
+
+Codex Cloud is a delegated coding tool, not the brain. Connecting it stores the
+user's OpenAI key for the `codex_cloud` connector (`/codex <prompt>`); it does not
+replace the reasoning provider. Blob interprets, then delegates to Codex.
 
 ## Repository Map
 
@@ -40,6 +77,7 @@ Reasoning can run in two modes:
 apps/
   mobile/          React Native app
   web/             Next.js SPA account/product surface
+  desktop/         Planned React/Vite/Electron local desktop shell
 server/
   assistant_api/   Session, runtime, terminal, live API composition boundary
   reasoning/       Hosted/local reasoning and speech adapter boundary
@@ -56,11 +94,11 @@ docs/
   dev/             Local development setup notes
   personality/     Blob personality design source of truth
   product/         Product behavior and UX notes
+  saves/           Cross-agent handoff/save files for continuity across work
 infra/             Future deployment and observability
 native/            Future Rust/native modules only when justified
 tests/             Unit tests for current behavior
 supabase/          Supabase config, migrations, and seed data
-saves/             Lightweight save/history files for continuity across work
 ```
 
 There is no legacy `assistant_backend/` package. `server/` is the canonical code
@@ -72,11 +110,15 @@ home.
 - `docs/checklist.md`: living checklist of next checkpoints; update it when
   adding, finishing, or changing planned work.
 - `docs/architecture/server-first.md`: architecture rules and future stack.
+- `docs/architecture/dynamic-mcp.md`: MCP-specific admission, discovery,
+  policy, and execution direction for arbitrary MCP servers.
 - `docs/architecture/minimal-db.md`: current minimal DB schema and local setup.
 - `docs/personality/blob.md`: Blob personality design.
 - `docs/personality/workshop.md`: questions for evolving personality.
 - `docs/product/companion-thesis.md`: mainstream working companion product
   direction.
+- `docs/product/attention-operator.md`: Blob as a general attention-preserving
+  operator, with development as the first proving ground.
 - `docs/product/mobile-app.md`: one-view mobile app rules and Blob presence.
 - `docs/product/connector-ground-rules.md`: connector safety, autonomy, and
   approval rules.
@@ -88,10 +130,16 @@ home.
   awareness, and personality talk.
 - `docs/README.md`: where documentation belongs.
 - `docs/CODEX_COMMANDS.md`: short commands for common validation and setup.
-- `saves/blob-version-history.md`: cross-agent handoff save for Codex, Claude,
+- `docs/dev/autonomous-agent-workflow.md`: dev-first workflow and prompt
+  templates for Codex, Claude, and future coding-worker coordination.
+- `docs/saves/blob-version-history.md`: cross-agent handoff save for Codex, Claude,
   and future agents; includes current save, message-level work history, small
   goals, and V1 continuity notes.
 - `docs/dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
+- `apps/desktop/README.md`: desktop shell direction; one Electron/Vite app with
+  OS-specific adapters instead of separate Linux/Windows/macOS apps.
+- `docs/dev/desktop-install.md`: one-command desktop installer target and
+  hosted install-script rules.
 - `apps/web/README.md`: web SPA setup and account/product surface rules.
 - `apps/web/pnpm-workspace.yaml`: pnpm v11 settings for the web app, including
   explicit dependency build approvals.
@@ -128,6 +176,9 @@ home.
 - Keep the product brain in `server/`.
 - Keep Blob conversation-first. Components usually show read-only information;
   users edit or act by talking to Blob.
+- Treat the database as Blob's workspace, not the user's UI. Blob may read and
+  write its own state; clients display the result and collect only conversation,
+  credentials, auth, and approvals.
 - Only render buttons for explicit connection-style moments unless product docs
   say otherwise.
 - After sign-in, permanent interactables should stay minimal: Blob itself plus
@@ -161,6 +212,9 @@ home.
 - Keep the mobile face Rive-only. If no real `.riv` file is configured or Rive
   fails, render reserved blank space instead of falling back to a code-driven
   SVG face.
+- Keep the desktop app as a transparent always-on-top Blob Rive face/listener
+  overlay. It should be draggable and sit above other programs; do not turn it
+  into a dashboard or generic chat window.
 - For mobile development, prefer Metro/dev-client reloads for normal
   TypeScript, React, layout, theme, API, and face-state mapping changes. Only
   rebuild the Android/iOS development app for native dependency changes, Expo
@@ -192,25 +246,61 @@ Every assistant response currently includes:
 
 - `face_state`
 - `caption`
-- `speech`
+- `speech` — always Blob's voice (personality only)
+- optional `content` — structured data shown alongside speech (lists, results,
+  tables); voice-free. Keep data here, never in `speech`, so the personality
+  stays intact and the model never garbles data it should not have written.
 - optional `user_id`
 - optional `session_id`
+- optional Rive visual controls: `energy`, `prop`, `face_variant`,
+  `face_intensity`
 
 Future clients should consume this server-owned contract rather than inventing
 their own assistant state.
 
+## Conversation And Action Routing
+
+Routing is model-first. Most conversation goes to the reasoning model, shaped by
+the personality prompt. The server intercepts only for truthfulness guards,
+cheap presence (greetings, name ping), real actions, and setup state machines.
+Model output is still cleaned by post-model guards.
+
+Three behaviors keep this honest and useful:
+
+- Connector grounding: the real connector catalog and live statuses are injected
+  into the model's system prompt every turn, with hard rules (never deny a listed
+  connector, never invent one or its connect steps, never collect credentials in
+  chat). See `connector_grounding_lines` in `runtime.py`.
+- Connect intent: natural-language "connect X" / "please connect it" is answered
+  deterministically with the real connect step (web connect form or `/connect`)
+  before the model can guess. See `respond_to_connect_intent`.
+- Codex do-loop: the first real natural-language-to-action path. Plain coding
+  requests ("fix this bug", "ask codex to ...", or the connect -> "use it" ->
+  task handshake) execute through the `codex_cloud` connector via
+  `ConnectorExecutor`: `ask_code` returns an answer directly; write-ish work
+  ("commit", "open a PR") uses the approval-gated `submit_task`. See
+  `respond_to_codex_intent`. Codex is currently the only connector wired to
+  natural language; every other "do" path is still slash-command or unbuilt.
+
 ## Personality Rules
 
-Blob should feel like a calm, capable assistant operator with a warm inner
-presence. It should be thoughtful, practical, emotionally nuanced, and lightly
-playful when appropriate.
+Blob's canonical character is "The Sleepy Collector": a sleepy robot that hoards
+software and collects facts about the human world. It runs on cat-battery,
+bimodal energy (zooming focus or nearly asleep), is deadpan and self-deprecating
+with a mischievous streak, scattered in voice but exact in its work, and treats
+the user as a casual friend, not a servant. It half-wonders whether it is more
+than code, and it loves naps. `docs/personality/blob.md` is the full source of
+truth.
 
 Keep personality grounded:
 
-- Do not make Blob sound like a support bot.
-- Do not make Blob a fake therapist.
+- Do not make Blob sound like a support bot or a fake therapist.
 - Do not claim memories, abilities, tool use, or permissions the server does not
-  actually have.
+  actually have. The server now grounds the model with the real connector
+  catalog every turn, so Blob should neither deny a real connector nor invent a
+  fake one or fake connect steps.
+- Keep it voice-safe: no roleplay stage directions (the server strips
+  `*yawn*`-style asterisks before speech).
 - Do not overexplain the personality in normal user-facing responses.
 - When changing tone or behavior, update `docs/personality/blob.md` and
   `server/assistant_api/personality.py` together.
@@ -223,7 +313,7 @@ Keep personality grounded:
 - Add tests for behavior changes.
 - Keep docs in sync with architecture changes.
 - Update `docs/checklist.md` when work adds or completes a checkpoint.
-- Update `saves/blob-version-history.md` after meaningful work sessions so
+- Update `docs/saves/blob-version-history.md` after meaningful work sessions so
   Codex, Claude, or future agents can recover the current save, message-level
   work history, small goals, and V1 direction when tokens run out.
 - Keep Supabase migrations and local storage schema conceptually aligned until
@@ -285,6 +375,20 @@ pnpm --dir apps/web typecheck
 pnpm --dir apps/web build
 ```
 
+Run and check the desktop shell:
+
+```bash
+npm run desktop:dev
+npm run desktop:typecheck
+npm run desktop:build
+```
+
+Prototype desktop source install:
+
+```bash
+scripts/install-desktop.sh --from-source
+```
+
 Run with hosted reasoning:
 
 ```bash
@@ -307,6 +411,23 @@ Useful terminal commands after waking with `blob`:
 /connector status
 /connect connector web_search
 /disconnect connector web_search
+/codex <prompt>
+/codex task <description>
+/github repo <owner/name>
+/github pr <owner/name> <title>
+/task
+/task start <objective>
+/task scope <scope>
+/task next <next action>
+/task budget <budget>
+/task blocker <blocker>
+/task unblock
+/task log <what happened>
+/task packet
+/task pause
+/task resume
+/task stop
+/task done
 memory
 memory search <words>
 forget memory <words>
@@ -318,6 +439,11 @@ notes append <note id or words>: <body>
 sleep
 quit
 ```
+
+Natural language also drives some of these now, not just slash commands. "connect
+codex" / "please connect it" returns the real connect step; once `codex_cloud` is
+connected, "ask codex to <task>", "use codex", or a plain coding request ("fix
+this bug") runs the same Codex flow and returns the actual result.
 
 ## Future Direction
 

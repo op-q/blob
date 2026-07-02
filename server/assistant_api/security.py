@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from ipaddress import ip_address
 import os
 import time
 from collections.abc import Callable, Mapping
+from urllib.parse import urlparse
 from uuid import uuid4
 
 
@@ -13,6 +15,13 @@ DEFAULT_SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
 }
+NATIVE_APP_ORIGIN_SCHEMES = (
+    "blob",
+    "blob-mobile",
+    "exp",
+    "exp+blob-mobile",
+    "file",
+)
 
 
 @dataclass(frozen=True)
@@ -80,16 +89,20 @@ def install_api_security(app: object, settings: ApiSecuritySettings | None = Non
     security_settings = settings or ApiSecuritySettings.from_environment()
     limiter = InMemoryRateLimiter(security_settings.rate_limit_per_minute)
 
-    if security_settings.allowed_origins != ("*",):
-        from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.middleware.cors import CORSMiddleware
 
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=list(security_settings.allowed_origins),
-            allow_credentials=True,
-            allow_methods=["GET", "POST", "OPTIONS"],
-            allow_headers=["*"],
-        )
+    cors_origins = (
+        ["*"]
+        if security_settings.allowed_origins == ("*",)
+        else list(security_settings.allowed_origins)
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=cors_origins != ["*"],
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+    )
 
     @app.middleware("http")
     async def security_middleware(request, call_next):  # type: ignore[no-untyped-def]
@@ -141,8 +154,31 @@ def websocket_origin_allowed(
     if "*" in allowed_origins:
         return True
     if origin is None:
+        return True
+    if origin == "null":
+        return True
+    if origin in allowed_origins:
+        return True
+    return is_native_app_origin(origin) or is_private_dev_origin(origin)
+
+
+def is_native_app_origin(origin: str) -> bool:
+    parsed = urlparse(origin)
+    return parsed.scheme in NATIVE_APP_ORIGIN_SCHEMES
+
+
+def is_private_dev_origin(origin: str) -> bool:
+    parsed = urlparse(origin)
+    host = parsed.hostname
+    if not host:
         return False
-    return origin in allowed_origins
+    if host == "localhost":
+        return True
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    return address.is_private or address.is_loopback or address.is_link_local
 
 
 def client_rate_limit_key(request: object) -> str:

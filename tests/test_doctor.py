@@ -54,6 +54,55 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("secret-token", report)
         self.assertNotIn("secret-password", report)
 
+    def test_doctor_allows_direct_database_url_for_supabase_push(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "assistant.sqlite3"
+            migrations_path = Path(tmpdir) / "migrations"
+            migrations_path.mkdir()
+            (migrations_path / "0001.sql").write_text("select 1;", encoding="utf-8")
+            connection = sqlite3.connect(db_path)
+            initialize_database(connection)
+            connection.close()
+
+            checks = build_setup_report(
+                {
+                    "DATABASE_URL": "postgresql://postgres:secret@db.real.supabase.co:5432/postgres",
+                },
+                supabase_cli="/usr/bin/npx",
+                database_path=db_path,
+                migrations_path=migrations_path,
+            )
+
+        report = format_report(checks)
+        self.assertIn("[ok] supabase db push", report)
+        self.assertIn("--db-url", report)
+        self.assertNotIn("secret", report)
+
+    def test_doctor_treats_supabase_placeholders_as_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "assistant.sqlite3"
+            migrations_path = Path(tmpdir) / "migrations"
+            migrations_path.mkdir()
+            (migrations_path / "0001.sql").write_text("select 1;", encoding="utf-8")
+            connection = sqlite3.connect(db_path)
+            initialize_database(connection)
+            connection.close()
+
+            checks = build_setup_report(
+                {
+                    "DATABASE_URL": "postgresql://postgres:[password]@db.[project-ref].supabase.co:5432/postgres",
+                    "SUPABASE_PROJECT_REF": "",
+                    "SUPABASE_DB_PASSWORD": "",
+                },
+                supabase_cli="/usr/bin/npx",
+                database_path=db_path,
+                migrations_path=migrations_path,
+            )
+
+        report = format_report(checks)
+        self.assertIn("[missing] supabase db push", report)
+        self.assertIn("DATABASE_URL", report)
+
 
 if __name__ == "__main__":
     unittest.main()

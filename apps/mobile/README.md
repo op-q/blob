@@ -122,6 +122,19 @@ server with a network-visible host:
 ASSISTANT_API_HOST=0.0.0.0 python3 -m server.assistant_api.http
 ```
 
+The server log should say `Uvicorn running on http://0.0.0.0:8000`. Before
+debugging the app, open `http://<your-lan-ip>:8000/health` in the phone browser;
+if that does not load, the app cannot reach Blob either. Android development
+builds allow local HTTP through `android.usesCleartextTraffic` in `app.json`,
+but changing that native setting requires a new development build.
+
+For Blob's custom spoken voice, configure ElevenLabs on the server with
+`ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID`. Optional server overrides are
+`ELEVENLABS_MODEL_ID` and `ELEVENLABS_OUTPUT_FORMAT`. Users do not connect
+ElevenLabs themselves; it is Blob-owned infrastructure. If ElevenLabs is not
+configured or TTS fails, the app falls back to on-device `expo-speech` so the
+loop still completes.
+
 Install and run:
 
 ```bash
@@ -167,6 +180,6 @@ connectors, and activity.
 For OTP entry, configure the hosted Supabase email template to include the token
 with `{{ .Token }}`.
 
-Blob's first voice uses device text-to-speech through `expo-speech`. This is a
-temporary iteration layer for timing and personality; a premium generated voice
-can replace it once the conversation loop feels right.
+Blob's preferred voice path is server-generated ElevenLabs audio for the
+assistant `speech` text. Device text-to-speech through `expo-speech` remains the
+fallback so timing and mic reopening do not depend on the provider.

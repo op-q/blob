@@ -3,15 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "workspaces": [
-    "apps/mobile"
+    "apps/mobile",
+    "apps/desktop"
   ],
   "scripts": {
-    "check": "npm run server:test && npm run mobile:typecheck --if-present && npm run web:typecheck --if-present",
+    "check": "npm run server:test && npm run mobile:typecheck --if-present && npm run desktop:typecheck --if-present && npm run web:typecheck --if-present",
     "doctor": "python3 -m server.assistant_api.doctor",
     "server:test": "python3 -m unittest discover -s tests",
     "server:test:venv": ".venv/bin/python -m unittest discover -s tests",
     "server:api": "python3 -m server.assistant_api.http",
     "server:terminal": "python3 -m server.assistant_api",
+    "desktop:build": "npm --workspace apps/desktop run build",
+    "desktop:dev": "npm --workspace apps/desktop run dev",
+    "desktop:typecheck": "npm --workspace apps/desktop run typecheck",
     "mobile:typecheck": "npm --workspace apps/mobile run typecheck",
     "web:build": "pnpm --dir apps/web run build",
     "web:dev": "pnpm --dir apps/web run dev",

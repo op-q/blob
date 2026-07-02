@@ -16,6 +16,7 @@ from .services import (
 
 class ConnectorExecutionStatus(StrEnum):
     ALLOWED = "allowed"
+    ACTION_BLOCKED = "action_blocked"
     APPROVAL_REQUIRED = "approval_required"
     ACTION_NOT_FOUND = "action_not_found"
     CONNECTOR_NOT_FOUND = "connector_not_found"
@@ -68,7 +69,9 @@ class ConnectorExecution:
 
 
 class ConnectorPolicyGate:
-    internal_services: frozenset[str] = frozenset({"notes"})
+    # Services that need no user connection/credential: first-party notes,
+    # server-owned providers, and keyless public read APIs.
+    internal_services: frozenset[str] = frozenset({"elevenlabs", "notes", "weather"})
 
     def evaluate(
         self,
@@ -107,7 +110,18 @@ class ConnectorPolicyGate:
                 reason=f"{request.service_name}.{request.action_name} is not registered.",
             )
 
-        if action.requires_approval and not request.approved:
+        if action.policy_status != "allowed":
+            return ConnectorExecutionDecision(
+                status=ConnectorExecutionStatus.ACTION_BLOCKED,
+                connector_name=request.service_name,
+                action_name=request.action_name,
+                reason=(
+                    f"{request.service_name}.{request.action_name} is "
+                    f"{action.policy_status}."
+                ),
+            )
+
+        if action_needs_approval(action) and not request.approved:
             return ConnectorExecutionDecision(
                 status=ConnectorExecutionStatus.APPROVAL_REQUIRED,
                 connector_name=request.service_name,
@@ -192,6 +206,10 @@ def connector_action(
             return action
 
     return None
+
+
+def action_needs_approval(action: ServiceAction) -> bool:
+    return action.requires_approval or action.approval_mode == "per_call"
 
 
 def activity_event_for_decision(

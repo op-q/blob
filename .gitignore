@@ -9,6 +9,7 @@ node_modules
 apps/mobile/package-lock.json
 apps/web/package-lock.json
 coverage
+logs/
 *.log
 *.tsbuildinfo
 .env
@@ -16,6 +17,7 @@ coverage
 !.env.example
 !.env.supabase.example
 data/*.sqlite3
+supabase/.temp
 __pycache__
 .pytest_cache
 .venv

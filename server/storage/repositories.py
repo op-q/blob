@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import uuid4
 
 from server.connectors.services import ServiceAction, ServiceConnector, ServiceRegistry
@@ -36,6 +36,10 @@ class ConnectorConnectionRecord:
     connector_name: str
     status: str = "not_connected"
     external_account_label: str | None = None
+    credentials_encrypted: str | None = None
+    credential_salt: str | None = None
+    connect_url: str | None = None
+    connected_account_label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,53 @@ class MemoryItemRecord:
     content: str
     confidence: float = 1.0
     source: str = "user"
+    status: str = "active"
+
+
+@dataclass(frozen=True)
+class TaskCapsuleRecord:
+    id: str
+    user_id: str
+    objective: str
+    scope: str = ""
+    status: str = "active"
+    next_action: str = ""
+    blocker: str = ""
+    budget: str = ""
+
+
+@dataclass(frozen=True)
+class TaskRunEntryRecord:
+    id: str
+    task_id: str
+    summary: str
+
+
+@dataclass(frozen=True)
+class ProjectRecord:
+    id: str
+    user_id: str
+    name: str
+    description: str = ""
+    status: str = "active"
+
+
+@dataclass(frozen=True)
+class ProjectConnectorRecord:
+    id: str
+    project_id: str
+    connector_name: str
+    status: str = "connected"
+
+
+@dataclass(frozen=True)
+class ProjectNoteRecord:
+    id: str
+    project_id: str
+    user_id: str
+    title: str
+    body: str = ""
+    tags: list[str] = field(default_factory=list)
     status: str = "active"
 
 
@@ -153,9 +204,10 @@ class ConnectorRepository:
                 INSERT INTO connector_actions
                     (
                         connector_name, name, description, requires_approval,
-                        risk_level
+                        input_schema_json, risk_level, policy_status,
+                        approval_mode
                     )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -163,7 +215,10 @@ class ConnectorRepository:
                         action.name,
                         action.description,
                         int(action.requires_approval),
-                        risk_level_for_action(action),
+                        action.input_schema_json,
+                        action.risk_level or risk_level_for_action(action),
+                        action.policy_status,
+                        action.approval_mode or approval_mode_for_action(action),
                     )
                     for action in actions
                 ],
@@ -183,6 +238,34 @@ class ConnectorRepository:
                 icon=connector.name,
             ),
             connector.actions,
+        )
+
+    def get_definition(self, name: str) -> ConnectorDefinitionRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT
+                name, display_name, description, auth_type, status,
+                status_message, source_type, source_locator, verification_status,
+                verification_message, icon
+            FROM connector_definitions
+            WHERE name = ?
+            """,
+            (name,),
+        ).fetchone()
+        if row is None:
+            return None
+        return ConnectorDefinitionRecord(
+            name=row["name"],
+            display_name=row["display_name"],
+            description=row["description"],
+            auth_type=row["auth_type"],
+            status=row["status"],
+            status_message=row["status_message"],
+            source_type=row["source_type"],
+            source_locator=row["source_locator"],
+            verification_status=row["verification_status"],
+            verification_message=row["verification_message"],
+            icon=row["icon"],
         )
 
     def list_definitions(self) -> list[ConnectorDefinitionRecord]:
@@ -216,7 +299,9 @@ class ConnectorRepository:
     def actions_for(self, connector_name: str) -> list[ServiceAction]:
         rows = self.connection.execute(
             """
-            SELECT name, description, requires_approval
+            SELECT
+                name, description, requires_approval, input_schema_json,
+                risk_level, policy_status, approval_mode
             FROM connector_actions
             WHERE connector_name = ?
             ORDER BY name
@@ -228,6 +313,10 @@ class ConnectorRepository:
                 name=row["name"],
                 description=row["description"],
                 requires_approval=bool(row["requires_approval"]),
+                input_schema_json=row["input_schema_json"],
+                risk_level=row["risk_level"],
+                policy_status=row["policy_status"],
+                approval_mode=row["approval_mode"],
             )
             for row in rows
         ]
@@ -238,17 +327,29 @@ class ConnectorRepository:
         connector_name: str,
         status: str = "not_connected",
         external_account_label: str | None = None,
+        credentials_encrypted: str | None = None,
+        credential_salt: str | None = None,
+        connect_url: str | None = None,
+        connected_account_label: str | None = None,
     ) -> str:
         connection_id = str(uuid4())
         with self.connection:
             self.connection.execute(
                 """
                 INSERT INTO user_connector_connections
-                    (id, user_id, connector_name, status, external_account_label)
-                VALUES (?, ?, ?, ?, ?)
+                    (
+                        id, user_id, connector_name, status,
+                        external_account_label, credentials_encrypted,
+                        credential_salt, connect_url, connected_account_label
+                    )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, connector_name) DO UPDATE SET
                     status = excluded.status,
                     external_account_label = excluded.external_account_label,
+                    credentials_encrypted = coalesce(excluded.credentials_encrypted, user_connector_connections.credentials_encrypted),
+                    credential_salt = coalesce(excluded.credential_salt, user_connector_connections.credential_salt),
+                    connect_url = coalesce(excluded.connect_url, user_connector_connections.connect_url),
+                    connected_account_label = coalesce(excluded.connected_account_label, user_connector_connections.connected_account_label),
                     updated_at = CURRENT_TIMESTAMP
                 """,
                 (
@@ -257,6 +358,10 @@ class ConnectorRepository:
                     connector_name,
                     status,
                     external_account_label,
+                    credentials_encrypted,
+                    credential_salt,
+                    connect_url,
+                    connected_account_label,
                 ),
         )
         stored_connection = self.get_connection(user_id, connector_name)
@@ -272,7 +377,10 @@ class ConnectorRepository:
     ) -> ConnectorConnectionRecord | None:
         row = self.connection.execute(
             """
-            SELECT id, user_id, connector_name, status, external_account_label
+            SELECT
+                id, user_id, connector_name, status, external_account_label,
+                credentials_encrypted, credential_salt, connect_url,
+                connected_account_label
             FROM user_connector_connections
             WHERE user_id = ? AND connector_name = ?
             """,
@@ -292,7 +400,10 @@ class ConnectorRepository:
         if status is None:
             rows = self.connection.execute(
                 """
-                SELECT id, user_id, connector_name, status, external_account_label
+                SELECT
+                    id, user_id, connector_name, status, external_account_label,
+                    credentials_encrypted, credential_salt, connect_url,
+                    connected_account_label
                 FROM user_connector_connections
                 WHERE user_id = ?
                 ORDER BY connector_name
@@ -302,7 +413,10 @@ class ConnectorRepository:
         else:
             rows = self.connection.execute(
                 """
-                SELECT id, user_id, connector_name, status, external_account_label
+                SELECT
+                    id, user_id, connector_name, status, external_account_label,
+                    credentials_encrypted, credential_salt, connect_url,
+                    connected_account_label
                 FROM user_connector_connections
                 WHERE user_id = ? AND status = ?
                 ORDER BY connector_name
@@ -320,6 +434,7 @@ class ConnectorRepository:
                 status="connected",
             )
         }
+
 
 class AssistantSessionRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -497,6 +612,189 @@ class MemoryRepository:
         return records
 
 
+CURRENT_TASK_STATUSES = ("active", "paused", "blocked")
+
+
+class TaskRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def create_current(
+        self,
+        *,
+        user_id: str,
+        objective: str,
+        scope: str = "",
+        next_action: str = "",
+        budget: str = "",
+    ) -> TaskCapsuleRecord:
+        task = TaskCapsuleRecord(
+            id=str(uuid4()),
+            user_id=user_id,
+            objective=objective.strip(),
+            scope=scope.strip(),
+            next_action=next_action.strip(),
+            budget=budget.strip(),
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE task_capsules
+                SET status = 'stopped',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = ?
+                  AND status IN ('active', 'paused', 'blocked')
+                """,
+                (user_id,),
+            )
+            self.connection.execute(
+                """
+                INSERT INTO task_capsules
+                    (
+                        id, user_id, objective, scope, status, next_action,
+                        blocker, budget
+                    )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task.id,
+                    task.user_id,
+                    task.objective,
+                    task.scope,
+                    task.status,
+                    task.next_action,
+                    task.blocker,
+                    task.budget,
+                ),
+            )
+
+        return task
+
+    def get_current(self, user_id: str) -> TaskCapsuleRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT
+                id, user_id, objective, scope, status, next_action, blocker,
+                budget
+            FROM task_capsules
+            WHERE user_id = ?
+              AND status IN ('active', 'paused', 'blocked')
+            ORDER BY updated_at DESC, created_at DESC
+            LIMIT 1
+            """,
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        return task_capsule_from_row(row)
+
+    def get(self, task_id: str) -> TaskCapsuleRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT
+                id, user_id, objective, scope, status, next_action, blocker,
+                budget
+            FROM task_capsules
+            WHERE id = ?
+            """,
+            (task_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        return task_capsule_from_row(row)
+
+    def update_current(
+        self,
+        *,
+        user_id: str,
+        scope: str | None = None,
+        status: str | None = None,
+        next_action: str | None = None,
+        blocker: str | None = None,
+        budget: str | None = None,
+    ) -> TaskCapsuleRecord | None:
+        current = self.get_current(user_id)
+        if current is None:
+            return None
+
+        updated = TaskCapsuleRecord(
+            id=current.id,
+            user_id=current.user_id,
+            objective=current.objective,
+            scope=current.scope if scope is None else scope.strip(),
+            status=current.status if status is None else status.strip(),
+            next_action=(
+                current.next_action if next_action is None else next_action.strip()
+            ),
+            blocker=current.blocker if blocker is None else blocker.strip(),
+            budget=current.budget if budget is None else budget.strip(),
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE task_capsules
+                SET scope = ?,
+                    status = ?,
+                    next_action = ?,
+                    blocker = ?,
+                    budget = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (
+                    updated.scope,
+                    updated.status,
+                    updated.next_action,
+                    updated.blocker,
+                    updated.budget,
+                    updated.id,
+                ),
+            )
+
+        return self.get(updated.id)
+
+    def add_run_entry(
+        self,
+        *,
+        task_id: str,
+        summary: str,
+    ) -> TaskRunEntryRecord:
+        entry = TaskRunEntryRecord(
+            id=str(uuid4()),
+            task_id=task_id,
+            summary=summary.strip(),
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO task_run_entries (id, task_id, summary)
+                VALUES (?, ?, ?)
+                """,
+                (entry.id, entry.task_id, entry.summary),
+            )
+        return entry
+
+    def list_run_entries(
+        self,
+        task_id: str,
+        *,
+        limit: int = 5,
+    ) -> list[TaskRunEntryRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT id, task_id, summary
+            FROM task_run_entries
+            WHERE task_id = ?
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (task_id, limit),
+        ).fetchall()
+        return [task_run_entry_from_row(row) for row in rows]
+
+
 class WorkerRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -562,12 +860,38 @@ def memory_item_from_row(row: sqlite3.Row) -> MemoryItemRecord:
 
 
 def connector_connection_from_row(row: sqlite3.Row) -> ConnectorConnectionRecord:
+    keys = row.keys()
     return ConnectorConnectionRecord(
         id=row["id"],
         user_id=row["user_id"],
         connector_name=row["connector_name"],
         status=row["status"],
         external_account_label=row["external_account_label"],
+        credentials_encrypted=row["credentials_encrypted"],
+        credential_salt=row["credential_salt"] if "credential_salt" in keys else None,
+        connect_url=row["connect_url"] if "connect_url" in keys else None,
+        connected_account_label=row["connected_account_label"] if "connected_account_label" in keys else None,
+    )
+
+
+def task_capsule_from_row(row: sqlite3.Row) -> TaskCapsuleRecord:
+    return TaskCapsuleRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        objective=row["objective"],
+        scope=row["scope"],
+        status=row["status"],
+        next_action=row["next_action"],
+        blocker=row["blocker"],
+        budget=row["budget"],
+    )
+
+
+def task_run_entry_from_row(row: sqlite3.Row) -> TaskRunEntryRecord:
+    return TaskRunEntryRecord(
+        id=row["id"],
+        task_id=row["task_id"],
+        summary=row["summary"],
     )
 
 
@@ -576,3 +900,266 @@ def risk_level_for_action(action: ServiceAction) -> str:
         return "write"
 
     return "read"
+
+
+def approval_mode_for_action(action: ServiceAction) -> str:
+    if action.requires_approval:
+        return "per_call"
+
+    return "none"
+
+
+import json as _json
+
+
+class ProjectRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def create(
+        self,
+        *,
+        user_id: str,
+        name: str,
+        description: str = "",
+    ) -> ProjectRecord:
+        project = ProjectRecord(
+            id=str(uuid4()),
+            user_id=user_id,
+            name=name.strip(),
+            description=description.strip(),
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO projects (id, user_id, name, description, status)
+                VALUES (?, ?, ?, ?, 'active')
+                """,
+                (project.id, project.user_id, project.name, project.description),
+            )
+        return project
+
+    def list_for_user(self, user_id: str, *, status: str = "active") -> list[ProjectRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT id, user_id, name, description, status
+            FROM projects
+            WHERE user_id = ? AND status = ?
+            ORDER BY updated_at DESC, created_at DESC
+            """,
+            (user_id, status),
+        ).fetchall()
+        return [_project_from_row(row) for row in rows]
+
+    def get_by_name(self, user_id: str, name: str) -> ProjectRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT id, user_id, name, description, status
+            FROM projects
+            WHERE user_id = ? AND lower(name) = lower(?)
+            LIMIT 1
+            """,
+            (user_id, name.strip()),
+        ).fetchone()
+        return _project_from_row(row) if row else None
+
+    def get(self, project_id: str) -> ProjectRecord | None:
+        row = self.connection.execute(
+            "SELECT id, user_id, name, description, status FROM projects WHERE id = ?",
+            (project_id,),
+        ).fetchone()
+        return _project_from_row(row) if row else None
+
+    def add_connector(
+        self,
+        project_id: str,
+        connector_name: str,
+    ) -> ProjectConnectorRecord:
+        record_id = str(uuid4())
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO project_connectors (id, project_id, connector_name, status)
+                VALUES (?, ?, ?, 'connected')
+                ON CONFLICT(project_id, connector_name) DO UPDATE SET
+                    status = 'connected'
+                """,
+                (record_id, project_id, connector_name),
+            )
+        row = self.connection.execute(
+            """
+            SELECT id, project_id, connector_name, status
+            FROM project_connectors
+            WHERE project_id = ? AND connector_name = ?
+            """,
+            (project_id, connector_name),
+        ).fetchone()
+        return ProjectConnectorRecord(
+            id=row["id"],
+            project_id=row["project_id"],
+            connector_name=row["connector_name"],
+            status=row["status"],
+        )
+
+    def list_connectors(self, project_id: str) -> list[ProjectConnectorRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT id, project_id, connector_name, status
+            FROM project_connectors
+            WHERE project_id = ?
+            ORDER BY connector_name
+            """,
+            (project_id,),
+        ).fetchall()
+        return [
+            ProjectConnectorRecord(
+                id=row["id"],
+                project_id=row["project_id"],
+                connector_name=row["connector_name"],
+                status=row["status"],
+            )
+            for row in rows
+        ]
+
+
+class ProjectNoteRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def create(
+        self,
+        *,
+        project_id: str,
+        user_id: str,
+        title: str,
+        body: str = "",
+        tags: list[str] | None = None,
+    ) -> ProjectNoteRecord:
+        note = ProjectNoteRecord(
+            id=str(uuid4()),
+            project_id=project_id,
+            user_id=user_id,
+            title=title.strip(),
+            body=body.strip(),
+            tags=tags or [],
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO project_notes
+                    (id, project_id, user_id, title, body, tags, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'active')
+                """,
+                (
+                    note.id,
+                    note.project_id,
+                    note.user_id,
+                    note.title,
+                    note.body,
+                    _json.dumps(note.tags),
+                ),
+            )
+        return note
+
+    def update(
+        self,
+        note_id: str,
+        *,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> ProjectNoteRecord | None:
+        note = self.get(note_id)
+        if note is None:
+            return None
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE project_notes
+                SET title = ?,
+                    body = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (
+                    (title or note.title).strip(),
+                    (body if body is not None else note.body).strip(),
+                    note_id,
+                ),
+            )
+        return self.get(note_id)
+
+    def get(self, note_id: str) -> ProjectNoteRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT id, project_id, user_id, title, body, tags, status
+            FROM project_notes
+            WHERE id = ?
+            """,
+            (note_id,),
+        ).fetchone()
+        return _note_from_row(row) if row else None
+
+    def list_for_project(
+        self,
+        project_id: str,
+        *,
+        status: str = "active",
+    ) -> list[ProjectNoteRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT id, project_id, user_id, title, body, tags, status
+            FROM project_notes
+            WHERE project_id = ? AND status = ?
+            ORDER BY updated_at DESC, created_at DESC
+            """,
+            (project_id, status),
+        ).fetchall()
+        return [_note_from_row(row) for row in rows]
+
+    def search(
+        self,
+        project_id: str,
+        query: str,
+        *,
+        limit: int = 10,
+    ) -> list[ProjectNoteRecord]:
+        pattern = f"%{query.strip()}%"
+        rows = self.connection.execute(
+            """
+            SELECT id, project_id, user_id, title, body, tags, status
+            FROM project_notes
+            WHERE project_id = ?
+              AND status = 'active'
+              AND (title LIKE ? OR body LIKE ?)
+            ORDER BY updated_at DESC
+            LIMIT ?
+            """,
+            (project_id, pattern, pattern, limit),
+        ).fetchall()
+        return [_note_from_row(row) for row in rows]
+
+
+def _project_from_row(row: sqlite3.Row) -> ProjectRecord:
+    return ProjectRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        name=row["name"],
+        description=row["description"],
+        status=row["status"],
+    )
+
+
+def _note_from_row(row: sqlite3.Row) -> ProjectNoteRecord:
+    try:
+        tags = _json.loads(row["tags"] or "[]")
+    except Exception:
+        tags = []
+    return ProjectNoteRecord(
+        id=row["id"],
+        project_id=row["project_id"],
+        user_id=row["user_id"],
+        title=row["title"],
+        body=row["body"],
+        tags=tags,
+        status=row["status"],
+    )

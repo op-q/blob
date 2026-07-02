@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+import shlex
 from urllib.parse import urlparse
 
 
@@ -20,6 +21,9 @@ class ConnectorAdmissionRequest:
     auth_method: str = ""
     scopes: tuple[str, ...] = ()
     actions: tuple[str, ...] = ()
+    source_type: str = ""
+    source_locator: str = ""
+    transport: str = ""
 
 
 @dataclass(frozen=True)
@@ -208,7 +212,7 @@ def validate_docs_url(service_name: str, docs_url: str) -> list[str]:
 
 
 def parse_connector_candidate(raw: str) -> ConnectorAdmissionRequest:
-    parts = raw.split()
+    parts = split_candidate_parts(raw)
     positional: list[str] = []
     fields: dict[str, str] = {}
 
@@ -229,7 +233,59 @@ def parse_connector_candidate(raw: str) -> ConnectorAdmissionRequest:
         auth_method=fields.get("auth") or fields.get("auth_method") or "",
         scopes=split_csv_field(fields.get("scopes", "")),
         actions=split_csv_field(fields.get("actions", "")),
+        source_type=fields.get("source") or fields.get("source_type") or "",
+        source_locator=fields.get("locator") or fields.get("source_locator") or "",
+        transport=fields.get("transport", ""),
     )
+
+
+def parse_mcp_candidate(raw: str) -> ConnectorAdmissionRequest:
+    candidate = parse_connector_candidate(raw)
+    fields = parse_key_value_fields(raw)
+    transport = fields.get("transport", candidate.transport).strip().lower()
+    endpoint = fields.get("endpoint") or fields.get("url") or fields.get("mcp_url")
+    command = fields.get("command") or fields.get("cmd")
+    source_locator = (
+        candidate.source_locator
+        or endpoint
+        or command
+        or candidate.docs_url
+        or ""
+    )
+    auth_method = candidate.auth_method
+    if not auth_method and transport == "stdio":
+        auth_method = "env"
+
+    return ConnectorAdmissionRequest(
+        name=candidate.name,
+        docs_url=candidate.docs_url,
+        description=candidate.description,
+        category=candidate.category or "mcp",
+        auth_method=auth_method,
+        scopes=candidate.scopes,
+        actions=candidate.actions,
+        source_type="mcp",
+        source_locator=source_locator,
+        transport=transport,
+    )
+
+
+def parse_key_value_fields(raw: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for part in split_candidate_parts(raw):
+        if "=" not in part:
+            continue
+
+        key, value = part.split("=", maxsplit=1)
+        fields[key.strip().lower()] = value.strip()
+    return fields
+
+
+def split_candidate_parts(raw: str) -> list[str]:
+    try:
+        return shlex.split(raw)
+    except ValueError:
+        return raw.split()
 
 
 def split_csv_field(value: str) -> tuple[str, ...]:

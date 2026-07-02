@@ -3,8 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .calendar import GoogleCalendarConnector
+from .codex_cloud import CodexCloudConnector
+from .elevenlabs import ElevenLabsConnector
+from .github import GitHubConnector
 from .notes import NotesConnector, NotesStore
 from .services import ServiceAction, ServiceConnector, ServiceRequest, ServiceResult
+from .weather import WeatherConnector
 from .web_search import BraveSearchConnector
 
 
@@ -24,7 +28,10 @@ def default_connectors(
     notes_store: NotesStore | None = None,
 ) -> tuple[ServiceConnector, ...]:
     return (
+        CodexCloudConnector(),
+        ElevenLabsConnector(),
         GoogleCalendarConnector(),
+        WeatherConnector(),
         StaticConnector(
             name="files",
             actions=(
@@ -38,20 +45,7 @@ def default_connectors(
                 ),
             ),
         ),
-        StaticConnector(
-            name="github",
-            actions=(
-                ServiceAction(
-                    name="list_issues",
-                    description="Read repository issues.",
-                ),
-                ServiceAction(
-                    name="create_issue",
-                    description="Create a repository issue.",
-                    requires_approval=True,
-                ),
-            ),
-        ),
+        GitHubConnector(),
         NotesConnector(store=notes_store) if notes_store is not None else NotesConnector(),
         BraveSearchConnector(),
     )

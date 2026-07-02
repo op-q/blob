@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Image, StyleSheet, Text, View } from "react-native";
+import type { ImageSourcePropType } from "react-native";
 
 import { colors, spacing, typography } from "../../theme/theme";
 import { CodeInput } from "./CodeInput";
@@ -6,6 +7,7 @@ import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 
 type LoginPanelProps = {
+  artworkSource?: ImageSourcePropType;
   authStep: "email" | "code";
   codeDigits: string[];
   cooldownSeconds: number;
@@ -21,6 +23,7 @@ type LoginPanelProps = {
 };
 
 export function LoginPanel({
+  artworkSource,
   authStep,
   codeDigits,
   cooldownSeconds,
@@ -40,6 +43,15 @@ export function LoginPanel({
 
   return (
     <View style={styles.panel}>
+      {artworkSource ? (
+        <Image
+          accessibilityIgnoresInvertColors
+          resizeMode="contain"
+          source={artworkSource}
+          style={styles.artwork}
+        />
+      ) : null}
+
       <View style={styles.heading}>
         <Text style={styles.title}>{authStep === "email" ? "enter email" : "check email"}</Text>
       </View>
@@ -73,16 +85,6 @@ export function LoginPanel({
         </View>
       )}
 
-      <View style={styles.statusSlot}>
-        {status ? (
-          <Text accessibilityLiveRegion="polite" style={styles.inlineStatus}>
-            {status}
-          </Text>
-        ) : (
-          <Text style={styles.inlineStatusEmpty}>ready</Text>
-        )}
-      </View>
-
       <Button
         accessibilityLabel={submitLabel}
         disabled={isSubmitting}
@@ -91,6 +93,14 @@ export function LoginPanel({
         onPress={onSubmit}
         tone="green"
       />
+
+      {status ? (
+        <View style={styles.statusSlot}>
+          <Text accessibilityLiveRegion="polite" style={styles.inlineStatus}>
+            {status}
+          </Text>
+        </View>
+      ) : null}
 
       {authStep === "code" ? (
         <View style={styles.helpRow}>
@@ -131,6 +141,12 @@ function maskEmail(value: string) {
 }
 
 const styles = StyleSheet.create({
+  artwork: {
+    alignSelf: "center",
+    height: 180,
+    marginBottom: spacing.sm,
+    width: "100%"
+  },
   codeBlock: {
     gap: spacing.lg
   },
@@ -161,14 +177,6 @@ const styles = StyleSheet.create({
   },
   inlineStatus: {
     color: colors.danger,
-    fontFamily: typography.family.regular,
-    fontSize: 13,
-    lineHeight: 18,
-    paddingHorizontal: spacing.xl,
-    textAlign: "center"
-  },
-  inlineStatusEmpty: {
-    color: "transparent",
     fontFamily: typography.family.regular,
     fontSize: 13,
     lineHeight: 18,

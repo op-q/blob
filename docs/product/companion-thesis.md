@@ -13,6 +13,19 @@ systems are replaceable reasoning or execution adapters. Blob owns the product
 identity, state, permissions, projects, tasks, routines, connectors, approvals,
 activity history, and user-facing behavior.
 
+Blob-owned state is not a manual workspace for the user. The user should not
+open CRUD screens to maintain projects, tasks, memory, routines, notes, or
+connector scope. They talk to Blob, and Blob reads/writes its own database
+through server-owned policies. The product may ask the user for keys, auth,
+billing confirmation, or explicit approval, but normal work state is operated by
+Blob.
+
+The desired feel is "infinite pile, tiny interface." Blob may eventually hold
+huge amounts of state: notes, memories, connectors, projects, routines, tasks,
+files, drafts, and background work. The user should not feel that size as UI
+complexity. They should feel like anything in the pile is easy to reach because
+they can just ask Blob.
+
 ## Position
 
 Blob should be more mainstream than technical agent gateways.
@@ -47,6 +60,10 @@ Blob should eventually support:
 - local reasoning through Ollama or another local model
 - hosted reasoning for harder tasks when allowed
 - activity history for what Blob read, drafted, changed, or failed to do
+- a conversation-only control model where Blob can manage many background
+  threads while the user stays in one conversation
+- a tiny surface over a huge personal work graph: no dashboard tax, no manual
+  filing tax, no hunting through app chrome
 
 ## Key Difference
 

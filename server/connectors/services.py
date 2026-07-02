@@ -19,6 +19,10 @@ class ServiceAction:
     name: str
     description: str
     requires_approval: bool = False
+    input_schema_json: str = "{}"
+    risk_level: str = ""
+    policy_status: str = "allowed"
+    approval_mode: str = ""
 
 
 @dataclass(frozen=True)
@@ -27,6 +31,7 @@ class ServiceRequest:
     action_name: str
     parameters: dict[str, object] = field(default_factory=dict)
     approved: bool = False
+    credentials: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

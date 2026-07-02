@@ -52,6 +52,9 @@ any user has granted access.
 Runtime code should ask the registry/catalog what actions exist instead of
 importing a service-specific module for normal tool routing.
 
+MCP-specific details live in `dynamic-mcp.md`. The short version: MCP is a
+source type for the same connector catalog, not a separate privilege lane.
+
 ## Admission Rules
 
 Dynamic does not mean automatic trust.
