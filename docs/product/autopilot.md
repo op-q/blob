@@ -29,6 +29,19 @@ Autopilot authority extends only to the owner's explicitly connected
 workspace. Blob must never assume access across users, repos, organizations,
 projects, secrets, or deployments.
 
+Two hats, one rule (clarified by the product owner 2026-07-02):
+
+- **Product owner (developer hat)**: only the product owner has access to
+  Blob's own source repositories. "Blob builds Blob" — autopilot targeting
+  the Blob codebase — exists only on the owner's instance, because the owner
+  owns the GitHub repo and grants that access explicitly.
+- **Customers (user hat)**: everyone else uses Blob as their personal
+  operator for *their own* work — their repos, projects, notes, calendars,
+  and keys. A customer's Blob never has access to Blob's source code, and
+  product improvements ship only from the owner. Self-improvement for a
+  customer means improving how it serves them (memory, routines, their
+  projects), never modifying the product.
+
 ## Operating Model
 
 One conversation with Blob, many background workers underneath.
