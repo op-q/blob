@@ -13,6 +13,8 @@ import { useEmailCodeLogin } from "./src/features/auth/useEmailCodeLogin";
 import { useAuthSession } from "./src/features/auth/useAuthSession";
 import { colors } from "./src/theme/theme";
 
+const appArtwork = require("./assets/images/app-artwork.png");
+
 export default function App() {
   const [fontsLoaded, fontLoadError] = useFonts({
     "SpaceGrotesk-Bold": require("./assets/fonts/space-grotesk/SpaceGrotesk-Bold.ttf"),
@@ -60,6 +62,7 @@ export default function App() {
           email={auth.email}
           error={auth.authError}
           hasSupabaseConfig={auth.hasSupabaseConfig}
+          artworkSource={appArtwork}
           isSubmitting={auth.isSubmitting}
           onBack={auth.onBack}
           onChangeCodeDigits={auth.onChangeCodeDigits}

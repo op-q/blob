@@ -1,7 +1,9 @@
 import json
+import os
 import urllib.parse
 import unittest
 
+from server.connectors.audio_effects import AudioFilterResult
 from server.connectors.elevenlabs import ElevenLabsConnector
 from server.connectors.services import ServiceRequest, ServiceResultStatus
 
@@ -81,6 +83,32 @@ class ElevenLabsConnectorTests(unittest.TestCase):
             {"text": "hello Blob", "model_id": "eleven_flash_v2_5"},
         )
 
+    def test_optional_robot_filter_can_post_process_audio(self) -> None:
+        opener = CapturingOpener(b"plain-mp3")
+        connector = ElevenLabsConnector(
+            api_key="xi-test",
+            voice_id="voice-1",
+            opener=opener,
+            audio_filter=lambda audio, *, mime_type: AudioFilterResult(
+                audio_bytes=b"robot-mp3",
+                applied=True,
+            ),
+        )
+
+        with patched_env("ELEVENLABS_ROBOT_FILTER", "1"):
+            result = connector.run(
+                ServiceRequest(
+                    service_name="elevenlabs",
+                    action_name="synthesize_speech",
+                    parameters={"text": "hello"},
+                )
+            )
+
+        self.assertEqual(result.status, ServiceResultStatus.SUCCESS)
+        self.assertEqual(result.data["audio_bytes"], b"robot-mp3")
+        self.assertEqual(result.data["audio_filter"], "robot")
+        self.assertEqual(result.data["audio_filter_applied"], True)
+
 
 class FakeHTTPResponse:
     def __init__(self, body: bytes, status: int = 200) -> None:
@@ -112,6 +140,23 @@ class CapturingOpener:
 class ExplodingOpener:
     def __call__(self, request, timeout):  # type: ignore[no-untyped-def]
         raise AssertionError("opener should not be called without configuration")
+
+
+class patched_env:
+    def __init__(self, key: str, value: str) -> None:
+        self.key = key
+        self.value = value
+        self.original = None
+
+    def __enter__(self) -> None:
+        self.original = os.environ.get(self.key)
+        os.environ[self.key] = self.value
+
+    def __exit__(self, *args):  # type: ignore[no-untyped-def]
+        if self.original is None:
+            os.environ.pop(self.key, None)
+        else:
+            os.environ[self.key] = self.original
 
 
 if __name__ == "__main__":

@@ -348,6 +348,20 @@ export ASSISTANT_MODEL="gpt-5.4-mini"
 python3 -m server.assistant_api
 ```
 
+Blob's mobile/API voice uses server-owned ElevenLabs when configured:
+
+```bash
+export ELEVENLABS_API_KEY="..."
+export ELEVENLABS_VOICE_ID="..."
+```
+
+For a more roboty Blob, install `ffmpeg` on the server and enable optional
+post-TTS filtering:
+
+```bash
+export ELEVENLABS_ROBOT_FILTER=1
+```
+
 The personality prompt is built from `server/assistant_api/personality.py`, with
 design notes in `docs/personality/`. The model is a replaceable reasoning
 adapter; Blob still owns identity, policy, connectors, approvals, and final

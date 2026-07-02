@@ -8,6 +8,7 @@ import urllib.request
 from dataclasses import dataclass
 from hashlib import sha256
 
+from .audio_effects import apply_robot_voice_filter, robot_filter_enabled
 from .services import ServiceAction, ServiceRequest, ServiceResult, ServiceResultStatus
 
 
@@ -42,6 +43,7 @@ class ElevenLabsConnector:
         base_url: str = ELEVENLABS_TEXT_TO_SPEECH_URL,
         timeout_seconds: float = 30.0,
         opener=urllib.request.urlopen,
+        audio_filter=apply_robot_voice_filter,
     ) -> None:
         object.__setattr__(
             self,
@@ -76,6 +78,7 @@ class ElevenLabsConnector:
         object.__setattr__(self, "base_url", base_url.rstrip("/"))
         object.__setattr__(self, "timeout_seconds", timeout_seconds)
         object.__setattr__(self, "opener", opener)
+        object.__setattr__(self, "audio_filter", audio_filter)
 
     def run(self, request: ServiceRequest) -> ServiceResult:
         if request.action_name != "synthesize_speech":
@@ -127,12 +130,21 @@ class ElevenLabsConnector:
         if isinstance(response, ServiceResult):
             return response
 
+        audio_bytes = response
+        audio_filter_applied = False
+        audio_filter_reason = ""
+        if robot_filter_enabled():
+            filtered = self.audio_filter(audio_bytes, mime_type="audio/mpeg")
+            audio_bytes = filtered.audio_bytes
+            audio_filter_applied = filtered.applied
+            audio_filter_reason = filtered.reason
+
         return ServiceResult(
             summary="elevenlabs generated Blob speech audio.",
             data={
                 "configured": True,
                 "provider": "elevenlabs",
-                "audio_bytes": response,
+                "audio_bytes": audio_bytes,
                 "mime_type": "audio/mpeg",
                 "voice_id": voice_id,
                 "voice_fingerprint": fingerprint(voice_id),
@@ -140,6 +152,9 @@ class ElevenLabsConnector:
                 "model_id": model_id,
                 "output_format": output_format,
                 "text_length": len(text),
+                "audio_filter": "robot" if robot_filter_enabled() else "",
+                "audio_filter_applied": audio_filter_applied,
+                "audio_filter_reason": audio_filter_reason,
             },
             status=ServiceResultStatus.SUCCESS,
         )

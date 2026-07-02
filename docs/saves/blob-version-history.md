@@ -10,21 +10,26 @@ is continuity, not release history.
 
 ## Current Save
 
-- Date: 2026-07-01 (mobile voice MVP → ElevenLabs TTS loop)
-- Current focus: Nail the MVP mobile loop first: user speaks to the Blob face,
-  server transcribes/thinks/returns `speech`, ElevenLabs speaks Blob's custom
-  voice, then the mic reopens. Second pass is a ChatGPT MCP connector showcase.
-- Current small goal: verify the physical-phone loop end to end with connected
-  `codex_cloud` for Whisper and server-owned ElevenLabs TTS configured with
-  `ELEVENLABS_API_KEY` + `ELEVENLABS_VOICE_ID`. After that, build the ChatGPT
-  MCP connection demo, then return to GitHub branch/PR and project-scoped
-  connectors.
+- Date: 2026-07-02 (end goal declared + first GitHub doer loop)
+- End goal (now written into `docs/product/roadmap.md` and
+  `docs/checklist.md`): **Blob can use anything and help with anything** —
+  any granted tool usable through one conversation under server policy, any
+  goal gets real background work or a truthful gap report. Milestones 9–11
+  (Use Anything / Help With Anything / Anywhere) path there.
+- Current focus: the Real Doer Loop. The GitHub connector now exists:
+  `read_repo` + approval-gated `open_pr` turn the latest Codex answer's
+  fenced files into branch + commits + a real pull request
+  (`/github pr <owner/repo> <title>`, PAT via the web connect form).
+- Current small goal: validate `/github pr` against a real repo with a real
+  PAT, then take the loop through CI → staging → manual prod. Physical-phone
+  voice validation is blocked on ElevenLabs credits (the account currently
+  401s); the expo-speech fallback keeps the loop usable meanwhile.
 - Decided: Blob is a full-body slime (not face-only, not humanoid) with the
   asymmetric face on the body, two arms, a bimodal `energy` axis, and a `prop`
   layer (glasses/book/magnifier/hat/cartridge/nightcap/dizzy).
-- Next engineering checkpoint: physical-device voice validation, then ChatGPT
-  MCP connector showcase, then GitHub connector (branch+PR from a Blob diff)
-  → CI/staging → manual prod.
+- Next engineering checkpoint: live-validate the GitHub PR loop, wire
+  natural-language "open a PR" intent (currently slash-command only), then
+  project-scoped connectors and the ChatGPT MCP showcase.
 
 ## Handoff Instructions For The Next Agent
 
@@ -138,6 +143,12 @@ prompt.
 | 2026-07-02 | Added the first two-lane background work loop. | Added in-process `BackgroundWorkManager` to `ApiApplication`; `/v1/message` and `/v1/audio/message` can now return an immediate working acknowledgement with `work_run`, while the normal runtime response is produced in the background and exposed via `GET /v1/work/{run_id}`. Mobile parses/polls work runs, shows status in the latest-turn panel, and speaks the final response when the background run finishes. This is the MVP bridge toward Blob talking while work continues. |
 | 2026-07-02 | Codified Blob as the only normal operator of Blob-owned state. | Updated AGENTS and product docs with the hard rule that users should not manually maintain projects, tasks, routines, memory, notes, or connector scope through CRUD screens. The user talks, signs in, provides keys, and approves; Blob reads/writes its own database through server-owned repositories and surfaces status/results through temporary components. |
 | 2026-07-02 | Named the core interface feel: infinite pile, tiny interface. | Added product guidance that Blob can hold millions of notes, connectors, projects, routines, memories, and background threads, but the user should experience one extremely easy conversation surface. Scale should stay behind Blob, not become dashboards, filters, or manual database management. |
+| 2026-07-02 | Added optional post-TTS robot voice filtering. | Added `server/connectors/audio_effects.py` and wired ElevenLabs output through an optional `ffmpeg` robot filter when `ELEVENLABS_ROBOT_FILTER=1`. If `ffmpeg` is missing or the filter fails, Blob keeps the original ElevenLabs MP3 instead of failing the turn. Documented `ELEVENLABS_ROBOT_FILTER` and `ELEVENLABS_ROBOT_FILTER_CHAIN`; tests cover the filter path without real ElevenLabs or local `ffmpeg`. |
+| 2026-07-02 | Session 5 — landed the pile, declared the end goal, built the GitHub connector. | Committed the two uncommitted sessions to `dev` as three thematic commits (brain/personality, presence/nudges/background-work, mobile/docs). Wrote the end goal — “Blob can use anything and help with anything” — into `roadmap.md` (End Goal + Phases 7–9) and `checklist.md` (Milestones 9–11 with done-criteria). Built the real GitHub connector replacing the static placeholder: `read_repo` (read) + `open_pr` (write, per-call approval) in `server/connectors/github.py`; `open_pr` looks up the base branch, creates `blob/<slug>-<hex>` ref, commits files via the contents API (sha-aware create/update), opens the PR, and never claims success without the API response. Runtime: `/github repo` and `/github pr` commands, `respond_with_github` (voice/data split), `extract_proposed_files` pulls path→content from fenced blocks in the latest Codex answer (`last_codex_answer`), approval re-dispatch handles github. PAT via the existing web connect form (`?connect=github`); seed.sql github row updated to api_key + real actions; added `docs/services/github.md`. 13 new tests in `tests/test_github_connector.py`; 3 stale placeholder-action tests updated. Full suite: 269 tests pass. NOT DONE: live validation with a real PAT, natural-language “open a PR” intent, CI→staging→prod continuation. |
+| 2026-07-02 | User: Blob feels really stupid, can't do the most basic thing. | Diagnosed with the new chat logs + live probes (brain itself was healthy: gpt-oss:120b, 200 OK, ~1.5s). Two real failures: (1) asked the time, Blob confidently hallucinated "3:14 PM" — the model has no clock and the server never grounded one; (2) "remind me at 6pm" hit the generic routine reflex "Yep. That feels like a global routine, not a project. Small recurring thing. Nice little machine." — fake agreement, internal taxonomy in speech, no action, no honest gap. Fixes: `time_context_lines()` injects the real server clock + "never invent a time" rule into every model/directive/nudge prompt; the generic routine reflex now says the truth (no scheduler yet) and offers a note or a routine spec. Verified live: correct time (14:09 CEST), correct day, truthful reminder reply. 272 tests pass. Landed as 6c87efa on dev and pushed (dev now pushed through 6c87efa at the user's request). |
+| 2026-07-02 | Owner stated the autopilot vision: Blob as single point of contact, supervised autonomy, owner-scoped. | Captured the full spec in `docs/product/autopilot.md` (loop: choose→delegate→implement→test→review→fix→commit→log→next; personal owner-scoped Blob; hard rule "Blob can improve Blob but cannot silently change the rules that govern Blob"; never-touch list incl. main/secrets/.env/AGENTS.md/approval policy/destructive git; standing permissions incl. dev-only edits, tests, review, local commits; push/draft-PR only on explicit grant). Added checklist Milestone 12 (Autopilot) and roadmap Phase 10 with coded-guardrail, permission-registry, backlog/chooser, delegation, validation/review gates, persistent activity log, away-summary checkpoints. Also stated: self-building connector flow (user demand → Blob researches candidate → reviewer AI approves/rejects → global catalog grows for all users) — fits Milestone 9's admission flow, reviewer-agent layer is new. Landed as a73714e on dev (local; push awaits explicit grant per the new spec). |
+| 2026-07-02 | Wired natural-language "open a PR" into the GitHub doer loop. | `respond_to_github_pr_intent` + `capture_github_pr_repo`: verb+PR phrasing ("open a pull request", "turn that into a pr") routes to the real `open_pr` flow — repo inline or Blob asks for owner/name next turn; default title from proposed files; truthful nudge when no Codex change is on hand; "what is a pull request?" stays conversation; messages naming Codex stay on the Codex path. 4 new tests; 276 total pass. Landed as b97e239 on dev (local, push awaits grant). |
+| 2026-07-02 | Owner set the sprint: showable MVP by ~2026-07-09; confirmed queued vs scheduled task kinds with multiple background workers. | Captured the full MVP spec in `docs/product/mvp-demo.md` (demo promise, task model, 10-step demo flow, hosting/build goals: Fly.io + api.ponchii.com + real Android build, ordered technical priorities, definition of done); checklist gained a Current Sprint cut-list with (owner) markers for account/key/DNS moments; roadmap Current Focus now points at the sprint. Built priority 1 scaffolding: Dockerfile (+/data volume for SQLite), .dockerignore (excludes .env), fly.toml (blob-api, /health checks, prod CORS), PORT fallback in http.py verified live (/health ok with no secrets, truthful offline mode), and docs/dev/deploy-fly.md with exact owner steps (fly auth/app/volume/secrets/deploy, api.ponchii.com DNS+cert). 276 tests pass. Landed ba99c97 + 84e5a3a on dev (local; push awaits grant). NEXT: EAS production Android profile, then Supabase auth against hosted API, then projects-in-conversation and autopilot activity log. |
 
 ## Update Rules
 
