@@ -709,7 +709,12 @@ def main() -> None:
 
     load_dotenv()
     host = os.environ.get("ASSISTANT_API_HOST", "127.0.0.1")
-    port = int(os.environ.get("ASSISTANT_API_PORT", "8000"))
+    # Container hosts (Fly.io, Cloud Run) conventionally inject PORT.
+    port = int(
+        os.environ.get("ASSISTANT_API_PORT")
+        or os.environ.get("PORT")
+        or "8000"
+    )
     uvicorn.run(create_fastapi_app(), host=host, port=port)
 
 
