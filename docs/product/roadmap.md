@@ -266,18 +266,14 @@ Definition of done:
 
 ## Current Focus
 
-Phase 1 (Operator Spine) has largely landed: DB-backed connector status,
-connect/disconnect, activity events, and approval records all exist. The focus
-has moved to **Phase 6: Real Doer Loop**.
+The current sprint is the **next-week showable MVP**
+(`docs/product/mvp-demo.md`, target ~2026-07-09): hosted API on Fly.io at
+api.ponchii.com, a real Android build, Supabase auth in the real app,
+reliable text/voice turns, projects surfaced in conversation, the
+GitHub/Codex/Claude demo path, and the autopilot foundation (activity log,
+task chooser, delegation packet, never-touch rules).
 
-Immediate sequence:
-
-1. Ask and store the user's name on first meeting, then greet by name.
-2. Extend the Codex do-loop into a GitHub connector that opens a branch + PR.
-3. Finish the speech/content split (notes, calendar, memory) and render
-   `content` in mobile, desktop, and web.
-4. Add project-scoped vs global connector selection.
-
-Phase 1 loose ends to mop up alongside: persist activity events and approval
-requests to SQLite/Postgres, wire the web connector status row to DB-backed
-state, and add friendly timeout + API serialization tests.
+The GitHub doer loop landed (natural-language "open a PR" → branch + PR
+under approval). Longer-term sequencing continues per Phases 6–10 after the
+demo: speech/content split across all clients, project-scoped connectors,
+persisted activity/approvals, and the full autopilot loop.

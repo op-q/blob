@@ -54,6 +54,8 @@ docs/
 - `roadmap.md` — narrative roadmap, phase order, and V1 definition of done.
 - `autopilot.md` — supervised autonomy: the self-improvement loop, ownership
   model, never-touch list, and standing permissions.
+- `mvp-demo.md` — the current sprint: next-week showable MVP, demo flow, and
+  ordered technical priorities.
 - `interaction-model.md` — the one permanent interaction model: conversation
   controls state.
 - `discussion-behavior.md` — always-answer, connector-awareness, and

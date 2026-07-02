@@ -21,6 +21,42 @@ Use it like this:
 - Move work forward only when it fits the product thesis.
 - Keep docs, tests, and server-owned contracts in sync with behavior changes.
 
+## Current Sprint: Next-Week MVP Demo (target ~2026-07-09)
+
+Goal: a showable Blob — real Android build talking to a hosted API, one
+alive conversation that plans, delegates, and reports. Spec:
+`docs/product/mvp-demo.md`. Items marked **(owner)** need the owner's
+account, key, or approval and cannot be finished by an agent alone.
+
+1. Hosted API:
+   - [ ] Fly.io deploy scaffolding: Dockerfile, fly.toml, PORT/host
+     handling, prod CORS.
+   - [ ] Deploy to Fly.io **(owner: `fly auth` + app create + secrets)**.
+   - [ ] Route `https://api.ponchii.com` **(owner: DNS + cert)**.
+2. Real Android build:
+   - [ ] EAS production build profile pointed at
+     `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com` **(owner: EAS
+     account/build)**.
+   - [ ] Fix all build blockers.
+3. [ ] Supabase auth/session working in the real app against the hosted API.
+4. [ ] Text turn reliable against the hosted API.
+5. [ ] Voice in/out against the hosted API (ElevenLabs needs credits
+   **(owner)**; expo-speech fallback must stay solid).
+6. [ ] Projects surfaced in conversation: list, enter, plan, current state.
+7. [ ] GitHub + Codex demo path: repo context read, task delegated, PR-ready
+   work under approval **(owner: PAT + OpenAI key connect)**.
+8. [ ] Claude worker path documented as a task-packet handoff callable from
+   Blob (`/task packet claude` exists; make Blob offer it naturally).
+9. Autopilot foundation:
+   - [ ] Persistent activity log (task, reason, files, checks, review,
+     commit, next).
+   - [ ] Task chooser + delegation packet from the backlog docs.
+   - [ ] "Keep improving yourself while I'm away" starts a supervised loop
+     demo; never-touch list at minimum strongly documented, enforced where
+     feasible.
+10. [ ] Mobile polish pass: face presence (Rive if ready, blank reserve if
+    not), content rendering, one-screen feel.
+
 ## Milestone 1: Baseline Stabilization
 
 Goal: make the current prototype understandable, runnable, and honest about
