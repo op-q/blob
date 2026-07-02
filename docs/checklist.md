@@ -3,6 +3,13 @@
 This is the living checklist for Blob. Keep it practical: small checkpoints,
 clear done criteria, and server-first behavior over roadmap theater.
 
+The end goal (see `docs/product/roadmap.md` → End Goal): **Blob can use
+anything and help with anything** — any granted tool becomes usable through
+one conversation under server-owned policy, any plain-language goal gets real
+background work or a truthful gap report, and the interface stays one
+companion. Milestones 1–8 build the operator; milestones 9–11 close the gap
+to that end state.
+
 For the phase narrative and definition of done, read
 `docs/product/roadmap.md`. This file is the tactical checklist.
 
@@ -292,6 +299,119 @@ CI -> staging -> manual prod, with Blob keeping its own local brain.
   round-tripping the local model.
 - [ ] Make approval UX mainstream-friendly instead of `/approve <id>`.
 - [ ] Switch local storage from SQLite to Postgres (separate track).
+
+## Milestone 9: Use Anything (Universal Connector Fabric)
+
+Goal: adding a capability is a conversation, not a code change. A new service
+goes from URL/grant to an approved first action with no bespoke server code.
+
+Dynamic sources:
+
+- [ ] Expose approved MCP tool execution through terminal and API commands,
+  not just tests.
+- [ ] Add remote MCP transports (HTTP/SSE) behind the existing admission
+  rules, including authenticated servers.
+- [ ] Add OpenAPI/discovery-doc ingestion as the second dynamic connector
+  source, normalized into the same global catalog.
+- [ ] Rework Calendar onto a dynamic source (MCP or Google discovery doc)
+  as proof that service-specific runtime paths can retire.
+- [ ] Add a conversation-owned admission flow: Blob proposes a discovered
+  candidate, the user approves, the catalog records who admitted it and why.
+
+Auth and secrets:
+
+- [ ] Build an OAuth broker (Google first): connect, stored grant, refresh,
+  revoke, all server-owned.
+- [ ] Encrypt all connector tokens at rest (extend the credential-salt path
+  to every stored secret).
+- [ ] Add scoped grants per connector (read-only vs write scopes recorded and
+  enforced).
+- [ ] Keep every key/grant entry in safe UI surfaces (web connect form),
+  never chat.
+
+Safety rails (required before wide execution):
+
+- [ ] Sandbox connector-provided code, files, and tool output.
+- [ ] Add prompt-injection handling so MCP/web content cannot steer actions.
+- [ ] Enforce per-connector budgets and rate limits in `ConnectorExecutor`.
+- [ ] Attach provenance to every result so Blob can cite which connector
+  produced it.
+- [ ] Persist activity events and approval requests to durable storage.
+- [ ] Add approval expiration, cancellation, and replay protection.
+
+Scope:
+
+- [ ] Add project-scoped vs global connectors with `[global]` /
+  `[project:X]` context selection.
+- [ ] Add per-project connector autonomy levels (safe by default, tunable by
+  talking to Blob).
+
+Done when: a brand-new MCP or OpenAPI service reaches an approved first
+action in one conversation, with policy, approval, provenance, and audit all
+applied and no new server code written.
+
+## Milestone 10: Help With Anything (Goal Router + Background Operator)
+
+Goal: any plain-language goal gets real work or a truthful gap report.
+
+Routing:
+
+- [ ] Build the universal goal router: every intent maps to a real backend, a
+  clarifying question, or an honest "can't yet — connect X".
+- [ ] Widen coding-intent detection (bare "build X") as the router's first
+  proving case.
+- [ ] Add the connector-gap reply: name the missing capability and offer the
+  real connect step instead of narrating fake help.
+- [ ] Route at least three non-code domains end to end (e.g. search+summarize,
+  calendar draft, email draft) through the same policy path.
+
+Multi-step work:
+
+- [ ] Compose multi-step plans across connectors: read -> draft -> approve ->
+  write, with each step visible.
+- [ ] Grow the background work lane into durable queued task records that
+  survive restarts and resume from stored state.
+- [ ] Add scheduled routines that run from records with owner, schedule,
+  approval policy, and run log.
+- [ ] Add proactive follow-ups when watched work changes state ("your PR went
+  green").
+- [ ] Add budget and rate limits per routine.
+
+Trust surface:
+
+- [ ] Make approval UX mainstream: voice-friendly yes/no moments with clear
+  stakes, not `/approve <id>`.
+- [ ] Keep "what are you doing / what are you waiting on" answerable at any
+  moment from server state.
+- [ ] Add stop/pause for any background task or routine by just saying so.
+- [ ] Require a server result before Blob claims any work happened (extend the
+  existing truthfulness guard to background lanes).
+
+Done when: a goal in any connected domain goes from one spoken sentence to
+finished background work plus an honest report — and a goal in an unconnected
+domain gets a truthful gap answer with a connect offer.
+
+## Milestone 11: Anywhere (Surfaces + Scale)
+
+Goal: the same companion everywhere the user is, ready for more users than one.
+
+- [ ] Switch primary storage from SQLite to Postgres.
+- [ ] Move live-session presence/state to Redis or Postgres for multi-worker
+  deploys.
+- [ ] Render the full response contract (content, work runs, approvals,
+  activity) on mobile, desktop, and web — not just terminal.
+- [ ] Ship the production full-body slime `.riv` with the complete state
+  contract.
+- [ ] Polish the ElevenLabs voice path: latency, interruption, barge-in with
+  real device audio.
+- [ ] Add hosted deployment with observability and audit retention.
+- [ ] Wire billing/entitlements to real accounts.
+- [ ] Validate the full loop end to end on terminal, API, mobile, and web with
+  one shared account.
+
+Done when: one account gives one continuous Blob across phone, desktop,
+terminal, and web, and a stranger can sign up, connect a service, and get
+real help the same day.
 
 ## Standing Hygiene
 

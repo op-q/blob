@@ -6,6 +6,34 @@ connectors, approvals, and thin clients.
 This roadmap is the narrative plan. `docs/checklist.md` is the tactical
 checkpoint list. Keep both aligned when priorities change.
 
+## End Goal
+
+Blob's end goal is simple to say and long to build: **Blob can use anything
+and help with anything.**
+
+- **Use anything.** Any tool or service the user grants — code hosts,
+  calendars, email, files, search, home devices, media, arbitrary MCP/OpenAPI
+  surfaces — becomes usable through one conversation, admitted and executed
+  under server-owned policy, approvals, and audit. Adding a new service should
+  not require shipping bespoke Blob code for it.
+- **Help with anything.** Any kind of work — coding, writing, research,
+  scheduling, buying, organizing, monitoring — can be handed to Blob in plain
+  words. Blob decomposes it, uses the tools it has, works in the background,
+  and comes back with results. When it lacks a tool, it says so truthfully and
+  proposes the connect instead of narrating fake help.
+- **One companion.** Through all of that, the interface stays one
+  conversation with one character. Capability grows behind Blob, never as
+  dashboards in front of the user.
+
+The end state is measured, not vibed:
+
+1. A brand-new service can go from "connect this" to an approved first action
+   in one conversation, with no new server code.
+2. A goal in any connected domain can go from one spoken sentence to finished
+   background work with an honest report of what happened.
+3. A missing capability always produces a truthful "I can't yet — connect X?"
+   rather than an invention.
+
 ## North Star
 
 Blob V1 should feel like a small, trustworthy operator:
@@ -142,6 +170,74 @@ Definition of done:
 - Blob remembers who it is talking to and renders data (not just voice) on
   every client.
 - Non-Codex intents route to real backends instead of being narrated.
+
+## Phase 7: Use Anything (Universal Connector Fabric)
+
+Goal: make adding a capability a conversation, not a code change. This is the
+"use anything" half of the end goal.
+
+Must land:
+
+- Dynamic MCP execution reachable from real surfaces (terminal, API, mobile),
+  not just tests.
+- Remote MCP transports (HTTP/SSE) with authenticated admission.
+- OpenAPI/discovery-doc ingestion as a second dynamic source.
+- An OAuth broker (Google first) with stored grants, refresh, and revoke.
+- Encrypted tokens at rest and scoped, per-connector grants.
+- Project-scoped vs global connector selection.
+- Sandboxing and prompt-injection defense for connector/tool output.
+- Provenance on results so Blob can cite which connector produced what.
+- Per-connector budgets and rate limits.
+- The connector-gap flow: when Blob lacks a tool it names the gap and offers
+  the real connect step.
+
+Definition of done:
+
+- A brand-new MCP or OpenAPI service goes from URL to an approved first action
+  in one conversation, with no bespoke server code.
+- No connector output can trigger execution without passing policy, approval,
+  and audit.
+
+## Phase 8: Help With Anything (Goal Router + Background Operator)
+
+Goal: any plain-language goal either gets real work done or a truthful gap
+report. This is the "help with anything" half of the end goal.
+
+Must land:
+
+- A universal goal router: every intent maps to a real backend, a clarifying
+  question, or an honest "can't yet — connect X".
+- Multi-step plans across connectors (read -> draft -> approve -> write).
+- Durable queued tasks grown out of the background work lane, resumable from
+  stored state.
+- Scheduled routines that run from records, not chat history.
+- Proactive follow-ups when watched work changes state ("your PR is green").
+- Mainstream approval UX: voice-friendly yes/no moments, not `/approve <id>`.
+- Always-available "what are you doing / waiting on" activity summaries.
+
+Definition of done:
+
+- A user can hand Blob a goal in any connected domain and get finished
+  background work plus an honest report.
+- Blob never silently drops a goal and never pretends to have done one.
+
+## Phase 9: Anywhere (Surfaces + Scale)
+
+Goal: the same companion, everywhere the user is, for many users.
+
+Must land:
+
+- Postgres as the primary store; live presence in Redis/Postgres for
+  multi-worker deploys.
+- Mobile, desktop, web, and terminal all render the full response contract
+  (content, work runs, approvals) — one Blob across every surface.
+- Production Blob `.riv` character and voice polish.
+- Hosted deployment, billing, and account lifecycle.
+
+Definition of done:
+
+- One account, one Blob, continuous across phone, desktop, terminal, and web.
+- A stranger can sign up, connect a service, and get real help the same day.
 
 ## Current Focus
 
