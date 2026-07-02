@@ -67,9 +67,26 @@ curl -s https://api.ponchii.com/health
 
 ## Production Client Wiring
 
-- Mobile production builds: `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com`
+- `apps/mobile/eas.json` already pins
+  `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com` into the `preview` and
+  `production` profiles.
 - If a web origin needs the API later, add it to
   `ASSISTANT_ALLOWED_ORIGINS` in `fly.toml` (comma-separated) and redeploy.
+
+## Android Builds Against The Hosted API (owner)
+
+```bash
+cd apps/mobile
+
+# Sideloadable demo APK (internal distribution, no Metro/dev server)
+npx eas build --platform android --profile preview
+
+# Google Play internal-testing AAB (auto-incremented version)
+npx eas build --platform android --profile production
+```
+
+Both profiles bake in the hosted API URL at build time. The dev-client
+profile keeps using the local `.env` / Metro flow and is unaffected.
 
 ## What Persists Where
 

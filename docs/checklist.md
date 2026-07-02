@@ -29,14 +29,14 @@ alive conversation that plans, delegates, and reports. Spec:
 account, key, or approval and cannot be finished by an agent alone.
 
 1. Hosted API:
-   - [ ] Fly.io deploy scaffolding: Dockerfile, fly.toml, PORT/host
-     handling, prod CORS.
+   - [x] Fly.io deploy scaffolding: Dockerfile, fly.toml, PORT/host
+     handling, prod CORS (boot-verified `/health` under container env).
    - [ ] Deploy to Fly.io **(owner: `fly auth` + app create + secrets)**.
    - [ ] Route `https://api.ponchii.com` **(owner: DNS + cert)**.
 2. Real Android build:
-   - [ ] EAS production build profile pointed at
-     `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com` **(owner: EAS
-     account/build)**.
+   - [x] EAS `preview` (sideloadable APK) and `production` (Play AAB)
+     profiles pinned to `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com`.
+   - [ ] Run the builds **(owner: EAS account/build)**.
    - [ ] Fix all build blockers.
 3. [ ] Supabase auth/session working in the real app against the hosted API.
 4. [ ] Text turn reliable against the hosted API.
