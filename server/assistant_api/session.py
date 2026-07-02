@@ -52,6 +52,7 @@ class AssistantResponse:
     session_id: str | None = None
     needs_connect: str | None = None
     current_project: str | None = None
+    response_source: str | None = None
     energy: float | None = None
     prop: int | None = None
     face_variant: str | None = None
@@ -223,6 +224,12 @@ class AssistantSession:
                 ),
             )
         )
+
+    def idle_nudge_response(self) -> AssistantResponse | None:
+        if not self.awake or self.knocked_out or self.runtime is None:
+            return None
+
+        return self._remember(self.runtime.respond_to_idle_nudge())
 
     def _respond_while_sleeping(self, command: str) -> AssistantResponse:
         if is_wake_command(command):

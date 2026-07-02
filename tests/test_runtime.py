@@ -96,6 +96,7 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(response.speech, "I can help with that.")
         self.assertEqual(response.face_state, FaceState.SPEAKING)
+        self.assertEqual(response.response_source, "model:fixed")
 
     def test_runtime_can_handle_open_ended_discussion(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="Let us discuss it."))
@@ -315,7 +316,7 @@ class RuntimeTests(unittest.TestCase):
 
         response = runtime.respond(TerminalMessage(text="hi"))
 
-        self.assertEqual(response.speech, "Hey.")
+        self.assertEqual(response.speech, "Hey. Den light on.")
 
     def test_runtime_passes_available_service_names_to_reasoning_provider(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="Ready."))
@@ -386,6 +387,52 @@ class RuntimeTests(unittest.TestCase):
             "Situation: many repeated greetings",
             provider.last_request.messages[0].content,
         )
+
+    def test_idle_nudge_is_proactive_and_uses_model_context(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Still here. Tiny den light on.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+        runtime.respond(TerminalMessage(text="help me plan ponchii"))
+
+        response = runtime.respond_to_idle_nudge()
+
+        self.assertEqual(response.face_state, FaceState.LISTENING)
+        self.assertEqual(response.speech, "Still here. Tiny den light on.")
+        self.assertEqual(response.response_source, "proactive-model:fixed")
+        self.assertIn("Proactive Idle Nudge", provider.last_request.messages[0].content)
+        self.assertIn("mutual partner conversation", provider.last_request.messages[0].content)
+        self.assertTrue(
+            any(
+                message.content == "help me plan ponchii"
+                for message in provider.last_request.messages
+            )
+        )
+
+    def test_idle_nudge_fallback_is_not_needy(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="What's on your mind?")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond_to_idle_nudge()
+
+        self.assertTrue(response.speech)
+        self.assertNotIn("why", response.speech.lower())
+        self.assertNotIn("not responding", response.speech.lower())
+
+    def test_idle_nudge_hides_dev_model_failure_text(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(
+                speech="[brain unavailable — unusable output 'empty']"
+            )
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond_to_idle_nudge()
+
+        self.assertNotIn("brain unavailable", response.speech)
+        self.assertNotIn("unusable output", response.speech)
 
     def test_runtime_handles_laughter_simply(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="Small laugh accepted."))
@@ -611,7 +658,7 @@ class RuntimeTests(unittest.TestCase):
 
         response = runtime.respond(TerminalMessage(text="hey"))
 
-        self.assertEqual(response.speech, "Hey.")
+        self.assertEqual(response.speech, "Hey. Den light on.")
         self.assertIsNotNone(provider.last_request)
         self.assertIn(
             "Directed Conversation Reflex",
@@ -1061,14 +1108,14 @@ class RuntimeTests(unittest.TestCase):
         )
         status_after_disconnect = runtime.respond(TerminalMessage(text="/connector status"))
 
-        self.assertIn("web_search: not_connected", status_before.content)
+        self.assertIn("web search: not_connected", status_before.content)
         self.assertEqual(connected.face_state, FaceState.DONE)
         self.assertIn("web_search is now connected", connected.speech)
-        self.assertIn("web_search: connected", status_after_connect.content)
+        self.assertIn("web search: connected", status_after_connect.content)
         self.assertEqual(searched.face_state, FaceState.FOCUSED)
         self.assertEqual(disconnected.face_state, FaceState.DONE)
         self.assertIn("web_search is now disconnected", disconnected.speech)
-        self.assertIn("web_search: not_connected", status_after_disconnect.content)
+        self.assertIn("web search: not_connected", status_after_disconnect.content)
 
     def test_runtime_does_not_connect_internal_connector(self) -> None:
         runtime = AssistantRuntime()
@@ -1708,8 +1755,9 @@ class ConnectorGroundingTests(unittest.TestCase):
         lines = runtime.connector_grounding_lines()
         joined = "\n".join(lines)
 
-        for name in ("codex_cloud", "github", "calendar", "web_search", "notes"):
+        for name in ("Codex", "github", "calendar", "web search", "notes"):
             self.assertIn(name, joined)
+        self.assertNotIn("codex_cloud", joined)
         self.assertIn("ONLY these exist", joined)
         self.assertIn("never collect usernames, passwords, or API keys", joined)
 
@@ -1721,7 +1769,8 @@ class ConnectorGroundingTests(unittest.TestCase):
 
         system_prompt = provider.last_request.messages[0].content
         self.assertIn("Real connectors (ONLY these exist", system_prompt)
-        self.assertIn("codex_cloud", system_prompt)
+        self.assertIn("Codex", system_prompt)
+        self.assertNotIn("codex_cloud", system_prompt)
 
     def test_connect_codex_returns_real_step_without_calling_model(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
@@ -1730,8 +1779,8 @@ class ConnectorGroundingTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="connect codex"))
 
         self.assertIsNone(provider.last_request)
-        self.assertIn("codex_cloud", response.speech)
-        self.assertIn("connect=codex_cloud", response.speech)
+        self.assertIn("Codex", response.speech)
+        self.assertNotIn("codex_cloud", response.speech)
         self.assertEqual(response.needs_connect, "codex_cloud")
         self.assertNotIn("MODEL SPOKE", response.speech)
 
@@ -1742,7 +1791,8 @@ class ConnectorGroundingTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="help me connect ChatGPT"))
 
         self.assertIsNone(provider.last_request)
-        self.assertIn("codex_cloud", response.speech)
+        self.assertIn("ChatGPT", response.speech)
+        self.assertNotIn("codex_cloud", response.speech)
         self.assertEqual(response.needs_connect, "codex_cloud")
 
     def test_codex_cloud_without_stored_key_is_not_reported_connected(self) -> None:
@@ -1774,7 +1824,10 @@ class ConnectorGroundingTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="connect ChatGPT"))
 
         self.assertEqual(runtime.connector_status_for("codex_cloud"), "not_connected")
-        self.assertIn("codex_cloud", response.speech)
+        self.assertIn("ChatGPT", response.speech)
+        self.assertIn("not connected", response.speech)
+        self.assertNotIn("codex_cloud", response.speech)
+        self.assertNotIn("pile", response.speech.lower())
         self.assertEqual(response.needs_connect, "codex_cloud")
         self.assertNotIn("Already in the pile", response.speech)
 
@@ -1785,8 +1838,32 @@ class ConnectorGroundingTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="please connect it"))
 
         self.assertIsNone(provider.last_request)
-        self.assertIn("codex_cloud", response.speech)
+        self.assertIn("Codex", response.speech)
+        self.assertNotIn("codex_cloud", response.speech)
         self.assertIn("github", response.speech)
+
+    def test_connected_codex_explains_current_project_scope(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        runtime = AssistantRuntime(
+            connected_services={"codex_cloud"},
+            project_repository=ProjectRepository(connection),
+            project_user_id="user-1",
+        )
+        runtime.respond(TerminalMessage(text="create project ponchii"))
+
+        response = runtime.respond(TerminalMessage(text="connect ChatGPT"))
+
+        self.assertIn("ChatGPT is connected for your account", response.speech)
+        self.assertIn("Current project: ponchii", response.speech)
+        self.assertIn("existing key", response.speech)
+        self.assertIn("project-specific config", response.speech)
+        self.assertNotIn("pile", response.speech.lower())
 
     def test_connect_it_resolves_recently_mentioned_connector(self) -> None:
         provider = SequenceReasoningProvider(("Sure.",))
@@ -1807,17 +1884,28 @@ class ConnectorGroundingTests(unittest.TestCase):
         self.assertIn("built in", response.speech)
         self.assertNotIn("MODEL SPOKE", response.speech)
 
-    def test_status_question_is_not_hijacked_by_connect_intent(self) -> None:
+    def test_status_question_uses_deterministic_connector_status(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="model handles it"))
         runtime = AssistantRuntime(reasoning_provider=provider)
 
         response = runtime.respond(TerminalMessage(text="is github connected yet?"))
 
-        # "connected" is a status question, not a connect request: it must reach
-        # the model, not the deterministic connect-intent grounding.
-        self.assertIsNotNone(provider.last_request)
-        self.assertNotIn("isn't in my pile", response.speech)
-        self.assertNotIn("Connect what?", response.speech)
+        self.assertIsNone(provider.last_request)
+        self.assertIn("github is not connected yet", response.speech)
+        self.assertNotIn("pile", response.speech.lower())
+
+    def test_chatgpt_status_question_uses_chatgpt_display_name(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="model handles it"))
+        runtime = AssistantRuntime(
+            connected_services={"codex_cloud"},
+            reasoning_provider=provider,
+        )
+
+        response = runtime.respond(TerminalMessage(text="is ChatGPT connected?"))
+
+        self.assertIsNone(provider.last_request)
+        self.assertIn("ChatGPT is connected for your account", response.speech)
+        self.assertNotIn("codex_cloud", response.speech)
 
 
 class ProjectRuntimeTests(unittest.TestCase):
@@ -1901,6 +1989,11 @@ class CodexDoLoopTests(unittest.TestCase):
         )
 
         self.assertIn("connected", offer.speech.lower())
+        self.assertIn("Codex", offer.speech)
+        self.assertIn("account", offer.speech.lower())
+        self.assertIn("project", offer.speech.lower())
+        self.assertNotIn("codex_cloud", offer.speech)
+        self.assertNotIn("pile", offer.speech.lower())
         self.assertIn("What should I send to Codex", ask.speech)
         # The model was never asked to speak — Codex actually ran.
         self.assertIsNone(provider.last_request)

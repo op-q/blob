@@ -9,6 +9,7 @@ node_modules
 apps/mobile/package-lock.json
 apps/web/package-lock.json
 coverage
+logs/
 *.log
 *.tsbuildinfo
 .env

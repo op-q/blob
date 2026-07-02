@@ -20,15 +20,43 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only without FastAPI
     Request = Any  # type: ignore[assignment, misc]
 
 from .app import ApiApplication, create_app
+from .background_work import WorkRun, WorkRunEvent
+from .chat_logs import ChatSessionLogger
 from .live import LiveServerEvent
 from .security import (
     ApiSecuritySettings,
     install_api_security,
     websocket_origin_allowed,
 )
-from .session import TerminalMessage
+from .session import AssistantResponse, FaceState, TerminalMessage
 
 SPEECH_AUDIO_TTL_SECONDS = 10 * 60
+BACKGROUND_WORK_MARKERS = (
+    "ask codex",
+    "use codex",
+    "tell codex",
+    "send to codex",
+    "run codex",
+    "fix ",
+    "debug ",
+    "implement ",
+    "refactor ",
+    "review ",
+    "write code",
+    "write a script",
+    "create project ",
+    "enter project ",
+    "open project ",
+    "build ",
+    "set up ",
+    "setup ",
+)
+CONNECT_SETUP_MARKERS = (
+    "connect ",
+    "help me connect",
+    "is chatgpt connected",
+    "is codex connected",
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +84,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     security_settings = ApiSecuritySettings.from_environment()
     install_api_security(fastapi_app, security_settings)
     speech_audio_cache: dict[str, SpeechAudioCacheEntry] = {}
+    chat_logger = ChatSessionLogger.from_environment()
 
     @fastapi_app.get("/health")
     def health() -> dict[str, object]:
@@ -155,7 +184,47 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             from fastapi import HTTPException
             raise HTTPException(status_code=400, detail="text is required")
         message = TerminalMessage(text=text)
+        chat_logger.log_user(text)
+        if should_start_background_work(text, body):
+            run = application.work_runs.start(
+                text,
+                lambda: application.runtime.respond(message),
+            )
+            response = background_ack_response(run)
+            chat_logger.log_response("http.work.ack", response)
+            payload = assistant_response_to_dict(response)
+            payload["work_run"] = work_run_to_dict(run)
+            return attach_speech_audio(
+                payload,
+                application.runtime,
+                speech_audio_cache,
+            )
+
         response = application.runtime.respond(message)
+        chat_logger.log_response("http.message.response", response)
+        return attach_speech_audio(
+            assistant_response_to_dict(response),
+            application.runtime,
+            speech_audio_cache,
+        )
+
+    @fastapi_app.get("/v1/work/{run_id}")
+    def get_work_run(run_id: str) -> dict[str, object]:
+        from fastapi import HTTPException
+
+        run = application.work_runs.get(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Work run not found.")
+        return work_run_to_dict(
+            run,
+            runtime=application.runtime,
+            speech_audio_cache=speech_audio_cache,
+        )
+
+    @fastapi_app.post("/v1/nudge")
+    async def send_idle_nudge() -> dict[str, object]:
+        response = application.runtime.respond_to_idle_nudge()
+        chat_logger.log_response("http.nudge.response", response)
         return attach_speech_audio(
             assistant_response_to_dict(response),
             application.runtime,
@@ -191,17 +260,19 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         api_key = creds.get("key", "") or os.environ.get("OPENAI_API_KEY", "").strip()
 
         if not api_key:
+            result = {
+                "error": "No OpenAI key available for transcription",
+                "transcript": "",
+                "face_state": "concerned",
+                "caption": "Not connected",
+                "speech": (
+                    "Connect your OpenAI account first. Tap connect and paste "
+                    "the key in the web form; I do not take keys in chat."
+                ),
+            }
+            chat_logger.log_http_payload("http.audio.error", result)
             return attach_speech_audio(
-                {
-                    "error": "No OpenAI key available for transcription",
-                    "transcript": "",
-                    "face_state": "concerned",
-                    "caption": "Not connected",
-                    "speech": (
-                        "Connect your OpenAI account first. Tap connect and paste "
-                        "the key in the web form; I do not take keys in chat."
-                    ),
-                },
+                result,
                 application.runtime,
                 speech_audio_cache,
             )
@@ -213,32 +284,50 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             from server.connectors.codex_cloud import transcribe_audio_bytes
             transcript = transcribe_audio_bytes(audio_bytes, filename, api_key)
         except Exception as exc:
+            result = {
+                "error": f"Transcription failed: {exc}",
+                "transcript": "",
+                "face_state": "error",
+                "caption": "Transcription failed",
+                "speech": "I couldn't hear that clearly. Try again.",
+            }
+            chat_logger.log_http_payload("http.audio.error", result)
             return attach_speech_audio(
-                {
-                    "error": f"Transcription failed: {exc}",
-                    "transcript": "",
-                    "face_state": "error",
-                    "caption": "Transcription failed",
-                    "speech": "I couldn't hear that clearly. Try again.",
-                },
+                result,
                 application.runtime,
                 speech_audio_cache,
             )
 
         if not transcript:
+            result = {
+                "transcript": "",
+                "face_state": "confused",
+                "caption": "Nothing heard",
+                "speech": "I didn't catch anything. Try speaking a bit louder.",
+            }
+            chat_logger.log_http_payload("http.audio.empty", result)
             return attach_speech_audio(
-                {
-                    "transcript": "",
-                    "face_state": "confused",
-                    "caption": "Nothing heard",
-                    "speech": "I didn't catch anything. Try speaking a bit louder.",
-                },
+                result,
                 application.runtime,
                 speech_audio_cache,
             )
 
         message = TerminalMessage(text=transcript)
+        chat_logger.log_user(transcript)
+        if should_start_background_work(transcript, {}):
+            run = application.work_runs.start(
+                transcript,
+                lambda: application.runtime.respond(message),
+            )
+            response = background_ack_response(run)
+            chat_logger.log_response("http.audio.work.ack", response)
+            result = assistant_response_to_dict(response)
+            result["transcript"] = transcript
+            result["work_run"] = work_run_to_dict(run)
+            return attach_speech_audio(result, application.runtime, speech_audio_cache)
+
         response = application.runtime.respond(message)
+        chat_logger.log_response("http.audio.response", response)
         result = assistant_response_to_dict(response)
         result["transcript"] = transcript
         return attach_speech_audio(result, application.runtime, speech_audio_cache)
@@ -318,9 +407,77 @@ def assistant_response_to_dict(response: Any) -> dict[str, object]:
         "session_id": response.session_id,
         "needs_connect": getattr(response, "needs_connect", None),
         "current_project": getattr(response, "current_project", None),
+        "response_source": getattr(response, "response_source", None),
     }
     add_visual_response_fields(payload, response)
     return payload
+
+
+def work_run_to_dict(
+    run: WorkRun,
+    *,
+    runtime: Any | None = None,
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry] | None = None,
+) -> dict[str, object]:
+    latest_event = run.latest_event()
+    payload: dict[str, object] = {
+        "id": run.id,
+        "prompt": run.prompt,
+        "status": run.status,
+        "created_at": run.created_at,
+        "updated_at": run.updated_at,
+        "latest_event": work_run_event_to_dict(latest_event) if latest_event else None,
+        "events": [work_run_event_to_dict(event) for event in run.events],
+        "error": run.error,
+        "response": None,
+    }
+    if run.response is not None:
+        response_payload = assistant_response_to_dict(run.response)
+        if runtime is not None and speech_audio_cache is not None:
+            response_payload = attach_speech_audio(
+                response_payload,
+                runtime,
+                speech_audio_cache,
+            )
+        payload["response"] = response_payload
+    return payload
+
+
+def work_run_event_to_dict(event: WorkRunEvent) -> dict[str, object]:
+    return {
+        "type": event.type,
+        "message": event.message,
+        "created_at": event.created_at,
+    }
+
+
+def background_ack_response(run: WorkRun) -> Any:
+    return AssistantResponse(
+        face_state=FaceState.WORKING,
+        caption="Working",
+        speech=(
+            "Yep. I started that in the background. Little gears are chewing."
+        ),
+        content=f"Work run: {run.id}",
+        response_source="server-background-ack",
+    )
+
+
+def should_start_background_work(text: str, body: dict[str, Any]) -> bool:
+    if bool(body.get("background")):
+        return True
+
+    command = text.strip().lower()
+    if not command or is_connect_setup_text(command):
+        return False
+
+    return any(marker in command for marker in BACKGROUND_WORK_MARKERS)
+
+
+def is_connect_setup_text(command: str) -> bool:
+    if any(marker in command for marker in CONNECT_SETUP_MARKERS):
+        return True
+    return command.startswith(("/connect", "connect app ", "connect connector "))
 
 
 def add_visual_response_fields(payload: dict[str, object], response: Any) -> None:

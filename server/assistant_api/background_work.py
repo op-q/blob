@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from threading import Lock, Thread
+from uuid import uuid4
+
+from .session import AssistantResponse, FaceState
+
+
+@dataclass(frozen=True)
+class WorkRunEvent:
+    type: str
+    message: str
+    created_at: str
+
+
+@dataclass
+class WorkRun:
+    id: str
+    prompt: str
+    status: str
+    created_at: str
+    updated_at: str
+    events: list[WorkRunEvent] = field(default_factory=list)
+    response: AssistantResponse | None = None
+    error: str | None = None
+
+    def latest_event(self) -> WorkRunEvent | None:
+        return self.events[-1] if self.events else None
+
+
+class BackgroundWorkManager:
+    def __init__(self) -> None:
+        self._runs: dict[str, WorkRun] = {}
+        self._lock = Lock()
+        self._execution_lock = Lock()
+
+    def start(
+        self,
+        prompt: str,
+        worker: Callable[[], AssistantResponse],
+    ) -> WorkRun:
+        now = timestamp()
+        run = WorkRun(
+            id=uuid4().hex,
+            prompt=prompt,
+            status="queued",
+            created_at=now,
+            updated_at=now,
+            events=[
+                WorkRunEvent(
+                    type="queued",
+                    message="Queued background work.",
+                    created_at=now,
+                )
+            ],
+        )
+        with self._lock:
+            self._runs[run.id] = run
+
+        thread = Thread(
+            target=self._run_worker,
+            args=(run.id, worker),
+            daemon=True,
+            name=f"blob-work-{run.id[:8]}",
+        )
+        thread.start()
+        return run
+
+    def get(self, run_id: str) -> WorkRun | None:
+        with self._lock:
+            return self._runs.get(run_id)
+
+    def _run_worker(
+        self,
+        run_id: str,
+        worker: Callable[[], AssistantResponse],
+    ) -> None:
+        self._append_event(run_id, "running", "Started background work.")
+        try:
+            with self._execution_lock:
+                response = worker()
+        except Exception as exc:  # pragma: no cover - defensive worker boundary
+            response = AssistantResponse(
+                face_state=FaceState.ERROR,
+                caption="Work failed",
+                speech="That background job fell over. I logged the bruise.",
+                content=str(exc),
+            )
+            self._finish(run_id, "failed", response, str(exc))
+            return
+
+        self._finish(run_id, "succeeded", response, None)
+
+    def _finish(
+        self,
+        run_id: str,
+        status: str,
+        response: AssistantResponse,
+        error: str | None,
+    ) -> None:
+        message = "Background work finished." if status == "succeeded" else "Background work failed."
+        event = WorkRunEvent(type=status, message=message, created_at=timestamp())
+        with self._lock:
+            run = self._runs.get(run_id)
+            if run is None:
+                return
+            run.status = status
+            run.updated_at = event.created_at
+            run.response = response
+            run.error = error
+            run.events.append(event)
+
+    def _append_event(self, run_id: str, event_type: str, message: str) -> None:
+        event = WorkRunEvent(type=event_type, message=message, created_at=timestamp())
+        with self._lock:
+            run = self._runs.get(run_id)
+            if run is None:
+                return
+            run.status = event_type
+            run.updated_at = event.created_at
+            run.events.append(event)
+
+
+def timestamp() -> str:
+    return datetime.now(UTC).isoformat()

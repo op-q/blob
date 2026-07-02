@@ -1,4 +1,5 @@
 import asyncio
+import time
 import unittest
 import importlib.util
 import sqlite3
@@ -38,6 +39,7 @@ class HttpApiTests(unittest.TestCase):
                 caption="Focused",
                 speech="Locked in.",
                 current_project="ponchii",
+                response_source="model:fixed",
                 energy=0.62,
                 prop=1,
                 face_variant="squint",
@@ -50,6 +52,7 @@ class HttpApiTests(unittest.TestCase):
         self.assertIsNone(minimal["needs_connect"])
         self.assertEqual(rich["energy"], 0.62)
         self.assertEqual(rich["current_project"], "ponchii")
+        self.assertEqual(rich["response_source"], "model:fixed")
         self.assertEqual(rich["prop"], 1)
         self.assertEqual(rich["face_variant"], "squint")
         self.assertEqual(rich["face_intensity"], 0.85)
@@ -167,6 +170,16 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(payload["speech_audio"]["provider"], "elevenlabs")
         self.assertTrue(str(payload["speech_audio"]["url"]).startswith("/v1/audio/replies/"))
 
+    def test_idle_nudge_returns_assistant_response_contract(self) -> None:
+        app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
+        nudge_route = route_endpoint(app, "/v1/nudge")
+
+        payload = asyncio.run(nudge_route())
+
+        self.assertEqual(payload["face_state"], "listening")
+        self.assertTrue(payload["speech"])
+        self.assertIn("response_source", payload)
+
     def test_text_message_returns_structured_connect_need(self) -> None:
         runtime = AssistantRuntime()
         app = create_fastapi_app(create_app(runtime=runtime))
@@ -175,6 +188,26 @@ class HttpApiTests(unittest.TestCase):
         payload = asyncio.run(message_route({"text": "help me connect ChatGPT"}))
 
         self.assertEqual(payload["needs_connect"], "codex_cloud")
+
+    def test_text_message_can_start_background_work_run(self) -> None:
+        runtime = AssistantRuntime()
+        app = create_fastapi_app(create_app(runtime=runtime))
+        message_route = route_endpoint(app, "/v1/message")
+        work_route = route_endpoint(app, "/v1/work/{run_id}")
+
+        payload = asyncio.run(
+            message_route({"text": "write code for a tiny debounce helper", "background": True})
+        )
+
+        self.assertEqual(payload["face_state"], "working")
+        self.assertIn(payload["work_run"]["status"], {"queued", "running", "succeeded"})
+        run_id = payload["work_run"]["id"]
+
+        final = wait_for_http_work_run(work_route, run_id)
+
+        self.assertEqual(final["status"], "succeeded")
+        self.assertIsNotNone(final["response"])
+        self.assertTrue(final["response"]["speech"])
 
 
 class FakeRequest:
@@ -205,6 +238,16 @@ def route_endpoint(app, path):  # type: ignore[no-untyped-def]
         if getattr(route, "path", None) == path:
             return route.endpoint
     raise AssertionError(f"No route registered for {path}")
+
+
+def wait_for_http_work_run(work_route, run_id: str):  # type: ignore[no-untyped-def]
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        payload = work_route(run_id)
+        if payload["status"] in {"succeeded", "failed"}:
+            return payload
+        time.sleep(0.01)
+    raise AssertionError("Background work run did not finish.")
 
 
 def runtime_with_connector_repository() -> tuple[AssistantRuntime, sqlite3.Connection]:

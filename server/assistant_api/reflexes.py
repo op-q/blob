@@ -402,16 +402,16 @@ def greeting_directive(
         situation = "first greeting"
         options = (
             "Yo.",
-            "Yo. Awake.",
-            "Small yo.",
-            "Yo. Little light on.",
-            "Yo. I am up.",
+            "Yo. Den light on.",
+            "Small yo. Hoard intact.",
+            "Yo. One eye open.",
+            "Yo. I have been dragged from a tiny nap.",
         ) if command == "yo" else (
-            "Hey.",
-            "Hey. Awake.",
-            "Hi. Little light on.",
-            "Hey. I am up.",
-            "Hello. Tiny systems online.",
+            "Hey. Den light on.",
+            "Hey. One eye open.",
+            "Hi. Hoard intact.",
+            "Hey. I have been dragged from a tiny nap.",
+            "Hello. Tiny systems reluctantly online.",
         )
     elif greeting_count == 2:
         situation = "repeated greeting"

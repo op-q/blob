@@ -119,6 +119,7 @@ class AssistantRuntime:
     pending_approvals: dict[str, ServiceRequest] = field(default_factory=dict)
     activity_events: list[ServiceActivityEvent] = field(default_factory=list)
     current_project_id: str | None = None
+    idle_nudge_count: int = 0
 
     def __post_init__(self) -> None:
         if self.memory_repository is not None and self.memory_user_id is not None:
@@ -188,7 +189,12 @@ class AssistantRuntime:
         )
         if reflex_response is not None:
             if isinstance(reflex_response, AssistantResponse):
-                return self.finalize_response(text, command, reflex_response)
+                return self.finalize_response(
+                    text,
+                    command,
+                    reflex_response,
+                    source="server-reflex",
+                )
 
             directed_response = self.respond_to_directive(
                 text=text,
@@ -199,7 +205,12 @@ class AssistantRuntime:
                     *task_context_lines(self.current_task()),
                 ],
             )
-            return self.finalize_response(text, command, directed_response)
+            return self.finalize_response(
+                text,
+                command,
+                directed_response,
+                source=f"directed-model:{self.reasoning_provider.name}",
+            )
 
         # If we asked the user for a Codex task last turn, capture this message as
         # that task before anything else can claim it (coding tasks often contain
@@ -207,6 +218,13 @@ class AssistantRuntime:
         codex_capture = self.capture_codex_prompt(text, command)
         if codex_capture is not None:
             return self.finalize_response(text, command, codex_capture)
+
+        connector_status_response = self.respond_to_connector_status_question(
+            text,
+            command,
+        )
+        if connector_status_response is not None:
+            return self.finalize_response(text, command, connector_status_response)
 
         connect_response = self.respond_to_connect_intent(text, command)
         if connect_response is not None:
@@ -264,6 +282,58 @@ class AssistantRuntime:
                 caption=caption_for(model_response.suggested_face_state),
                 speech=speech,
             ),
+            source=f"model:{self.reasoning_provider.name}",
+        )
+
+    def respond_to_idle_nudge(self) -> AssistantResponse:
+        self.idle_nudge_count += 1
+        intent_lines = [
+            *self.identity_context_lines(),
+            *task_context_lines(self.current_task()),
+            *project_context_lines(self.current_project()),
+        ]
+        request = ReasoningRequest(
+            messages=[
+                ConversationMessage(
+                    role=MessageRole.SYSTEM,
+                    content=idle_nudge_prompt(intent_lines, self.idle_nudge_count),
+                ),
+                *self.history[-MAX_REASONING_HISTORY_MESSAGES:],
+                ConversationMessage(
+                    role=MessageRole.USER,
+                    content=(
+                        "The user has gone quiet. Speak first with a brief, useful "
+                        "check-in based on the current context."
+                    ),
+                ),
+            ],
+            available_services=self.service_registry.names(),
+        )
+        model_response = self.generate_directive_response(
+            request,
+            ConversationDirective(
+                face_state=FaceState.LISTENING,
+                caption="Checking in",
+                situation="idle proactive nudge",
+                instruction="",
+                fallback_speech=idle_nudge_fallback(
+                    self.idle_nudge_count,
+                    self.current_project(),
+                ),
+            ),
+        )
+        speech = sanitize_directed_blob_speech(
+            model_response.speech,
+            fallback=idle_nudge_fallback(self.idle_nudge_count, self.current_project()),
+        )
+        response = AssistantResponse(
+            face_state=FaceState.LISTENING,
+            caption="Checking in",
+            speech=speech,
+        )
+        return self.finalize_proactive_response(
+            response,
+            source=f"proactive-model:{self.reasoning_provider.name}",
         )
 
     def identity_context_lines(self) -> list[str]:
@@ -437,8 +507,16 @@ class AssistantRuntime:
         user_text: str,
         command: str,
         response: AssistantResponse,
+        *,
+        source: str | None = None,
     ) -> AssistantResponse:
         fresh_response = self.avoid_exact_repeat(command, response)
+        response_source = source or fresh_response.response_source or "server"
+        if fresh_response.response_source != response_source:
+            fresh_response = replace(
+                fresh_response,
+                response_source=response_source,
+            )
         if fresh_response.current_project is None:
             current_project = self.current_project()
             if current_project is not None:
@@ -449,6 +527,30 @@ class AssistantRuntime:
         self.remember_exchange(user_text, fresh_response.speech)
         self.memory_book.capture_from_exchange(user_text, fresh_response.speech)
         self.cache_reply(user_text, command, fresh_response)
+        return fresh_response
+
+    def finalize_proactive_response(
+        self,
+        response: AssistantResponse,
+        *,
+        source: str,
+    ) -> AssistantResponse:
+        fresh_response = self.avoid_exact_repeat("", response)
+        if fresh_response.response_source != source:
+            fresh_response = replace(fresh_response, response_source=source)
+        if fresh_response.current_project is None:
+            current_project = self.current_project()
+            if current_project is not None:
+                fresh_response = replace(
+                    fresh_response,
+                    current_project=current_project.name,
+                )
+        self.history.append(
+            ConversationMessage(
+                role=MessageRole.ASSISTANT,
+                content=fresh_response.speech,
+            )
+        )
         return fresh_response
 
     def avoid_exact_repeat(
@@ -1512,7 +1614,9 @@ class AssistantRuntime:
             "other service as connectable):",
         ]
         for status in statuses:
-            lines.append(f"- {status['name']}: {status['status']}")
+            lines.append(
+                f"- {connector_display_name(str(status['name']))}: {status['status']}"
+            )
         lines.append(
             "Never deny that a listed connector can be connected, and never invent "
             "connect steps for one that is not listed. You never collect usernames, "
@@ -1520,7 +1624,7 @@ class AssistantRuntime:
             "web connect form or a /connect command."
         )
         lines.append(
-            "codex_cloud is for coding/dev delegation ONLY. Never offer or imply it "
+            "Codex is for coding/dev delegation ONLY. Never offer or imply it "
             "for non-coding tasks like weather, email, or search; use the matching "
             "connector instead (e.g. weather for weather)."
         )
@@ -1556,7 +1660,7 @@ class AssistantRuntime:
         }
 
         if target is None:
-            options = ", ".join(known)
+            options = ", ".join(connector_display_name(name) for name in known)
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Connect",
@@ -1567,17 +1671,18 @@ class AssistantRuntime:
             )
 
         status = status_by_name.get(target, "not_connected")
+        display_name = connector_display_name_for_request(target, command)
         if status == "connected":
             return AssistantResponse(
                 face_state=FaceState.HAPPY,
                 caption="Connect",
-                speech=f"{target}? Already in the pile — it's connected. Want me to use it?",
+                speech=self.connected_connector_speech(target, display_name),
             )
         if status == "internal":
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Connect",
-                speech=f"{target} is built in — nothing to connect. It just works.",
+                speech=f"{display_name} is built in — nothing to connect. It just works.",
             )
 
         step = _connector_connect_prompt(target)
@@ -1589,7 +1694,7 @@ class AssistantRuntime:
         return AssistantResponse(
             face_state=FaceState.FOCUSED,
             caption="Connect",
-            speech=f"{target} isn't in my pile yet. {step}",
+            speech=f"{display_name} is not connected yet. {step}",
             needs_connect=target,
         )
 
@@ -1599,6 +1704,76 @@ class AssistantRuntime:
             if match is not None:
                 return match
         return None
+
+    def respond_to_connector_status_question(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if not _is_connector_status_question(command):
+            return None
+
+        statuses = self.connector_statuses()
+        known = [str(status["name"]) for status in statuses]
+        target = _match_connector_alias(command, known)
+        if target is None:
+            return None
+
+        status_by_name = {
+            str(status["name"]): str(status["status"]) for status in statuses
+        }
+        status = status_by_name.get(target, "not_connected")
+        display_name = connector_display_name_for_request(target, command)
+
+        if status == "connected":
+            speech = self.connected_connector_speech(target, display_name)
+        elif status == "internal":
+            speech = f"{display_name} is built in and ready. No key needed."
+        else:
+            step = _connector_connect_prompt(target)
+            if step is None:
+                step = (
+                    f"Use the web connect form for {display_name}. "
+                    "I do not take keys or passwords in chat."
+                )
+            speech = f"{display_name} is not connected yet. {step}"
+
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Connector status",
+            speech=speech,
+            needs_connect=target if status == "not_connected" else None,
+        )
+
+    def connected_connector_speech(
+        self,
+        connector_name: str,
+        display_name: str,
+    ) -> str:
+        project = self.current_project()
+        if connector_name == "codex_cloud":
+            if project is not None:
+                return (
+                    f"{display_name} is connected for your account. Current project: "
+                    f"{project.name}. I can use the existing key here, or we can set "
+                    "up project-specific config and permissions if you want it isolated."
+                )
+            return (
+                f"{display_name} is connected for your account. Tell me which project "
+                "should use it; I can reuse this key or help set up project-specific "
+                "config and permissions."
+            )
+
+        if project is not None:
+            return (
+                f"{display_name} is connected for your account. Current project: "
+                f"{project.name}. Tell me whether to use it here or keep it global."
+            )
+
+        return (
+            f"{display_name} is connected for your account. Tell me what project or "
+            "action should use it."
+        )
 
     def capture_codex_prompt(self, text: str, command: str) -> AssistantResponse | None:
         """If we asked 'what should I send to Codex?', use this turn as the task."""
@@ -1982,6 +2157,60 @@ def task_context_lines(task: TaskCapsuleRecord | None) -> list[str]:
     ]
 
 
+def project_context_lines(project: ProjectRecord | None) -> list[str]:
+    if project is None:
+        return ["Server current project: none."]
+
+    return [
+        "Server current project:",
+        f"- name: {project.name}",
+        f"- description: {format_task_field(project.description)}",
+        f"- status: {project.status}",
+    ]
+
+
+def idle_nudge_prompt(context_lines: list[str], nudge_count: int) -> str:
+    return "\n\n".join(
+        [
+            PERSONALITY_PROMPT,
+            "Proactive Idle Nudge:",
+            (
+                "The user has been quiet while Blob is awake. Blob may speak first. "
+                "This is mutual partner conversation, not a command response."
+            ),
+            *context_lines,
+            (
+                f"This is idle nudge #{nudge_count}. Be brief. Do not guilt-trip, "
+                "do not sound needy, and do not ask why the user is not responding "
+                "unless it is playful and gentle. Prefer one concrete next move, a "
+                "small check-in, or a useful question tied to the current project."
+            ),
+            RESPONSE_STYLE_PROMPT,
+            WORK_MODEL_PROMPT,
+        ]
+    )
+
+
+def idle_nudge_fallback(
+    nudge_count: int,
+    project: ProjectRecord | None,
+) -> str:
+    if project is not None:
+        if nudge_count == 1:
+            return (
+                f"Still here with {project.name}. Want me to pick the next small "
+                "move, or are we letting it ferment in the den?"
+            )
+        return (
+            f"{project.name} is still open. I can hold the thread while you wander."
+        )
+
+    if nudge_count == 1:
+        return "You went quiet. I am still awake, barely. Want me to pick a next move?"
+
+    return "Still here. Tiny den light on."
+
+
 def format_memory_lines(memory_lines: list[str]) -> str:
     if not memory_lines:
         return "No memory stored yet."
@@ -2282,7 +2511,10 @@ def format_connector_statuses(statuses: list[dict[str, object]]) -> str:
         return "No connectors registered yet."
 
     lines = ["Connector status:"]
-    lines.extend(f"- {item['name']}: {item['status']}" for item in statuses)
+    lines.extend(
+        f"- {connector_display_name(str(item['name']))}: {item['status']}"
+        for item in statuses
+    )
     return "\n".join(lines)
 
 
@@ -2951,6 +3183,9 @@ def is_bad_directed_blob_speech(speech: str) -> bool:
     if not normalized:
         return True
 
+    if normalized in {"hey.", "hi.", "hello.", "yo.", "hey", "hi", "hello", "yo"}:
+        return True
+
     if len(normalized.split()) > 24:
         return True
 
@@ -2960,6 +3195,8 @@ def is_bad_directed_blob_speech(speech: str) -> bool:
     bad_phrases = (
         "as an ai",
         "as a language model",
+        "brain unavailable",
+        "unusable output",
         "what's on your mind",
         "whats on your mind",
         "what are we working on",
@@ -3207,10 +3444,9 @@ def format_note(note: ProjectNoteRecord) -> str:
 _CONNECTOR_CONNECT_PROMPTS: dict[str, str] = {
     "codex_cloud": (
         "To connect ChatGPT/OpenAI for Codex Cloud, get an API key at "
-        "platform.openai.com/api-keys, "
-        "then open the connect form at localhost:3000?connect=codex_cloud and paste it "
-        "there. Keys go to the form, not the terminal, so they stay out of your shell "
-        "history. Once connected, Blob can delegate coding work through that connector."
+        "platform.openai.com/api-keys, then use the Codex connect form. Keys go "
+        "to the form, not chat, so they stay out of your shell history. Once "
+        "connected, Blob can delegate coding work through Codex."
     ),
 }
 
@@ -3220,6 +3456,25 @@ def _connector_connect_prompt(connector_name: str) -> str | None:
 
 
 _CONNECTORS_REQUIRING_STORED_CREDENTIALS = {"codex_cloud"}
+
+_CONNECTOR_DISPLAY_NAMES: dict[str, str] = {
+    "codex_cloud": "Codex",
+    "elevenlabs": "Blob voice",
+    "web_search": "web search",
+}
+
+
+def connector_display_name(connector_name: str) -> str:
+    return _CONNECTOR_DISPLAY_NAMES.get(
+        connector_name,
+        connector_name.replace("_", " "),
+    )
+
+
+def connector_display_name_for_request(connector_name: str, command: str) -> str:
+    if connector_name == "codex_cloud" and re.search(r"\b(chatgpt|openai)\b", command):
+        return "ChatGPT"
+    return connector_display_name(connector_name)
 
 
 def _connector_connection_is_effectively_connected(connection: object) -> bool:
@@ -3265,6 +3520,31 @@ _CONNECTOR_ALIASES: dict[str, str] = {
 def _is_connect_intent(command: str) -> bool:
     """True for a connect request verb, but not 'connected'/'connection' status talk."""
     return bool(re.search(r"\b(connect|hook(?:ed)? up)\b", command))
+
+
+def _is_connector_status_question(command: str) -> bool:
+    if not any(
+        marker in command
+        for marker in (
+            "connected",
+            "connection",
+            "configured",
+            "set up",
+            "setup",
+            "hooked up",
+            "available",
+            "ready",
+        )
+    ):
+        return False
+
+    return bool(
+        re.search(
+            r"\b(is|are|am|do|does|did|can|could|status|check|show|tell)\b",
+            command,
+        )
+        or command.endswith("?")
+    )
 
 
 def _match_connector_alias(text: str, known: list[str]) -> str | None:

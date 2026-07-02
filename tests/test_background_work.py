@@ -1,0 +1,41 @@
+import time
+import unittest
+
+from server.assistant_api.background_work import BackgroundWorkManager
+from server.assistant_api.session import AssistantResponse, FaceState
+
+
+class BackgroundWorkManagerTests(unittest.TestCase):
+    def test_runs_worker_and_stores_final_response(self) -> None:
+        manager = BackgroundWorkManager()
+
+        run = manager.start(
+            "do a thing",
+            lambda: AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Done",
+                speech="Did the thing.",
+            ),
+        )
+
+        final = wait_for_run(manager, run.id)
+
+        self.assertEqual(final.status, "succeeded")
+        self.assertIsNotNone(final.response)
+        self.assertEqual(final.response.speech, "Did the thing.")
+        self.assertEqual(final.events[0].type, "queued")
+        self.assertEqual(final.events[-1].type, "succeeded")
+
+
+def wait_for_run(manager: BackgroundWorkManager, run_id: str):
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        run = manager.get(run_id)
+        if run is not None and run.status in {"succeeded", "failed"}:
+            return run
+        time.sleep(0.01)
+    raise AssertionError("Background run did not finish.")
+
+
+if __name__ == "__main__":
+    unittest.main()
