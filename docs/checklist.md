@@ -385,6 +385,20 @@ Scope:
 - [ ] Add per-project connector autonomy levels (safe by default, tunable by
   talking to Blob).
 
+Self-building pipeline (see roadmap Phase 7):
+
+- [ ] Add a research step: when a user wants an unavailable service, Blob
+  finds real API/MCP/OpenAPI docs and drafts a candidate into the global
+  catalog instead of just reporting the gap.
+- [ ] Add a reviewer-AI gate, separate from Blob's brain, that audits
+  candidates (docs realness, action sanity, risk tier) and
+  approves/rejects on top of — never instead of — the deterministic
+  admission checks.
+- [ ] Share approved connectors through the global catalog so one user's
+  request grows capability for everyone.
+- [ ] Feed usage results (failures, successes) back into connector
+  definitions and policies.
+
 Done when: a brand-new MCP or OpenAPI service reaches an approved first
 action in one conversation, with policy, approval, provenance, and audit all
 applied and no new server code written.

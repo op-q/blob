@@ -191,10 +191,22 @@ Must land:
 - The connector-gap flow: when Blob lacks a tool it names the gap and offers
   the real connect step.
 
+The self-building pipeline (owner direction, 2026-07-02): the connector
+fabric should grow itself from demand. When a user wants a service Blob does
+not have, Blob *researches* it (finds real API/MCP/OpenAPI docs) and drafts a
+candidate into the global catalog; a **reviewer AI — separate from Blob's
+brain — audits the candidate** (docs realness, action sanity, risk tier) and
+approves or rejects it; approved connectors become available to all users.
+Usage results feed back into definitions over time. The reviewer AI is one
+gate layered on top of the deterministic admission checks, never a
+replacement for them, and high-risk actions still require human approval.
+
 Definition of done:
 
 - A brand-new MCP or OpenAPI service goes from URL to an approved first action
   in one conversation, with no bespoke server code.
+- One user's connector request, once approved, grows the catalog for
+  everyone.
 - No connector output can trigger execution without passing policy, approval,
   and audit.
 

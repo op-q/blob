@@ -98,6 +98,8 @@ Local setup notes for specific tools.
 
 - `autonomous-agent-workflow.md` — dev-first workflow and prompt templates for
   coordinating Codex, Claude, or future coding workers.
+- `deploy-fly.md` — Fly.io deploy steps for the hosted API at
+  api.ponchii.com, with owner-only moments marked.
 - `desktop-install.md` — one-command desktop installer target and hosted
   install-script rules.
 - `mobile-rive-dev-build.md` — fresh-computer mobile, Rive, and EAS dev-build
