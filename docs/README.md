@@ -52,6 +52,8 @@ docs/
   with development as the first proving ground.
 - `blob-v1-goals.md` — the current V1 target and small goals.
 - `roadmap.md` — narrative roadmap, phase order, and V1 definition of done.
+- `autopilot.md` — supervised autonomy: the self-improvement loop, ownership
+  model, never-touch list, and standing permissions.
 - `interaction-model.md` — the one permanent interaction model: conversation
   controls state.
 - `discussion-behavior.md` — always-answer, connector-awareness, and

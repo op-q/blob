@@ -8,7 +8,8 @@ anything and help with anything** — any granted tool becomes usable through
 one conversation under server-owned policy, any plain-language goal gets real
 background work or a truthful gap report, and the interface stays one
 companion. Milestones 1–8 build the operator; milestones 9–11 close the gap
-to that end state.
+to that end state; milestone 12 makes Blob build Blob (supervised autopilot,
+see `docs/product/autopilot.md`).
 
 For the phase narrative and definition of done, read
 `docs/product/roadmap.md`. This file is the tactical checklist.
@@ -414,6 +415,52 @@ Goal: the same companion everywhere the user is, ready for more users than one.
 Done when: one account gives one continuous Blob across phone, desktop,
 terminal, and web, and a stranger can sign up, connect a service, and get
 real help the same day.
+
+## Milestone 12: Autopilot (Supervised Autonomy)
+
+Goal: the owner says "keep improving yourself while I'm away", leaves, and
+returns to a truthful teammate report — commits on `dev`, activity log, next
+plan — with nothing on the never-touch list touched.
+`docs/product/autopilot.md` is the safety and behavior source of truth.
+
+Spec and rails:
+
+- [x] Write `docs/product/autopilot.md`: loop, ownership model, hard
+  never-touch list, standing permissions, branch rules.
+- [ ] Enforce the never-touch list in code, not just prompts: protected
+  paths (`.env*`, `AGENTS.md`, secrets, migrations, deploy/billing/auth
+  config) rejected by the autopilot executor before any agent write.
+- [ ] Add a standing-permission registry (server-owned, per owner): push,
+  draft PRs, and future grants stored and checked, never assumed.
+- [ ] Owner-scoping: every autopilot action runs as the owner and only
+  touches explicitly connected repos/workspaces.
+
+The loop:
+
+- [ ] Durable backlog: Blob derives and prioritizes candidate tasks from
+  the checklist, roadmap, saves, product docs, user requests, bug reports,
+  and its own observations.
+- [ ] Task chooser that records the task and the reason it was chosen.
+- [ ] Delegation adapter: hand a bounded task packet to a Claude/Codex-style
+  coding agent and collect the diff/result (grow from `/task packet`).
+- [ ] Validation gate: unittest, typecheck, build, and repo checks must pass
+  before commit; failures loop back or block with a truthful report.
+- [ ] Reviewer pass: automated code review with risk-tiered findings;
+  low-risk findings fixed automatically, higher-risk ones queued for the
+  owner.
+- [ ] Commit step: clear messages, `dev`-only guard, never force/rewrite.
+- [ ] Activity log records per task: task, reason, files changed, checks
+  run, review result, commit hash, push/PR link, next planned task —
+  persisted, not in-memory.
+- [ ] "What happened while I was away" conversation summary generated from
+  the activity log.
+- [ ] Start/stop by conversation: "keep improving yourself" begins the loop,
+  "stop"/"pause" halts it immediately; blocked states report what they are
+  waiting on.
+
+Done when: a full away-session produces N completed tasks on `dev` with
+passing checks, an honest activity log, zero never-touch violations, and a
+readable teammate summary on return.
 
 ## Standing Hygiene
 

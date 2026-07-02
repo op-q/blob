@@ -239,6 +239,31 @@ Definition of done:
 - One account, one Blob, continuous across phone, desktop, terminal, and web.
 - A stranger can sign up, connect a service, and get real help the same day.
 
+## Phase 10: Autopilot (Blob Builds Blob)
+
+Goal: supervised autonomy — the owner gives broad direction and leaves; Blob
+chooses tasks, delegates to coding agents, tests, reviews, commits, logs, and
+reports like a teammate. `docs/product/autopilot.md` is the source of truth
+for the loop, the ownership model, and the hard safety boundaries.
+
+Must land:
+
+- Never-touch guardrails enforced in code (protected paths, no authority
+  expansion, no rule changes without the owner).
+- Standing-permission registry (push/draft-PR grants are stored, never
+  assumed).
+- Backlog derivation and task choice with recorded reasons.
+- Delegation to Claude/Codex-style agents with bounded task packets.
+- Validation and review gates before every commit; low-risk auto-fixes.
+- Persistent per-task activity log and the "what happened while I was away"
+  summary.
+
+Definition of done:
+
+- "Blob, keep improving yourself while I'm away" produces real committed
+  work on `dev` with passing checks, an honest log, zero never-touch
+  violations, and a readable report on return.
+
 ## Current Focus
 
 Phase 1 (Operator Spine) has largely landed: DB-backed connector status,
