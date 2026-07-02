@@ -11,7 +11,11 @@ from server.reasoning.models import (
     ReasoningRequest,
     ReasoningResponse,
 )
-from server.assistant_api.runtime import AssistantRuntime, freshen_repeated_speech
+from server.assistant_api.runtime import (
+    AssistantRuntime,
+    freshen_repeated_speech,
+    time_context_lines,
+)
 from server.assistant_api.session import FaceState, TerminalMessage
 from server.connectors.services import (
     ServiceAction,
@@ -1746,6 +1750,41 @@ class FakeCodexConnector:
             summary="Use useCallback.",
             data={"answer": "Use useCallback to memoize.", "model": "codex-mini-latest"},
         )
+
+
+class TimeGroundingTests(unittest.TestCase):
+    def test_time_context_lines_carry_the_real_clock(self) -> None:
+        from datetime import datetime
+
+        lines = time_context_lines(datetime(2026, 7, 2, 14, 5))
+
+        self.assertIn("2026-07-02", lines[0])
+        self.assertIn("14:05", lines[0])
+        self.assertIn("Never invent", lines[1])
+
+    def test_model_prompt_is_grounded_with_the_server_clock(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="It is now."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        runtime.respond(TerminalMessage(text="what time is it right now?"))
+
+        self.assertIsNotNone(provider.last_request)
+        system_prompt = provider.last_request.messages[0].content
+        self.assertIn("Current date and time from the server clock", system_prompt)
+
+    def test_reminder_ask_is_truthful_about_missing_scheduler(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Sure, scheduled!")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="remind me to take out the trash at 6pm")
+        )
+
+        self.assertIn("can't fire reminders", response.speech)
+        self.assertNotIn("Nice little machine", response.speech)
+        self.assertIsNone(provider.last_request)
 
 
 class ConnectorGroundingTests(unittest.TestCase):

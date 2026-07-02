@@ -493,8 +493,10 @@ def global_routine_response(command: str) -> str:
         )
 
     return (
-        "Yep. That feels like a global routine, not a project. Small recurring "
-        "thing. Nice little machine."
+        "Straight truth: I can't fire reminders on my own yet — no scheduler "
+        "wired into me so far. I can write it down as a note so it doesn't "
+        "get lost, or we spec the routine now and it starts running the day "
+        "I get my timer."
     )
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 import os
 import re
 import sys
@@ -205,6 +206,7 @@ class AssistantRuntime:
                 intent_lines=[
                     *intent.context_lines(),
                     *memory_context_lines(memory_lines),
+                    *time_context_lines(),
                     *task_context_lines(self.current_task()),
                 ],
             )
@@ -248,6 +250,7 @@ class AssistantRuntime:
                                 *intent.context_lines(),
                                 *memory_context_lines(memory_lines),
                                 *self.identity_context_lines(),
+                                *time_context_lines(),
                                 *task_context_lines(self.current_task()),
                                 "The server owns connector execution and approval policy.",
                                 *self.connector_grounding_lines(),
@@ -292,6 +295,7 @@ class AssistantRuntime:
         self.idle_nudge_count += 1
         intent_lines = [
             *self.identity_context_lines(),
+            *time_context_lines(),
             *task_context_lines(self.current_task()),
             *project_context_lines(self.current_project()),
         ]
@@ -2206,6 +2210,21 @@ def coerce_face_state(face_state: FaceState) -> FaceState:
 
 def caption_for(face_state: FaceState) -> str:
     return face_state.value.replace("_", " ").title()
+
+
+def time_context_lines(now: datetime | None = None) -> list[str]:
+    """Ground the model with the real server clock every turn.
+
+    The model has no clock of its own; without this it confidently invents
+    times ("It's 3:14 PM") when asked basic time/date questions.
+    """
+    moment = (now or datetime.now()).astimezone()
+    return [
+        "Current date and time from the server clock: "
+        f"{moment.strftime('%A %Y-%m-%d %H:%M')} ({moment.tzname() or 'local'}).",
+        "Trust this clock. When asked the time, date, or day, answer from it "
+        "exactly. Never invent, guess, or drift from this time.",
+    ]
 
 
 def memory_context_lines(memory_lines: list[str]) -> list[str]:
