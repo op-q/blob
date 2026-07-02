@@ -24,6 +24,17 @@ Blob helps the user keep momentum by holding intent, choosing the next safe
 step, coordinating tools, and preserving enough state that work can resume
 without the user rebuilding the whole mental stack.
 
+The user should not have to become Blob's project manager. Blob should be able
+to juggle many background threads, keep their state in its own database, and
+surface only the parts that need human judgment. The user gives intent in
+conversation; Blob records, updates, schedules, pauses, resumes, and summarizes
+the underlying work state.
+
+This creates the "infinite pile, tiny interface" feeling: Blob may have a huge
+private work graph behind the scenes, but the user should only need a plain
+conversation to reach anything in it. Scale should make Blob more useful, not
+make the UI heavier.
+
 This matters especially for users with ADHD or similar executive-function
 friction. Blob should reduce:
 
@@ -52,6 +63,12 @@ Blob sits between the user and messy work surfaces:
 The server remains the operator. Models and tools are adapters. A coding agent,
 calendar API, email provider, or MCP server can help with work, but none of
 them owns Blob's identity, memory, permissions, state, or truthfulness.
+
+Blob-owned state changes should flow through conversation and server-owned
+repositories, not user-facing database editors. Temporary UI can display
+projects, tasks, notes, routines, approvals, and activity, but editing those
+objects happens by telling Blob what to change. Credential, auth, billing, and
+approval flows are the exception because the user must explicitly grant trust.
 
 ## Development As First Use Case
 

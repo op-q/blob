@@ -6,6 +6,19 @@ Blob is not a button app. The user should normally change things by talking or
 typing to Blob. UI components exist because Blob is showing useful state, not
 because the user navigated to an editor.
 
+Blob is also not a database app. The user should not manually maintain Blob's
+projects, tasks, routines, memory, notes, or connector scope through forms. Blob
+owns those records and changes them after conversation, clarification, and
+policy checks. UI may collect credentials, auth, billing choices, and explicit
+approvals because those require direct user trust.
+
+The interface should feel tiny even when Blob's internal pile is enormous.
+Millions of notes, many connectors, active projects, queued jobs, and background
+routines should not produce permanent navigation or management screens. The
+user asks Blob, Blob finds the right object or action, and temporary UI appears
+only when seeing state, approving something, or entering trust-sensitive
+information helps.
+
 Future clients may have two permanent views:
 
 1. Login
@@ -112,6 +125,11 @@ Components are summoned by intent. They are not destinations.
 Most components are read-only display surfaces. They may show status, summaries,
 results, drafts, activity, or connection state. To edit, revise, schedule,
 rename, append, or act on the information, the user talks to Blob.
+
+This applies even when many background jobs exist. A component may show what
+Blob is doing, what is queued, what is waiting, and what changed. It should not
+become the main place where the user manually edits the work queue. The control
+surface remains conversation.
 
 Settings follow the same rule. There is no permanent settings page. Blob may
 pull up a temporary settings component when the user asks to change something,

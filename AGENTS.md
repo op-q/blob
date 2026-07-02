@@ -29,6 +29,21 @@ conversation policy, approvals, connectors, execution, activity, audit trails,
 and future memory. A hosted or local model is only a replaceable reasoning
 adapter behind server policy.
 
+Blob is the only normal writer to Blob-owned product state. Users should not
+manage projects, tasks, memory, routines, notes, or connector scope through CRUD
+screens or manual database-style forms. The user talks to Blob; Blob interprets,
+asks for missing intent, reads/writes its own database through server-owned
+repositories, and reports what changed. The narrow exception is credential,
+auth, billing, and approval moments where the user must provide a key, sign in,
+or explicitly grant permission through a safe UI.
+
+The core feel is "infinite pile, tiny interface." Blob can hold millions of
+notes, many connectors, projects, routines, memories, and background threads,
+but the user should experience the easiest interface in the world: one
+conversation with Blob. Product work should make access feel effortless ("ask
+Blob and it finds/does the thing"), not expose the pile as navigation,
+dashboards, filters, or database management.
+
 Clients should stay thin. Terminal, mobile, web, and future voice clients should
 send input to the server and render the returned response contract.
 
@@ -161,6 +176,9 @@ home.
 - Keep the product brain in `server/`.
 - Keep Blob conversation-first. Components usually show read-only information;
   users edit or act by talking to Blob.
+- Treat the database as Blob's workspace, not the user's UI. Blob may read and
+  write its own state; clients display the result and collect only conversation,
+  credentials, auth, and approvals.
 - Only render buttons for explicit connection-style moments unless product docs
   say otherwise.
 - After sign-in, permanent interactables should stay minimal: Blob itself plus

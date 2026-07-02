@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking } from "react-native";
 
-import { sendAudioTurn, sendTextTurn, type BlobSpeechAudioStatus } from "./blobApi";
+import {
+  fetchWorkRun,
+  sendAudioTurn,
+  sendIdleNudge,
+  sendTextTurn,
+  type BlobSpeechAudioStatus,
+  type BlobTurnResult,
+  type BlobWorkRun
+} from "./blobApi";
 import { useBlobLiveSession, type LiveEvent } from "./useBlobLiveSession";
 import { useBlobVoice } from "../voice/useBlobVoice";
 import {
@@ -22,6 +30,7 @@ export type BlobSessionState = {
   currentProject: string | null;
   faceState: BlobFaceState;
   faceVisuals: BlobFaceVisuals;
+  lastTurn: BlobLastTurn | null;
   prompt: BlobPrompt | null;
   pressBlob: () => Promise<void>;
   sendTextMessage: (text: string) => Promise<void>;
@@ -30,9 +39,22 @@ export type BlobSessionState = {
   wakeBlob: () => Promise<void>;
 };
 
+export type BlobLastTurn = {
+  blobText: string;
+  content: string | null;
+  responseSource: string | null;
+  userText: string | null;
+  workMessage: string | null;
+  workRunId: string | null;
+  workStatus: string | null;
+};
+
 const BACKGROUND_SLEEP_MS = 15 * 60 * 1000;
 const DEFAULT_WEB_URL = "https://blob.lifbom.com";
 const MIC_ENABLED = false;
+const DEFAULT_IDLE_NUDGE_MS = 45 * 1000;
+const MAX_IDLE_NUDGES = 2;
+const IDLE_NUDGE_MS = configuredIdleNudgeMs();
 
 export function useBlobSession({
   accessToken,
@@ -42,12 +64,17 @@ export function useBlobSession({
   const [faceState, setFaceState] = useState<BlobFaceState>("sleeping");
   const [currentProject, setCurrentProject] = useState<string | null>(null);
   const [faceVisuals, setFaceVisuals] = useState<BlobFaceVisuals>({});
+  const [lastTurn, setLastTurn] = useState<BlobLastTurn | null>(null);
   const [prompt, setPrompt] = useState<BlobPrompt | null>(null);
   const [pendingSpeech, setPendingSpeech] = useState<string | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const workPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backgroundSleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeWorkRunIdRef = useRef<string | null>(null);
   const serverSleepingRef = useRef(true);
   const voiceModeRef = useRef("sleeping");
+  const idleNudgeCountRef = useRef(0);
+  const runIdleNudgeRef = useRef<() => void>(() => undefined);
   // Set once the voice hook exists so `onUtterance` can reach the turn handler
   // without a render-order cycle (the handler needs speakAssistant/startListening).
   const runVoiceTurnRef = useRef<(audioUri: string) => void>(() => undefined);
@@ -59,6 +86,15 @@ export function useBlobSession({
 
     clearTimeout(idleTimerRef.current);
     idleTimerRef.current = null;
+  }, []);
+
+  const clearWorkPollTimer = useCallback(() => {
+    if (!workPollTimerRef.current) {
+      return;
+    }
+
+    clearTimeout(workPollTimerRef.current);
+    workPollTimerRef.current = null;
   }, []);
 
   const clearBackgroundSleepTimer = useCallback(() => {
@@ -209,6 +245,24 @@ export function useBlobSession({
     voiceModeRef.current = mode;
   }, [mode]);
 
+  const scheduleIdleNudge = useCallback(() => {
+    clearIdleTimer();
+    if (
+      !isSignedIn ||
+      !apiUrl ||
+      activeWorkRunIdRef.current !== null ||
+      voiceModeRef.current === "sleeping" ||
+      prompt?.kind === "connect" ||
+      idleNudgeCountRef.current >= MAX_IDLE_NUDGES
+    ) {
+      return;
+    }
+
+    idleTimerRef.current = setTimeout(() => {
+      runIdleNudgeRef.current();
+    }, IDLE_NUDGE_MS);
+  }, [apiUrl, clearIdleTimer, isSignedIn, prompt]);
+
   const resumeListening = useCallback(() => {
     if (!isSignedIn || !MIC_ENABLED) {
       return;
@@ -225,7 +279,17 @@ export function useBlobSession({
     }
 
     knockOut().catch(() => applyFaceState("knocked_out"));
-  }, [applyFaceState, knockOut, resumeListening, sendLiveEvent]);
+    if (activeWorkRunIdRef.current) {
+      return;
+    }
+    scheduleIdleNudge();
+  }, [
+    applyFaceState,
+    knockOut,
+    resumeListening,
+    scheduleIdleNudge,
+    sendLiveEvent
+  ]);
 
   const noteSpeechAudioFallback = useCallback((
     hasGeneratedAudio: boolean,
@@ -245,6 +309,136 @@ export function useBlobSession({
     });
   }, []);
 
+  const applyResultPrompt = useCallback((result: BlobTurnResult) => {
+    if (result.needsConnect) {
+      setPrompt({
+        connector: result.needsConnect,
+        kind: "connect",
+        label: "connect"
+      });
+    } else if (!result.error) {
+      setPrompt((current) => (current?.kind === "connect" ? null : current));
+    }
+  }, []);
+
+  const showTurnResult = useCallback((
+    result: BlobTurnResult,
+    userText: string | null,
+    workRun: BlobWorkRun | null = result.workRun
+  ) => {
+    if (result.faceState) {
+      applyFaceState(result.faceState);
+    }
+    setCurrentProject(result.currentProject);
+    setLastTurn({
+      blobText: result.speech ?? result.error ?? "",
+      content: result.content,
+      responseSource: result.responseSource,
+      userText,
+      workMessage: workRun?.latestEvent?.message ?? null,
+      workRunId: workRun?.id ?? null,
+      workStatus: workRun?.status ?? null
+    });
+  }, [applyFaceState]);
+
+  const speakTurnResult = useCallback((
+    result: BlobTurnResult,
+    onNoSpeech: () => void
+  ) => {
+    if (!result.speech) {
+      onNoSpeech();
+      return false;
+    }
+
+    noteSpeechAudioFallback(Boolean(result.speechAudio), result.speechAudioStatus);
+    speakAssistant(result.speech, {
+      audio: result.speechAudio,
+      onEnd: settleAfterSpeech,
+      onStart: () => sendLiveEvent({ type: "assistant.speech.started" })
+    });
+    return true;
+  }, [
+    noteSpeechAudioFallback,
+    sendLiveEvent,
+    settleAfterSpeech,
+    speakAssistant
+  ]);
+
+  const startWorkPolling = useCallback((
+    workRun: BlobWorkRun | null,
+    userText: string | null
+  ) => {
+    if (!apiUrl || !workRun?.id) {
+      return;
+    }
+
+    activeWorkRunIdRef.current = workRun.id;
+    clearWorkPollTimer();
+
+    const poll = async () => {
+      try {
+        const nextRun = await fetchWorkRun(apiUrl, accessToken, workRun.id);
+        if (activeWorkRunIdRef.current !== workRun.id) {
+          return;
+        }
+
+        if (nextRun.status === "succeeded" || nextRun.status === "failed") {
+          activeWorkRunIdRef.current = null;
+          if (nextRun.response) {
+            applyResultPrompt(nextRun.response);
+            showTurnResult(nextRun.response, userText, nextRun);
+            speakTurnResult(nextRun.response, () => scheduleIdleNudge());
+            return;
+          }
+
+          setLastTurn((current) =>
+            current?.workRunId === workRun.id
+              ? {
+                  ...current,
+                  workMessage: nextRun.latestEvent?.message ?? nextRun.error,
+                  workStatus: nextRun.status
+                }
+              : current
+          );
+          scheduleIdleNudge();
+          return;
+        }
+
+        setLastTurn((current) =>
+          current?.workRunId === workRun.id
+            ? {
+                ...current,
+                workMessage: nextRun.latestEvent?.message ?? current.workMessage,
+                workStatus: nextRun.status
+              }
+            : current
+        );
+        workPollTimerRef.current = setTimeout(poll, 1000);
+      } catch {
+        activeWorkRunIdRef.current = null;
+        setLastTurn((current) =>
+          current?.workRunId === workRun.id
+            ? {
+                ...current,
+                workMessage: "Background work status disappeared.",
+                workStatus: "failed"
+              }
+            : current
+        );
+      }
+    };
+
+    workPollTimerRef.current = setTimeout(poll, 700);
+  }, [
+    accessToken,
+    apiUrl,
+    applyResultPrompt,
+    clearWorkPollTimer,
+    scheduleIdleNudge,
+    showTurnResult,
+    speakTurnResult
+  ]);
+
   // One full conversational turn: the captured utterance goes to the server
   // (transcribe -> Blob), Blob speaks the reply, then the mic reopens. This is
   // the loop that makes "you talk, it listens, it talks back" actually work.
@@ -255,33 +449,20 @@ export function useBlobSession({
         return;
       }
 
+      idleNudgeCountRef.current = 0;
+      clearIdleTimer();
       applyFaceState("thinking");
 
       try {
         const result = await sendAudioTurn(apiUrl, accessToken, audioUri);
 
-        if (result.needsConnect) {
-          setPrompt({
-            connector: result.needsConnect,
-            kind: "connect",
-            label: "connect"
-          });
-        } else if (!result.error) {
-          setPrompt((current) => (current?.kind === "connect" ? null : current));
+        applyResultPrompt(result);
+        showTurnResult(result, result.transcript);
+        if (result.workRun) {
+          startWorkPolling(result.workRun, result.transcript);
         }
 
-        if (result.faceState) {
-          applyFaceState(result.faceState);
-        }
-        setCurrentProject(result.currentProject);
-
-        if (result.speech) {
-          noteSpeechAudioFallback(Boolean(result.speechAudio), result.speechAudioStatus);
-          speakAssistant(result.speech, {
-            audio: result.speechAudio,
-            onEnd: settleAfterSpeech,
-            onStart: () => sendLiveEvent({ type: "assistant.speech.started" })
-          });
+        if (speakTurnResult(result, () => resumeListening())) {
           return;
         }
 
@@ -297,11 +478,12 @@ export function useBlobSession({
       accessToken,
       apiUrl,
       applyFaceState,
-      noteSpeechAudioFallback,
+      applyResultPrompt,
       settleAfterSpeech,
       resumeListening,
-      sendLiveEvent,
-      speakAssistant
+      showTurnResult,
+      speakTurnResult,
+      startWorkPolling
     ]
   );
 
@@ -317,6 +499,7 @@ export function useBlobSession({
         return;
       }
 
+      idleNudgeCountRef.current = 0;
       clearIdleTimer();
       await knockOut();
       applyFaceState("thinking");
@@ -324,28 +507,13 @@ export function useBlobSession({
       try {
         const result = await sendTextTurn(apiUrl, accessToken, message);
 
-        if (result.needsConnect) {
-          setPrompt({
-            connector: result.needsConnect,
-            kind: "connect",
-            label: "connect"
-          });
-        } else if (!result.error) {
-          setPrompt((current) => (current?.kind === "connect" ? null : current));
+        applyResultPrompt(result);
+        showTurnResult(result, result.transcript);
+        if (result.workRun) {
+          startWorkPolling(result.workRun, result.transcript);
         }
 
-        if (result.faceState) {
-          applyFaceState(result.faceState);
-        }
-        setCurrentProject(result.currentProject);
-
-        if (result.speech) {
-          noteSpeechAudioFallback(Boolean(result.speechAudio), result.speechAudioStatus);
-          speakAssistant(result.speech, {
-            audio: result.speechAudio,
-            onEnd: settleAfterSpeech,
-            onStart: () => sendLiveEvent({ type: "assistant.speech.started" })
-          });
+        if (speakTurnResult(result, () => resumeListening())) {
           return;
         }
 
@@ -361,14 +529,14 @@ export function useBlobSession({
       accessToken,
       apiUrl,
       applyFaceState,
+      applyResultPrompt,
       clearIdleTimer,
       isSignedIn,
       knockOut,
-      noteSpeechAudioFallback,
       resumeListening,
-      sendLiveEvent,
-      settleAfterSpeech,
-      speakAssistant
+      showTurnResult,
+      speakTurnResult,
+      startWorkPolling
     ]
   );
 
@@ -376,16 +544,75 @@ export function useBlobSession({
     runVoiceTurnRef.current = runVoiceTurn;
   }, [runVoiceTurn]);
 
+  const runIdleNudge = useCallback(async () => {
+    if (
+      !isSignedIn ||
+      !apiUrl ||
+      voiceModeRef.current === "sleeping" ||
+      prompt?.kind === "connect" ||
+      idleNudgeCountRef.current >= MAX_IDLE_NUDGES
+    ) {
+      return;
+    }
+
+    idleNudgeCountRef.current += 1;
+    applyFaceState("thinking");
+
+    try {
+      const result = await sendIdleNudge(apiUrl, accessToken);
+
+      applyResultPrompt(result);
+      showTurnResult(result, null);
+      speakTurnResult(result, () => undefined);
+    } catch {
+      applyFaceState("knocked_out");
+    }
+  }, [
+    accessToken,
+    apiUrl,
+    applyFaceState,
+    applyResultPrompt,
+    isSignedIn,
+    prompt,
+    showTurnResult,
+    speakTurnResult
+  ]);
+
+  useEffect(() => {
+    runIdleNudgeRef.current = () => {
+      runIdleNudge().catch(() => undefined);
+    };
+  }, [runIdleNudge]);
+
+  useEffect(() => {
+    if (!isSignedIn || !apiUrl) {
+      return;
+    }
+
+    scheduleIdleNudge();
+  }, [apiUrl, isSignedIn, scheduleIdleNudge, sessionEmail]);
+
   useEffect(() => {
     setPrompt(null);
     setCurrentProject(null);
+    setLastTurn(null);
+    idleNudgeCountRef.current = 0;
     applyFaceState("sleeping");
     serverSleepingRef.current = true;
     setPendingSpeech(null);
     clearIdleTimer();
+    clearWorkPollTimer();
+    activeWorkRunIdRef.current = null;
     clearBackgroundSleepTimer();
     sleep().catch(() => undefined);
-  }, [applyFaceState, clearBackgroundSleepTimer, clearIdleTimer, sessionEmail, sleep]);
+  }, [
+    applyFaceState,
+    clearBackgroundSleepTimer,
+    clearIdleTimer,
+    clearWorkPollTimer,
+    sessionEmail,
+    sleep
+  ]);
 
   useEffect(() => {
     if (!isSignedIn) {
@@ -423,9 +650,10 @@ export function useBlobSession({
   useEffect(() => {
     return () => {
       clearIdleTimer();
+      clearWorkPollTimer();
       clearBackgroundSleepTimer();
     };
-  }, [clearBackgroundSleepTimer, clearIdleTimer]);
+  }, [clearBackgroundSleepTimer, clearIdleTimer, clearWorkPollTimer]);
 
   const wakeBlob = useCallback(async () => {
     if (!MIC_ENABLED) {
@@ -483,11 +711,21 @@ export function useBlobSession({
     }
 
     clearIdleTimer();
+    clearWorkPollTimer();
+    activeWorkRunIdRef.current = null;
     clearBackgroundSleepTimer();
     setPrompt(null);
+    idleNudgeCountRef.current = 0;
     sendLiveSleep();
     await sleep();
-  }, [clearBackgroundSleepTimer, clearIdleTimer, isSignedIn, sendLiveSleep, sleep]);
+  }, [
+    clearBackgroundSleepTimer,
+    clearIdleTimer,
+    clearWorkPollTimer,
+    isSignedIn,
+    sendLiveSleep,
+    sleep
+  ]);
 
   const triggerConnect = useCallback(() => {
     if (prompt?.kind !== "connect") {
@@ -534,6 +772,7 @@ export function useBlobSession({
     currentProject,
     faceState,
     faceVisuals,
+    lastTurn,
     prompt,
     pressBlob,
     sendTextMessage,
@@ -616,4 +855,13 @@ function triggerSignal(value: unknown) {
 
 function stringValue(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function configuredIdleNudgeMs() {
+  const configured = Number(process.env.EXPO_PUBLIC_BLOB_IDLE_NUDGE_MS);
+  if (Number.isFinite(configured) && configured >= 10_000) {
+    return configured;
+  }
+
+  return DEFAULT_IDLE_NUDGE_MS;
 }

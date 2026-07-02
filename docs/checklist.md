@@ -85,6 +85,13 @@ Goal: make Blob feel continuous instead of one-message-at-a-time.
 - [x] Add local live-session TTL and max-session pruning.
 - [x] Document knockout as a mic-closed quiet pause that preserves visible content.
 - [x] Document sleep as lifecycle-driven instead of a permanent button.
+- [x] Add a first background work lane so Blob can acknowledge immediately,
+  then expose queued/running/succeeded status and a final response while the
+  client keeps the conversation surface alive.
+- [x] Codify the conversation-only operator rule: Blob owns normal DB/state
+  writes for projects, tasks, routines, memory, notes, and connector scope;
+  users talk, approve, sign in, and provide keys rather than manually editing
+  Blob's workspace.
 - [ ] Add server-owned knockout presence events and response state.
 - [ ] Add guarded sleep-transition handling so one live transcript word cannot end a session.
 - [ ] Add API serialization tests for assistant responses and live events.

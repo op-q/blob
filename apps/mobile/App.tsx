@@ -3,6 +3,7 @@ import { useFonts } from "expo-font";
 import { StyleSheet, View } from "react-native";
 
 import { BlobTextComposer } from "./src/components/assistant/BlobTextComposer";
+import { BlobTurnPanel } from "./src/components/assistant/BlobTurnPanel";
 import { ConnectPrompt } from "./src/components/assistant/ConnectPrompt";
 import { LoginPanel } from "./src/components/auth/LoginPanel";
 import { BlobScreenLayout } from "./src/components/layout/BlobScreenLayout";
@@ -68,6 +69,7 @@ export default function App() {
         />
       ) : (
         <View style={styles.signedInTools}>
+          <BlobTurnPanel turn={blob.lastTurn} />
           <BlobTextComposer onSend={blob.sendTextMessage} />
           <ConnectPrompt onConnect={blob.triggerConnect} prompt={blob.prompt} />
         </View>

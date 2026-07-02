@@ -13,14 +13,30 @@ export type BlobSpeechAudioStatus = {
 };
 
 export type BlobTurnResult = {
+  content: string | null;
   currentProject: string | null;
   error: string | null;
   faceState: BlobFaceState | null;
   needsConnect: string | null;
+  responseSource: string | null;
   speech: string | null;
   speechAudio: BlobSpeechAudio | null;
   speechAudioStatus: BlobSpeechAudioStatus | null;
   transcript: string | null;
+  workRun: BlobWorkRun | null;
+};
+
+export type BlobWorkRun = {
+  error: string | null;
+  id: string;
+  latestEvent: BlobWorkRunEvent | null;
+  response: BlobTurnResult | null;
+  status: string | null;
+};
+
+export type BlobWorkRunEvent = {
+  message: string | null;
+  type: string | null;
 };
 
 // expo-audio records `.m4a` on both iOS and Android with HIGH_QUALITY. Whisper
@@ -58,20 +74,9 @@ export async function sendAudioTurn(
   }
 
   const data = (await response.json()) as Record<string, unknown>;
-  const error = stringOrNull(data.error);
-  const speechAudioPayload = objectOrNull(data.speech_audio);
-  const speechAudio = parseSpeechAudio(apiUrl, speechAudioPayload);
-
-  return {
-    currentProject: stringOrNull(data.current_project),
-    error,
-    faceState: toBlobFaceState(data.face_state),
-    needsConnect: detectNeedsConnect(data, error, speechAudioPayload),
-    speech: stringOrNull(data.speech),
-    speechAudio,
-    speechAudioStatus: parseSpeechAudioStatus(speechAudioPayload),
+  return parseTurnResult(apiUrl, data, {
     transcript: stringOrNull(data.transcript)
-  };
+  });
 }
 
 export async function sendTextTurn(
@@ -97,17 +102,108 @@ export async function sendTextTurn(
   }
 
   const data = (await response.json()) as Record<string, unknown>;
+  return parseTurnResult(apiUrl, data, { transcript: text });
+}
+
+export async function sendIdleNudge(
+  apiUrl: string,
+  accessToken: string | null | undefined
+): Promise<BlobTurnResult> {
+  const headers: Record<string, string> = {};
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  const response = await fetch(`${apiUrl}/v1/nudge`, {
+    headers,
+    method: "POST"
+  });
+
+  if (!response.ok) {
+    throw new Error(`Blob API returned ${response.status}.`);
+  }
+
+  const data = (await response.json()) as Record<string, unknown>;
+  return parseTurnResult(apiUrl, data, { transcript: null });
+}
+
+export async function fetchWorkRun(
+  apiUrl: string,
+  accessToken: string | null | undefined,
+  runId: string
+): Promise<BlobWorkRun> {
+  const headers: Record<string, string> = {};
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  const response = await fetch(`${apiUrl}/v1/work/${encodeURIComponent(runId)}`, {
+    headers,
+    method: "GET"
+  });
+
+  if (!response.ok) {
+    throw new Error(`Blob API returned ${response.status}.`);
+  }
+
+  const data = (await response.json()) as Record<string, unknown>;
+  const workRun = parseWorkRun(apiUrl, data);
+  if (!workRun) {
+    throw new Error("Blob API returned an empty work run.");
+  }
+  return workRun;
+}
+
+function parseTurnResult(
+  apiUrl: string,
+  data: Record<string, unknown>,
+  options: { transcript: string | null }
+): BlobTurnResult {
+  const error = stringOrNull(data.error);
   const speechAudioPayload = objectOrNull(data.speech_audio);
+  const speechAudio = parseSpeechAudio(apiUrl, speechAudioPayload);
 
   return {
+    content: stringOrNull(data.content),
     currentProject: stringOrNull(data.current_project),
-    error: stringOrNull(data.error),
+    error,
     faceState: toBlobFaceState(data.face_state),
-    needsConnect: detectNeedsConnect(data, stringOrNull(data.error), speechAudioPayload),
+    needsConnect: detectNeedsConnect(data, error, speechAudioPayload),
+    responseSource: stringOrNull(data.response_source),
     speech: stringOrNull(data.speech),
-    speechAudio: parseSpeechAudio(apiUrl, speechAudioPayload),
+    speechAudio,
     speechAudioStatus: parseSpeechAudioStatus(speechAudioPayload),
-    transcript: text
+    transcript: options.transcript,
+    workRun: parseWorkRun(apiUrl, objectOrNull(data.work_run))
+  };
+}
+
+function parseWorkRun(
+  apiUrl: string,
+  value: Record<string, unknown> | null
+): BlobWorkRun | null {
+  if (!value) {
+    return null;
+  }
+  const responsePayload = objectOrNull(value.response);
+  return {
+    error: stringOrNull(value.error),
+    id: stringOrNull(value.id) ?? "",
+    latestEvent: parseWorkRunEvent(objectOrNull(value.latest_event)),
+    response: responsePayload
+      ? parseTurnResult(apiUrl, responsePayload, { transcript: null })
+      : null,
+    status: stringOrNull(value.status)
+  };
+}
+
+function parseWorkRunEvent(value: Record<string, unknown> | null): BlobWorkRunEvent | null {
+  if (!value) {
+    return null;
+  }
+  return {
+    message: stringOrNull(value.message),
+    type: stringOrNull(value.type)
   };
 }
 
