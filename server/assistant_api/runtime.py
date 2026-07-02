@@ -120,6 +120,9 @@ class AssistantRuntime:
     activity_events: list[ServiceActivityEvent] = field(default_factory=list)
     current_project_id: str | None = None
     idle_nudge_count: int = 0
+    # The latest successful Codex answer, kept so "open a PR" can turn the
+    # proposed change into a GitHub branch + pull request without re-asking.
+    last_codex_answer: str = ""
 
     def __post_init__(self) -> None:
         if self.memory_repository is not None and self.memory_user_id is not None:
@@ -831,6 +834,10 @@ class AssistantRuntime:
         if codex_request is not None:
             return self.respond_with_codex(codex_request)
 
+        github_request = parse_github_command(text, command)
+        if github_request is not None:
+            return self.respond_with_github(github_request)
+
         connector_prefixes = ("/connector ", "/show connector ")
         for prefix in connector_prefixes:
             if command.startswith(prefix):
@@ -1363,6 +1370,12 @@ class AssistantRuntime:
         # Codex output is shown as content rather than jammed into the speech line.
         result = execution.result
         failed = bool((result.data or {}).get("error"))
+        if not failed:
+            self.last_codex_answer = str(
+                (result.data or {}).get("answer")
+                or (result.data or {}).get("result")
+                or ""
+            )
         speech = (
             "Codex tripped on that one. Here's what it choked on —"
             if failed
@@ -1373,6 +1386,64 @@ class AssistantRuntime:
             caption="Codex",
             speech=speech,
             content=format_codex_result(result),
+        )
+
+    def respond_with_github(self, request: ServiceRequest) -> AssistantResponse:
+        if request.action_name == "open_pr":
+            repo = str(request.parameters.get("repo") or "").strip()
+            title = str(request.parameters.get("title") or "").strip()
+            if not repo or not title:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="GitHub",
+                    speech=(
+                        "Tell me where and what, e.g. /github pr owner/repo "
+                        "Fix the flaky retry test."
+                    ),
+                )
+
+        if request.action_name == "open_pr" and not request.parameters.get("files"):
+            files = extract_proposed_files(self.last_codex_answer)
+            if not files:
+                return AssistantResponse(
+                    face_state=FaceState.CONCERNED,
+                    caption="GitHub",
+                    speech=(
+                        "I don't have a proposed change on hand to commit. "
+                        "Ask Codex for the change first, then tell me to open "
+                        "the PR."
+                    ),
+                )
+            parameters = dict(request.parameters)
+            parameters["files"] = files
+            request = ServiceRequest(
+                service_name=request.service_name,
+                action_name=request.action_name,
+                parameters=parameters,
+                approved=request.approved,
+            )
+
+        execution = self.execute_connector(request)
+        if execution.approval_request is not None:
+            self.pending_approvals[execution.approval_request.id] = request
+            return response_for_connector_execution(execution, caption="GitHub")
+        if execution.result is None:
+            return response_for_connector_execution(execution, caption="GitHub")
+
+        # Same voice/data split as Codex: Blob reacts in speech, the PR link
+        # and repo facts land in content.
+        result = execution.result
+        if not result.ok:
+            speech = "GitHub didn't take it. Here's what it spat back —"
+        elif request.action_name == "open_pr":
+            speech = "PR's up. Branch cut, files committed, request opened —"
+        else:
+            speech = "Peeked at the repo. Here's what's on the shelf —"
+        return AssistantResponse(
+            face_state=face_state_for_service_result(result),
+            caption="GitHub",
+            speech=speech,
+            content=format_github_result(result),
         )
 
     def respond_with_notes(self, request: ServiceRequest) -> AssistantResponse:
@@ -1503,6 +1574,8 @@ class AssistantRuntime:
             return self.respond_with_calendar(approved_request)
         if request.service_name == "codex_cloud":
             return self.respond_with_codex(approved_request)
+        if request.service_name == "github":
+            return self.respond_with_github(approved_request)
 
         execution = self.execute_connector(approved_request)
         if execution.result is None:
@@ -2815,6 +2888,8 @@ def connector_command_help() -> str:
             "- /disconnect connector <name>",
             "- /codex <prompt>            (ask Codex a coding question)",
             "- /codex task <description>  (delegate a coding task; needs approval)",
+            "- /github repo <owner/name>  (read repo facts)",
+            "- /github pr <owner/name> <title>  (branch + PR from the latest Codex change; needs approval)",
             "- connect mcp <name> docs=<url> transport=<stdio|http> actions=<tools>",
             "- discover mcp <name> docs=<url> command=\"<stdio command>\"",
         ]
@@ -2927,6 +3002,126 @@ def format_codex_result(result: ServiceResult) -> str:
     answer = str(data.get("answer") or data.get("result") or result.summary).strip()
     model = data.get("model")
     return f"{answer}\n\n— Codex ({model})" if model else answer
+
+
+def parse_github_command(text: str, command: str) -> ServiceRequest | None:
+    """Parse the /github command into a github connector request.
+
+    - /github repo <owner/name>       → read_repo (no approval)
+    - /github pr <owner/name> <title> → open_pr from the latest Codex change
+                                        (requires approval)
+    """
+    if command != "/github" and not command.startswith("/github "):
+        return None
+
+    rest = text[len("/github"):].strip()
+    lowered = rest.lower()
+
+    if lowered.startswith("pr "):
+        rest = rest[len("pr "):].strip()
+        repo, _, title = rest.partition(" ")
+        return ServiceRequest(
+            service_name="github",
+            action_name="open_pr",
+            parameters={"repo": repo.strip(), "title": title.strip()},
+        )
+
+    if lowered.startswith("repo "):
+        rest = rest[len("repo "):].strip()
+
+    return ServiceRequest(
+        service_name="github",
+        action_name="read_repo",
+        parameters={"repo": rest},
+    )
+
+
+def format_github_result(result: ServiceResult) -> str:
+    data = result.data or {}
+    if data.get("error"):
+        return result.summary
+
+    if data.get("url") or data.get("number"):
+        lines = [f"PR #{data.get('number')}: {data.get('url')}"]
+        lines.append(
+            f"branch {data.get('branch')} -> {data.get('base')} "
+            f"in {data.get('repo')}"
+        )
+        files = data.get("files") or []
+        if files:
+            lines.append("files: " + ", ".join(str(name) for name in files))
+        return "\n".join(lines)
+
+    lines = [f"{data.get('repo')} — default branch {data.get('default_branch')}"]
+    if data.get("description"):
+        lines.append(str(data["description"]))
+    if data.get("private"):
+        lines.append("private repository")
+    return "\n".join(lines)
+
+
+_PROPOSED_FILE_PATH = re.compile(
+    r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,10})(?![\w/-])"
+)
+
+
+def _path_in_text(text: str) -> str | None:
+    # Prefer a backticked token, then any path-looking token. Require a slash
+    # or a 2+ character extension so prose like "e.g." never reads as a file.
+    candidates: list[str] = []
+    for backticked in re.findall(r"`([^`]+)`", text):
+        candidates.extend(_PROPOSED_FILE_PATH.findall(backticked))
+    candidates.extend(_PROPOSED_FILE_PATH.findall(text))
+    for candidate in candidates:
+        extension = candidate.rsplit(".", 1)[-1]
+        if "/" in candidate or len(extension) >= 2:
+            return candidate
+
+    return None
+
+
+def extract_proposed_files(markdown: str) -> dict[str, str]:
+    """Pull path -> content out of a Codex-style markdown answer.
+
+    A fenced code block becomes a proposed file when a path appears in the
+    fence info line, in the three lines above the fence, or in a leading
+    comment on the block's first line.
+    """
+    files: dict[str, str] = {}
+    lines = markdown.splitlines()
+    recent: list[str] = []
+    index = 0
+    while index < len(lines):
+        stripped = lines[index].strip()
+        if not stripped.startswith("```"):
+            if stripped:
+                recent.append(stripped)
+            index += 1
+            continue
+
+        info = stripped[3:].strip()
+        body: list[str] = []
+        index += 1
+        while index < len(lines) and not lines[index].strip().startswith("```"):
+            body.append(lines[index])
+            index += 1
+        index += 1  # closing fence
+
+        path = _path_in_text(info)
+        if path is None:
+            for previous in reversed(recent[-3:]):
+                path = _path_in_text(previous)
+                if path is not None:
+                    break
+        if path is None and body:
+            first = body[0].strip()
+            if first.startswith(("#", "//", "--", ";", "/*")):
+                path = _path_in_text(first)
+        if path is not None and body:
+            files[path] = "\n".join(body).rstrip() + "\n"
+        recent = []
+
+    return files
 
 
 def parse_memory_search_command(text: str, command: str) -> str | None:

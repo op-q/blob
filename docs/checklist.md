@@ -290,7 +290,9 @@ CI -> staging -> manual prod, with Blob keeping its own local brain.
 - [ ] Render server-owned `content` in mobile, desktop, and web, not just terminal.
 - [ ] Add project-scoped vs global connectors with `[global]` / `[project:X]`
   context selection.
-- [ ] Add a GitHub connector that turns a Blob/Codex diff into a branch and PR.
+- [x] Add a GitHub connector that turns a Blob/Codex diff into a branch and PR
+  (`read_repo` + approval-gated `open_pr`; files extracted from the latest
+  Codex answer).
 - [ ] Take the Blob -> Codex -> GitHub PR through CI to a staging deploy, with
   manual promotion to prod.
 - [ ] Widen coding-intent detection (e.g. bare "build X") and add a goal router

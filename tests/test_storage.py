@@ -66,7 +66,7 @@ class StorageTests(unittest.TestCase):
         )
         self.assertEqual(
             [action.name for action in repository.actions_for("github")],
-            ["create_issue", "list_issues"],
+            ["open_pr", "read_repo"],
         )
         self.assertEqual(
             [action.name for action in repository.actions_for("notes")],

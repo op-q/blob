@@ -413,6 +413,8 @@ Useful terminal commands after waking with `blob`:
 /disconnect connector web_search
 /codex <prompt>
 /codex task <description>
+/github repo <owner/name>
+/github pr <owner/name> <title>
 /task
 /task start <objective>
 /task scope <scope>

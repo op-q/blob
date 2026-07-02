@@ -921,8 +921,8 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertIn("Github Connector", response.speech)
-        self.assertIn("list_issues", response.speech)
-        self.assertIn("create_issue", response.speech)
+        self.assertIn("read_repo", response.speech)
+        self.assertIn("open_pr", response.speech)
         self.assertIn("approval required", response.speech)
 
     def test_unknown_connector_component_returns_confused_state(self) -> None:
