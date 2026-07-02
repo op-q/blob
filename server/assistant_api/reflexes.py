@@ -285,6 +285,7 @@ class ConversationReflexState:
     pending_routine_location: str | None = None
     pending_routine_draft_ready: bool = False
     awaiting_codex_prompt: bool = False
+    awaiting_github_pr_repo: bool = False
     awaiting_weather_location: bool = False
     asked_name: bool = False
     awaiting_name: bool = False

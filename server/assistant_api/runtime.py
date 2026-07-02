@@ -224,6 +224,10 @@ class AssistantRuntime:
         if codex_capture is not None:
             return self.finalize_response(text, command, codex_capture)
 
+        github_repo_capture = self.capture_github_pr_repo(text, command)
+        if github_repo_capture is not None:
+            return self.finalize_response(text, command, github_repo_capture)
+
         connector_status_response = self.respond_to_connector_status_question(
             text,
             command,
@@ -238,6 +242,10 @@ class AssistantRuntime:
         codex_response = self.respond_to_codex_intent(text, command)
         if codex_response is not None:
             return self.finalize_response(text, command, codex_response)
+
+        github_pr_response = self.respond_to_github_pr_intent(text, command)
+        if github_pr_response is not None:
+            return self.finalize_response(text, command, github_pr_response)
 
         request = ReasoningRequest(
             messages=[
@@ -1869,6 +1877,89 @@ class AssistantRuntime:
 
         state.awaiting_codex_prompt = False
         return self.respond_with_codex(_codex_request_for(stripped))
+
+    def capture_github_pr_repo(
+        self, text: str, command: str
+    ) -> AssistantResponse | None:
+        """If we asked 'which repo?', use this turn as owner/name plus title."""
+        state = self.reflex_state
+        if not state.awaiting_github_pr_repo:
+            return None
+
+        stripped = text.strip()
+        if _is_codex_cancel(command) or not stripped:
+            state.awaiting_github_pr_repo = False
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="GitHub",
+                speech="Okay, no PR. The change stays in the pile.",
+            )
+
+        repo = _repo_token_in(stripped)
+        if repo is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="GitHub",
+                speech=(
+                    "I need the repo as owner/name — like octo/widgets. A title "
+                    "after it is optional."
+                ),
+            )
+
+        state.awaiting_github_pr_repo = False
+        _, _, remainder = stripped.partition(repo)
+        title = remainder.strip() or _default_pr_title(
+            extract_proposed_files(self.last_codex_answer)
+        )
+        return self.respond_with_github(
+            ServiceRequest(
+                service_name="github",
+                action_name="open_pr",
+                parameters={"repo": repo, "title": title},
+            )
+        )
+
+    def respond_to_github_pr_intent(
+        self, text: str, command: str
+    ) -> AssistantResponse | None:
+        """Turn plain-language 'open a PR' into the real GitHub open_pr flow.
+
+        Deliberately narrow: verb + pr/pull-request phrasing only, and messages
+        that explicitly name Codex stay with the Codex path.
+        """
+        if "codex" in command or not _github_pr_phrasing(command):
+            return None
+
+        files = extract_proposed_files(self.last_codex_answer)
+        if not files:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="GitHub",
+                speech=(
+                    "I don't have a proposed change on hand to commit. Ask "
+                    "Codex for the change first, then tell me to open the PR."
+                ),
+            )
+
+        repo = _repo_token_in(text)
+        if repo is not None:
+            return self.respond_with_github(
+                ServiceRequest(
+                    service_name="github",
+                    action_name="open_pr",
+                    parameters={"repo": repo, "title": _default_pr_title(files)},
+                )
+            )
+
+        self.reflex_state.awaiting_github_pr_repo = True
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="GitHub",
+            speech=(
+                "Can do. Which repo? Give me owner/name — add a title after it "
+                "if you want one."
+            ),
+        )
 
     def respond_to_codex_intent(
         self, text: str, command: str
@@ -3801,6 +3892,37 @@ _CODING_REQUEST_PREFIXES = (
 
 # Write-ish requests need approval, so route them to submit_task instead of ask_code.
 _CODEX_WRITE_MARKERS = ("commit", "open a pr", "open a pull request", "make a pr", "push to")
+
+# Natural-language "open a PR" phrasing for the GitHub connector path.
+_GITHUB_PR_PHRASING = re.compile(
+    r"\b(?:open|make|create|raise)\s+(?:a|the|that|this|me a)?\s*(?:draft\s+)?"
+    r"(?:pr|pull\s+request)\b"
+    r"|\bturn\s+(?:that|this|it)\s+into\s+a\s+(?:pr|pull\s+request)\b"
+)
+
+_REPO_TOKEN = re.compile(r"(?<![\w./-])([\w.-]+/[\w.-]+)(?![\w/-])")
+
+
+def _github_pr_phrasing(command: str) -> bool:
+    return _GITHUB_PR_PHRASING.search(command) is not None
+
+
+def _repo_token_in(text: str) -> str | None:
+    # Skip tokens that look like file paths (an extension), keep owner/name.
+    for candidate in _REPO_TOKEN.findall(text):
+        name = candidate.rsplit("/", 1)[-1]
+        if "." not in name:
+            return candidate
+
+    return None
+
+
+def _default_pr_title(files: dict[str, str]) -> str:
+    if not files:
+        return "Blob proposed change"
+    first = sorted(files)[0]
+    more = f" (+{len(files) - 1} more)" if len(files) > 1 else ""
+    return f"Update {first}{more}"
 
 
 def _is_codex_cancel(command: str) -> bool:

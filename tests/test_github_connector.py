@@ -297,6 +297,50 @@ class GitHubDoLoopTests(unittest.TestCase):
         self.assertIn("https://github.com/octo/widgets/pull/7", approved.content)
         self.assertIn(("POST", "/repos/octo/widgets/pulls"), api.calls)
 
+    def test_natural_language_pr_asks_for_repo_then_opens(self) -> None:
+        runtime = self._runtime(connected={"github", "codex_cloud"})
+        runtime.respond(TerminalMessage(text="/codex how do I fix the retry?"))
+
+        ask = runtime.respond(TerminalMessage(text="nice, open a pull request"))
+        self.assertIn("owner/name", ask.speech)
+        self.assertTrue(runtime.reflex_state.awaiting_github_pr_repo)
+
+        runtime.respond(TerminalMessage(text="octo/widgets"))
+
+        self.assertFalse(runtime.reflex_state.awaiting_github_pr_repo)
+        self.assertEqual(len(runtime.pending_approvals), 1)
+        stored = next(iter(runtime.pending_approvals.values()))
+        self.assertEqual(stored.parameters["repo"], "octo/widgets")
+        self.assertEqual(stored.parameters["title"], "Update src/retry.py")
+
+    def test_natural_language_pr_with_repo_in_message(self) -> None:
+        runtime = self._runtime(connected={"github", "codex_cloud"})
+        runtime.respond(TerminalMessage(text="/codex how do I fix the retry?"))
+
+        runtime.respond(TerminalMessage(text="open a pr for that on octo/widgets"))
+
+        self.assertEqual(len(runtime.pending_approvals), 1)
+        stored = next(iter(runtime.pending_approvals.values()))
+        self.assertEqual(stored.parameters["repo"], "octo/widgets")
+
+    def test_natural_language_pr_without_change_is_truthful(self) -> None:
+        runtime = self._runtime()
+
+        response = runtime.respond(TerminalMessage(text="can you open a pr?"))
+
+        self.assertIn("Ask Codex", response.speech)
+        self.assertFalse(runtime.reflex_state.awaiting_github_pr_repo)
+
+    def test_pr_question_is_not_hijacked(self) -> None:
+        runtime = self._runtime()
+
+        runtime.respond(TerminalMessage(text="what is a pull request?"))
+
+        # No PR intent: the question falls through to conversation, so no
+        # repo prompt and no pending approval.
+        self.assertFalse(runtime.reflex_state.awaiting_github_pr_repo)
+        self.assertEqual(runtime.pending_approvals, {})
+
     def test_read_repo_splits_voice_from_content(self) -> None:
         runtime = self._runtime()
         api = FakeGitHubApi()
