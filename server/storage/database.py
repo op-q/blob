@@ -167,6 +167,24 @@ SCHEMA_STATEMENTS = (
     ON autopilot_activity_log (user_id, created_at)
     """,
     """
+    CREATE TABLE IF NOT EXISTS autopilot_permission_grants (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (user_id, action),
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS autopilot_permission_user_status_idx
+    ON autopilot_permission_grants (user_id, status)
+    """,
+    """
     CREATE TABLE IF NOT EXISTS worker_definitions (
         name TEXT PRIMARY KEY,
         connector_name TEXT,

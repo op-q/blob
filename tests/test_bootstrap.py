@@ -20,7 +20,7 @@ class BootstrapTests(unittest.TestCase):
                 "server.assistant_api.bootstrap.build_local_repositories_from_environment",
                 return_value=(
                     None, None, None, None, None, None,
-                    None, None, None, None, None,
+                    None, None, None, None, None, None, None,
                 ),
             ),
         ):
@@ -39,7 +39,7 @@ class BootstrapTests(unittest.TestCase):
                 "server.assistant_api.bootstrap.build_local_repositories_from_environment",
                 return_value=(
                     None, None, None, None, None, None,
-                    None, None, None, None, None,
+                    None, None, None, None, None, None, None,
                 ),
             ),
         ):

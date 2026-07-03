@@ -9,6 +9,7 @@ import sys
 from server.storage.repositories import (
     AutopilotActivityRecord,
     AutopilotActivityRepository,
+    AutopilotPermissionRepository,
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
@@ -114,6 +115,8 @@ class AssistantRuntime:
     project_user_id: str | None = None
     autopilot_activity_repository: AutopilotActivityRepository | None = None
     autopilot_activity_user_id: str | None = None
+    autopilot_permission_repository: AutopilotPermissionRepository | None = None
+    autopilot_permission_user_id: str | None = None
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -721,6 +724,12 @@ class AssistantRuntime:
         approval_response = self.respond_to_approval_command(text, command)
         if approval_response is not None:
             return approval_response
+
+        autopilot_permission_response = self.respond_to_autopilot_permission_command(
+            command
+        )
+        if autopilot_permission_response is not None:
+            return autopilot_permission_response
 
         if command in {"/activity", "/connector activity", "/activity log"}:
             if (
@@ -2196,6 +2205,114 @@ class AssistantRuntime:
             operator_user_id
             and self.connector_user_id
             and self.connector_user_id == operator_user_id
+        )
+
+    def respond_to_autopilot_permission_command(
+        self,
+        command: str,
+    ) -> AssistantResponse | None:
+        prefixes = {
+            "/autopilot grant ": "grant",
+            "/autopilot revoke ": "revoke",
+            "/autopilot can ": "can",
+        }
+        selected_action = None
+        raw_permission = ""
+        for prefix, action in prefixes.items():
+            if command.startswith(prefix):
+                selected_action = action
+                raw_permission = command[len(prefix) :].strip()
+                break
+        if selected_action is None:
+            return None
+
+        permission = normalize_autopilot_permission(raw_permission)
+        if permission not in AUTOPILOT_PERMISSION_ACTIONS:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Autopilot permission",
+                speech=(
+                    "Unknown autopilot permission. Known grants: "
+                    + ", ".join(sorted(AUTOPILOT_PERMISSION_ACTIONS))
+                    + "."
+                ),
+            )
+        if (
+            self.autopilot_permission_repository is None
+            or self.autopilot_permission_user_id is None
+        ):
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Autopilot permission",
+                speech="Autopilot permission storage is not attached.",
+            )
+
+        if selected_action == "can":
+            allowed = self.autopilot_permission_allowed(permission)
+            if allowed:
+                speech = f"Autopilot may {permission} for this user."
+                face_state = FaceState.DONE
+            else:
+                speech = (
+                    f"Autopilot may not {permission} yet. It needs your "
+                    "explicit standing grant first."
+                )
+                face_state = FaceState.CONCERNED
+            return AssistantResponse(
+                face_state=face_state,
+                caption="Autopilot permission",
+                speech=speech,
+            )
+
+        if not self.current_user_is_autopilot_owner():
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Autopilot permission denied",
+                speech=(
+                    "Only the configured owner account can grant or revoke "
+                    "standing autopilot permissions."
+                ),
+            )
+
+        if selected_action == "grant":
+            self.autopilot_permission_repository.grant(
+                user_id=self.autopilot_permission_user_id,
+                action=permission,
+            )
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Autopilot permission granted",
+                speech=f"Standing permission recorded: {permission}.",
+            )
+
+        self.autopilot_permission_repository.revoke(
+            user_id=self.autopilot_permission_user_id,
+            action=permission,
+        )
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Autopilot permission revoked",
+            speech=f"Standing permission revoked: {permission}.",
+        )
+
+    def autopilot_permission_allowed(self, action: str) -> bool:
+        if (
+            self.autopilot_permission_repository is None
+            or self.autopilot_permission_user_id is None
+        ):
+            return False
+        permission = normalize_autopilot_permission(action)
+        return self.autopilot_permission_repository.is_allowed(
+            user_id=self.autopilot_permission_user_id,
+            action=permission,
+        )
+
+    def current_user_is_autopilot_owner(self) -> bool:
+        owner_user_id = autopilot_owner_user_id()
+        return bool(
+            owner_user_id
+            and self.autopilot_permission_user_id
+            and self.autopilot_permission_user_id == owner_user_id
         )
 
     def respond_to_mcp_discovery(self, raw_candidate: str) -> AssistantResponse:
@@ -4425,6 +4542,23 @@ def connector_status_message(decision: ConnectorAdmissionDecision) -> str:
 def connector_review_operator_user_id() -> str:
     return (
         os.environ.get("BLOB_CONNECTOR_OPERATOR_USER_ID", "").strip()
+        or os.environ.get("ASSISTANT_OPERATOR_USER_ID", "").strip()
+    )
+
+
+AUTOPILOT_PERMISSION_ACTIONS = frozenset({"push", "open_draft_pr"})
+
+
+def normalize_autopilot_permission(action: str) -> str:
+    normalized = action.strip().lower().replace("-", "_").replace(" ", "_")
+    if normalized in {"draft_pr", "open_pr", "pr"}:
+        return "open_draft_pr"
+    return normalized
+
+
+def autopilot_owner_user_id() -> str:
+    return (
+        os.environ.get("BLOB_AUTOPILOT_OWNER_USER_ID", "").strip()
         or os.environ.get("ASSISTANT_OPERATOR_USER_ID", "").strip()
     )
 

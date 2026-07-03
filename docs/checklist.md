@@ -480,7 +480,7 @@ Spec and rails:
 - [x] Enforce the never-touch list in code, not just prompts: protected
   paths (`.env*`, `AGENTS.md`, secrets, migrations, deploy/billing/auth
   config) rejected by the autopilot executor before any agent write.
-- [ ] Add a standing-permission registry (server-owned, per owner): push,
+- [x] Add a standing-permission registry (server-owned, per owner): push,
   draft PRs, and future grants stored and checked, never assumed.
 - [ ] Owner-scoping: every autopilot action runs as the owner and only
   touches explicitly connected repos/workspaces.

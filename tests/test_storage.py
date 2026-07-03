@@ -9,6 +9,7 @@ from server.storage import (
     AssistantSessionRepository,
     AutopilotActivityRecord,
     AutopilotActivityRepository,
+    AutopilotPermissionRepository,
     ConnectorConnectionRecord,
     ConnectorDefinitionRecord,
     ConnectorRepository,
@@ -295,6 +296,26 @@ class StorageTests(unittest.TestCase):
             )
             self.assertEqual(len(records), 1)
             self.assertEqual(records[0].task, "Persist the activity log.")
+
+    def test_autopilot_permission_grants_default_deny_and_revoke(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = AutopilotPermissionRepository(self.connection)
+
+        self.assertFalse(repository.is_allowed(user_id="user-1", action="push"))
+
+        grant = repository.grant(user_id="user-1", action="push")
+
+        self.assertEqual(grant.status, "active")
+        self.assertTrue(repository.is_allowed(user_id="user-1", action="push"))
+        self.assertFalse(
+            repository.is_allowed(user_id="user-1", action="open_draft_pr")
+        )
+
+        revoked = repository.revoke(user_id="user-1", action="push")
+
+        assert revoked is not None
+        self.assertEqual(revoked.status, "revoked")
+        self.assertFalse(repository.is_allowed(user_id="user-1", action="push"))
 
     def test_worker_repository_upserts_worker_definition(self) -> None:
         repository = WorkerRepository(self.connection)

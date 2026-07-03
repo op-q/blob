@@ -103,6 +103,14 @@ class AutopilotActivityRecord:
 
 
 @dataclass(frozen=True)
+class AutopilotPermissionGrantRecord:
+    id: str
+    user_id: str
+    action: str
+    status: str = "active"
+
+
+@dataclass(frozen=True)
 class ProjectRecord:
     id: str
     user_id: str
@@ -959,6 +967,64 @@ class AutopilotActivityRepository:
         return [autopilot_activity_from_row(row) for row in rows]
 
 
+class AutopilotPermissionRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def grant(self, *, user_id: str, action: str) -> AutopilotPermissionGrantRecord:
+        grant_id = str(uuid4())
+        normalized_action = action.strip()
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO autopilot_permission_grants (id, user_id, action, status)
+                VALUES (?, ?, ?, 'active')
+                ON CONFLICT(user_id, action) DO UPDATE SET
+                    status = 'active',
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (grant_id, user_id, normalized_action),
+            )
+        record = self.get(user_id, normalized_action)
+        assert record is not None
+        return record
+
+    def revoke(self, *, user_id: str, action: str) -> AutopilotPermissionGrantRecord | None:
+        normalized_action = action.strip()
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE autopilot_permission_grants
+                SET status = 'revoked',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = ? AND action = ?
+                """,
+                (user_id, normalized_action),
+            )
+        return self.get(user_id, normalized_action)
+
+    def get(
+        self,
+        user_id: str,
+        action: str,
+    ) -> AutopilotPermissionGrantRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT id, user_id, action, status
+            FROM autopilot_permission_grants
+            WHERE user_id = ? AND action = ?
+            """,
+            (user_id, action.strip()),
+        ).fetchone()
+        if row is None:
+            return None
+        return autopilot_permission_from_row(row)
+
+    def is_allowed(self, *, user_id: str, action: str) -> bool:
+        grant = self.get(user_id, action)
+        return grant is not None and grant.status == "active"
+
+
 def auth_type_for_connector(connector_name: str) -> str:
     if connector_name in {"github", "calendar"}:
         return "oauth"
@@ -1027,6 +1093,15 @@ def autopilot_activity_from_row(row: sqlite3.Row) -> AutopilotActivityRecord:
         commit_hash=row["commit_hash"],
         push_pr_link=row["push_pr_link"],
         next_planned_task=row["next_planned_task"],
+    )
+
+
+def autopilot_permission_from_row(row: sqlite3.Row) -> AutopilotPermissionGrantRecord:
+    return AutopilotPermissionGrantRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        action=row["action"],
+        status=row["status"],
     )
 
 

@@ -26,6 +26,7 @@ from server.connectors.services import (
 )
 from server.storage import (
     AutopilotActivityRepository,
+    AutopilotPermissionRepository,
     ConnectorRepository,
     MemoryRepository,
     ProjectRepository,
@@ -176,6 +177,46 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("Persist activity.", response.speech)
         self.assertIn("server/storage/database.py", response.speech)
         self.assertIn("abc1234", response.speech)
+        connection.close()
+
+    def test_autopilot_permissions_are_stored_checked_and_revoked(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="owner-1", display_name="O"))
+        repository = AutopilotPermissionRepository(connection)
+        runtime = AssistantRuntime(
+            autopilot_permission_repository=repository,
+            autopilot_permission_user_id="owner-1",
+        )
+
+        denied = runtime.respond(TerminalMessage(text="/autopilot can push"))
+        non_owner_grant = runtime.respond(TerminalMessage(text="/autopilot grant push"))
+
+        previous_owner = os.environ.get("BLOB_AUTOPILOT_OWNER_USER_ID")
+        os.environ["BLOB_AUTOPILOT_OWNER_USER_ID"] = "owner-1"
+        try:
+            granted = runtime.respond(TerminalMessage(text="/autopilot grant push"))
+            allowed = runtime.respond(TerminalMessage(text="/autopilot can push"))
+            other_action = runtime.respond(
+                TerminalMessage(text="/autopilot can open_draft_pr")
+            )
+            revoked = runtime.respond(TerminalMessage(text="/autopilot revoke push"))
+            denied_again = runtime.respond(TerminalMessage(text="/autopilot can push"))
+        finally:
+            if previous_owner is None:
+                os.environ.pop("BLOB_AUTOPILOT_OWNER_USER_ID", None)
+            else:
+                os.environ["BLOB_AUTOPILOT_OWNER_USER_ID"] = previous_owner
+
+        self.assertIn("may not push", denied.speech)
+        self.assertIn("Only the configured owner", non_owner_grant.speech)
+        self.assertIn("Standing permission recorded: push", granted.speech)
+        self.assertIn("may push", allowed.speech)
+        self.assertIn("may not open_draft_pr", other_action.speech)
+        self.assertIn("Standing permission revoked: push", revoked.speech)
+        self.assertIn("may not push", denied_again.speech)
         connection.close()
 
     def test_runtime_captures_repeat_wording_preference_as_memory(self) -> None:
