@@ -66,6 +66,12 @@ class SpeechAudioCacheEntry:
     created_at: float
 
 
+@dataclass(frozen=True)
+class CallerContext:
+    user_id: str | None
+    email: str | None = None
+
+
 def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     try:
         from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
@@ -77,7 +83,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     if application is None:
         from .bootstrap import build_runtime_from_environment
 
-        application = create_app(runtime_factory=build_runtime_from_environment)
+        application = create_app(runtime_for_user=build_runtime_from_environment)
 
     fastapi_app = FastAPI(title="Blob Assistant API")
     fastapi_app.state.blob_application = application
@@ -101,36 +107,48 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.post("/v1/sessions")
-    def create_live_session() -> dict[str, object]:
-        session = application.live_sessions.create()
+    def create_live_session(request: Request) -> dict[str, object]:
+        caller = _caller_from_request_if_configured(request)
+        runtime_factory = (
+            lambda: application.runtime_for_user(caller.user_id)
+            if caller.user_id is not None
+            else application.runtime
+        )
+        session = application.live_sessions.create(
+            runtime_factory=runtime_factory,
+            user_id=caller.user_id,
+        )
         return {
             "session_id": session.id,
             "events": events_to_dicts(session.opening_events()),
         }
 
     @fastapi_app.get("/v1/connectors")
-    def list_connectors() -> dict[str, object]:
+    def list_connectors(request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
         return {
-            "connectors": application.runtime.connector_statuses(),
+            "connectors": runtime.connector_statuses(),
         }
 
     @fastapi_app.get("/v1/components")
-    def list_components() -> dict[str, object]:
+    def list_components(request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
         return {
             "components": [
                 component_to_dict(component)
-                for component in application.runtime.component_definitions()
+                for component in runtime.component_definitions()
             ],
         }
 
     @fastapi_app.get("/v1/task")
-    def get_current_task() -> dict[str, object]:
-        task = application.runtime.current_task()
-        component = application.runtime.current_task_component()
+    def get_current_task(request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
+        task = runtime.current_task()
+        component = runtime.current_task_component()
         return {
             "task": task_to_dict(
                 task,
-                application.runtime.current_task_run_entries(),
+                runtime.current_task_run_entries(),
             ),
             "component": component_to_dict(component) if component is not None else None,
         }
@@ -139,19 +157,19 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     async def connect_connector(connector_name: str, request: Request) -> dict[str, object]:
         from fastapi import HTTPException
 
-        _require_auth_if_configured(request)
+        runtime = _runtime_for_request(application, request)
 
         try:
             body = await request.json()
         except Exception:
             body = {}
         raw_key = str((body or {}).get("key") or "").strip() or None
-        response = application.runtime.respond_to_connector_connection_change(
+        response = runtime.respond_to_connector_connection_change(
             connector_name,
             status="connected",
             raw_credential=raw_key,
         )
-        final_status = application.runtime.connector_status_for(connector_name)
+        final_status = runtime.connector_status_for(connector_name)
         if final_status != "connected":
             # The runtime declined to connect (not approved, unknown connector,
             # or the key could not be stored). Surface the reason as an HTTP error
@@ -166,19 +184,26 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.post("/v1/connectors/{connector_name}/disconnect")
-    def disconnect_connector(connector_name: str) -> dict[str, object]:
-        response = application.runtime.respond_to_connector_connection_change(
+    def disconnect_connector(connector_name: str, request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
+        response = runtime.respond_to_connector_connection_change(
             connector_name,
             status="not_connected",
         )
         return {
             "connector": connector_name,
-            "status": application.runtime.connector_status_for(connector_name),
+            "status": runtime.connector_status_for(connector_name),
             "response": assistant_response_to_dict(response),
         }
 
     @fastapi_app.post("/v1/message")
-    async def send_message(body: dict[str, Any]) -> dict[str, object]:
+    async def send_message(request: Request) -> dict[str, object]:
+        caller = _caller_from_request_if_configured(request)
+        runtime = _runtime_for_caller(application, caller)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
         text = str(body.get("text") or "").strip()
         if not text:
             from fastapi import HTTPException
@@ -188,7 +213,8 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         if should_start_background_work(text, body):
             run = application.work_runs.start(
                 text,
-                lambda: application.runtime.respond(message),
+                lambda: runtime.respond(message),
+                user_id=caller.user_id,
             )
             response = background_ack_response(run)
             chat_logger.log_response("http.work.ack", response)
@@ -196,38 +222,41 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             payload["work_run"] = work_run_to_dict(run)
             return attach_speech_audio(
                 payload,
-                application.runtime,
+                runtime,
                 speech_audio_cache,
             )
 
-        response = application.runtime.respond(message)
+        response = runtime.respond(message)
         chat_logger.log_response("http.message.response", response)
         return attach_speech_audio(
             assistant_response_to_dict(response),
-            application.runtime,
+            runtime,
             speech_audio_cache,
         )
 
     @fastapi_app.get("/v1/work/{run_id}")
-    def get_work_run(run_id: str) -> dict[str, object]:
+    def get_work_run(run_id: str, request: Request) -> dict[str, object]:
         from fastapi import HTTPException
 
-        run = application.work_runs.get(run_id)
+        caller = _caller_from_request_if_configured(request)
+        runtime = _runtime_for_caller(application, caller)
+        run = application.work_runs.get(run_id, user_id=caller.user_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Work run not found.")
         return work_run_to_dict(
             run,
-            runtime=application.runtime,
+            runtime=runtime,
             speech_audio_cache=speech_audio_cache,
         )
 
     @fastapi_app.post("/v1/nudge")
-    async def send_idle_nudge() -> dict[str, object]:
-        response = application.runtime.respond_to_idle_nudge()
+    async def send_idle_nudge(request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
+        response = runtime.respond_to_idle_nudge()
         chat_logger.log_response("http.nudge.response", response)
         return attach_speech_audio(
             assistant_response_to_dict(response),
-            application.runtime,
+            runtime,
             speech_audio_cache,
         )
 
@@ -247,6 +276,8 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
 
     @fastapi_app.post("/v1/audio/message")
     async def audio_message(request: Request) -> dict[str, object]:
+        caller = _caller_from_request_if_configured(request)
+        runtime = _runtime_for_caller(application, caller)
         form = await request.form()
         audio_file = form.get("audio")
         if audio_file is None:
@@ -255,7 +286,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
 
         # Use the user's Codex Cloud API key for transcription (Whisper).
         # Falls back to server env var only if set (useful for self-hosted setups).
-        creds = application.runtime.connector_credentials("codex_cloud")
+        creds = runtime.connector_credentials("codex_cloud")
         import os
         api_key = creds.get("key", "") or os.environ.get("OPENAI_API_KEY", "").strip()
 
@@ -273,7 +304,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             chat_logger.log_http_payload("http.audio.error", result)
             return attach_speech_audio(
                 result,
-                application.runtime,
+                runtime,
                 speech_audio_cache,
             )
 
@@ -294,7 +325,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             chat_logger.log_http_payload("http.audio.error", result)
             return attach_speech_audio(
                 result,
-                application.runtime,
+                runtime,
                 speech_audio_cache,
             )
 
@@ -308,7 +339,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             chat_logger.log_http_payload("http.audio.empty", result)
             return attach_speech_audio(
                 result,
-                application.runtime,
+                runtime,
                 speech_audio_cache,
             )
 
@@ -317,24 +348,30 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         if should_start_background_work(transcript, {}):
             run = application.work_runs.start(
                 transcript,
-                lambda: application.runtime.respond(message),
+                lambda: runtime.respond(message),
+                user_id=caller.user_id,
             )
             response = background_ack_response(run)
             chat_logger.log_response("http.audio.work.ack", response)
             result = assistant_response_to_dict(response)
             result["transcript"] = transcript
             result["work_run"] = work_run_to_dict(run)
-            return attach_speech_audio(result, application.runtime, speech_audio_cache)
+            return attach_speech_audio(result, runtime, speech_audio_cache)
 
-        response = application.runtime.respond(message)
+        response = runtime.respond(message)
         chat_logger.log_response("http.audio.response", response)
         result = assistant_response_to_dict(response)
         result["transcript"] = transcript
-        return attach_speech_audio(result, application.runtime, speech_audio_cache)
+        return attach_speech_audio(result, runtime, speech_audio_cache)
 
     @fastapi_app.websocket("/v1/sessions/{session_id}/stream")
     async def live_session_stream(websocket: WebSocket, session_id: str) -> None:
         session = application.live_sessions.get(session_id)
+        try:
+            caller = _caller_from_request_if_configured(websocket)
+        except Exception:
+            await websocket.close(code=1008)
+            return
         origin = websocket.headers.get("origin")
         if not websocket_origin_allowed(
             origin,
@@ -357,6 +394,19 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
                     {
                         "code": "session_not_found",
                         "message": f'No live session exists for "{session_id}".',
+                        "session_id": session_id,
+                    },
+                ).to_dict()
+            )
+            await websocket.close(code=1008)
+            return
+        if session.user_id is not None and caller.user_id != session.user_id:
+            await websocket.send_json(
+                LiveServerEvent(
+                    "error",
+                    {
+                        "code": "session_user_mismatch",
+                        "message": "Live stream session belongs to a different user.",
                         "session_id": session_id,
                     },
                 ).to_dict()
@@ -673,15 +723,28 @@ def task_to_dict(task: Any, run_entries: list[Any]) -> dict[str, object] | None:
     }
 
 
-def _require_auth_if_configured(request: Any) -> None:
-    """Raise HTTP 401 if Supabase is configured and the request lacks a valid session token."""
+def _runtime_for_request(application: ApiApplication, request: Any) -> Any:
+    return _runtime_for_caller(
+        application,
+        _caller_from_request_if_configured(request),
+    )
+
+
+def _runtime_for_caller(application: ApiApplication, caller: CallerContext) -> Any:
+    if caller.user_id is None:
+        return application.runtime
+    return application.runtime_for_user(caller.user_id)
+
+
+def _caller_from_request_if_configured(request: Any) -> CallerContext:
+    """Return the verified Supabase caller, or a local anonymous caller when auth is off."""
     supabase_url = os.environ.get("SUPABASE_URL", "").strip()
     supabase_key = (
         os.environ.get("SUPABASE_PUBLISHABLE_KEY")
         or os.environ.get("SUPABASE_ANON_KEY", "")
     ).strip()
     if not supabase_url or not supabase_key:
-        return  # local dev — no auth configured, allow through
+        return CallerContext(user_id=None)
 
     from fastapi import HTTPException
     from server.auth.supabase import SupabaseAuthClient
@@ -692,9 +755,10 @@ def _require_auth_if_configured(request: Any) -> None:
         raise HTTPException(status_code=401, detail="Sign in to connect a connector.")
     token = auth_header[len("Bearer "):].strip()
     try:
-        SupabaseAuthClient(supabase_url, supabase_key).verify_token(token)
+        user = SupabaseAuthClient(supabase_url, supabase_key).verify_token(token)
     except (AuthProviderError, Exception):
         raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    return CallerContext(user_id=user.id, email=user.email)
 
 
 def main() -> None:

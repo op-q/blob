@@ -8,6 +8,8 @@ from server.assistant_api.app import create_app
 from server.assistant_api.http import assistant_response_to_dict, create_fastapi_app
 from server.assistant_api.runtime import AssistantRuntime
 from server.assistant_api.session import AssistantResponse, FaceState
+from server.auth.supabase import SupabaseUser
+from server.connectors.builtin import default_connectors
 from server.connectors.services import (
     ServiceAction,
     ServiceRegistry,
@@ -16,6 +18,9 @@ from server.connectors.services import (
 )
 from server.storage import (
     ConnectorRepository,
+    MemoryRepository,
+    ProjectNoteRepository,
+    ProjectRepository,
     TaskRepository,
     UserRecord,
     UserRepository,
@@ -74,7 +79,7 @@ class HttpApiTests(unittest.TestCase):
         app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
         route = route_endpoint(app, "/v1/sessions")
 
-        payload = route()
+        payload = route(FakeRequest({}))
 
         self.assertIn("session_id", payload)
         self.assertEqual(payload["events"][0]["type"], "session.created")
@@ -92,11 +97,11 @@ class HttpApiTests(unittest.TestCase):
             "/v1/connectors/{connector_name}/disconnect",
         )
 
-        before = list_route()
+        before = list_route(FakeRequest({}))
         connected = asyncio.run(connect_route("web_search", FakeRequest({})))
-        after_connect = list_route()
-        disconnected = disconnect_route("web_search")
-        after_disconnect = list_route()
+        after_connect = list_route(FakeRequest({}))
+        disconnected = disconnect_route("web_search", FakeRequest({}))
+        after_disconnect = list_route(FakeRequest({}))
 
         self.assertEqual(before["connectors"][0]["status"], "not_connected")
         self.assertEqual(connected["status"], "connected")
@@ -104,6 +109,130 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(after_connect["connectors"][0]["status"], "connected")
         self.assertEqual(disconnected["status"], "not_connected")
         self.assertEqual(after_disconnect["connectors"][0]["status"], "not_connected")
+
+    def test_authenticated_http_state_is_isolated_by_verified_user_id(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        registry = ServiceRegistry()
+        for connector in default_connectors():
+            registry.register(connector)
+        ConnectorRepository(connection).seed_from_registry(registry)
+
+        def runtime_for_user(user_id: str | None) -> AssistantRuntime:
+            resolved_user_id = user_id or "local-terminal"
+            UserRepository(connection).upsert(
+                UserRecord(id=resolved_user_id, display_name=resolved_user_id)
+            )
+            return AssistantRuntime(
+                service_registry=registry,
+                memory_repository=MemoryRepository(connection),
+                memory_user_id=resolved_user_id,
+                connector_repository=ConnectorRepository(connection),
+                connector_user_id=resolved_user_id,
+                task_repository=TaskRepository(connection),
+                task_user_id=resolved_user_id,
+                project_repository=ProjectRepository(connection),
+                project_note_repository=ProjectNoteRepository(connection),
+                project_user_id=resolved_user_id,
+            )
+
+        app = create_fastapi_app(create_app(runtime_for_user=runtime_for_user))
+        connect_route = route_endpoint(app, "/v1/connectors/{connector_name}/connect")
+        connectors_route = route_endpoint(app, "/v1/connectors")
+        message_route = route_endpoint(app, "/v1/message")
+        task_route = route_endpoint(app, "/v1/task")
+
+        user_a = FakeRequest({"key": "sk-user-a"}, auth_headers("token-a"))
+        user_b = FakeRequest({}, auth_headers("token-b"))
+
+        import server.auth.supabase as supabase
+
+        original_client = supabase.SupabaseAuthClient
+        supabase.SupabaseAuthClient = FakeSupabaseAuthClient
+        self.addCleanup(lambda: setattr(supabase, "SupabaseAuthClient", original_client))
+
+        with patched_env("SUPABASE_URL", "https://project.supabase.co"):
+            with patched_env("SUPABASE_PUBLISHABLE_KEY", "publishable"):
+                with patched_env(
+                    "BLOB_ENCRYPTION_KEY",
+                    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                ):
+                    connected = asyncio.run(connect_route("codex_cloud", user_a))
+                    asyncio.run(
+                        message_route(
+                            FakeRequest(
+                                {"text": "remember preference: pineapple tea"},
+                                auth_headers("token-a"),
+                            )
+                        )
+                    )
+                    asyncio.run(
+                        message_route(
+                            FakeRequest(
+                                {"text": "/task start Build the tiny isolation test"},
+                                auth_headers("token-a"),
+                            )
+                        )
+                    )
+                    asyncio.run(
+                        message_route(
+                            FakeRequest(
+                                {"text": "create project private-alpha"},
+                                auth_headers("token-a"),
+                            )
+                        )
+                    )
+
+                    user_a_connectors = connectors_route(
+                        FakeRequest({}, auth_headers("token-a"))
+                    )
+                    user_b_connectors = connectors_route(user_b)
+                    user_b_task = task_route(user_b)
+                    user_b_memory = asyncio.run(
+                        message_route(
+                            FakeRequest(
+                                {"text": "memory search pineapple"},
+                                auth_headers("token-b"),
+                            )
+                        )
+                    )
+                    user_b_projects = asyncio.run(
+                        message_route(
+                            FakeRequest(
+                                {"text": "projects"},
+                                auth_headers("token-b"),
+                            )
+                        )
+                    )
+
+        self.assertEqual(connected["status"], "connected")
+        self.assertEqual(
+            connector_status(user_a_connectors, "codex_cloud"),
+            "connected",
+        )
+        self.assertEqual(
+            connector_status(user_b_connectors, "codex_cloud"),
+            "not_connected",
+        )
+        with patched_env(
+            "BLOB_ENCRYPTION_KEY",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        ):
+            self.assertEqual(
+                runtime_for_user("user-a").connector_credentials("codex_cloud")["key"],
+                "sk-user-a",
+            )
+            self.assertEqual(
+                runtime_for_user("user-b").connector_credentials("codex_cloud"),
+                {},
+            )
+        self.assertIsNone(user_b_task["task"])
+        self.assertIn("No memory", user_b_memory["speech"])
+        self.assertIn("Nothing in the project pile", user_b_projects["speech"])
 
     def test_task_route_and_components_serialize_current_task(self) -> None:
         runtime, connection = runtime_with_task_repository()
@@ -113,8 +242,8 @@ class HttpApiTests(unittest.TestCase):
         task_route = route_endpoint(app, "/v1/task")
         components_route = route_endpoint(app, "/v1/components")
 
-        task_payload = task_route()
-        components_payload = components_route()
+        task_payload = task_route(FakeRequest({}))
+        components_payload = components_route(FakeRequest({}))
 
         self.assertEqual(
             task_payload["task"]["objective"],
@@ -164,7 +293,7 @@ class HttpApiTests(unittest.TestCase):
         app = create_fastapi_app(create_app(runtime=runtime))
         message_route = route_endpoint(app, "/v1/message")
 
-        payload = asyncio.run(message_route({"text": "hello Blob"}))
+        payload = asyncio.run(message_route(FakeRequest({"text": "hello Blob"})))
 
         self.assertEqual(payload["speech_audio"]["status"], "ready")
         self.assertEqual(payload["speech_audio"]["provider"], "elevenlabs")
@@ -174,7 +303,7 @@ class HttpApiTests(unittest.TestCase):
         app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
         nudge_route = route_endpoint(app, "/v1/nudge")
 
-        payload = asyncio.run(nudge_route())
+        payload = asyncio.run(nudge_route(FakeRequest({})))
 
         self.assertEqual(payload["face_state"], "listening")
         self.assertTrue(payload["speech"])
@@ -185,7 +314,7 @@ class HttpApiTests(unittest.TestCase):
         app = create_fastapi_app(create_app(runtime=runtime))
         message_route = route_endpoint(app, "/v1/message")
 
-        payload = asyncio.run(message_route({"text": "help me connect ChatGPT"}))
+        payload = asyncio.run(message_route(FakeRequest({"text": "help me connect ChatGPT"})))
 
         self.assertEqual(payload["needs_connect"], "codex_cloud")
 
@@ -196,7 +325,14 @@ class HttpApiTests(unittest.TestCase):
         work_route = route_endpoint(app, "/v1/work/{run_id}")
 
         payload = asyncio.run(
-            message_route({"text": "write code for a tiny debounce helper", "background": True})
+            message_route(
+                FakeRequest(
+                    {
+                        "text": "write code for a tiny debounce helper",
+                        "background": True,
+                    }
+                )
+            )
         )
 
         self.assertEqual(payload["face_state"], "working")
@@ -229,8 +365,24 @@ class FakeUploadFile:
 
 
 class FakeFormRequest:
+    headers: dict[str, str] = {}
+
     async def form(self) -> dict[str, object]:
         return {"audio": FakeUploadFile()}
+
+
+class FakeSupabaseAuthClient:
+    def __init__(self, *_args, **_kwargs) -> None:  # type: ignore[no-untyped-def]
+        pass
+
+    def verify_token(self, token: str) -> SupabaseUser:
+        users = {
+            "token-a": SupabaseUser(id="user-a", email="a@example.com"),
+            "token-b": SupabaseUser(id="user-b", email="b@example.com"),
+        }
+        if token not in users:
+            raise RuntimeError("bad token")
+        return users[token]
 
 
 def route_endpoint(app, path):  # type: ignore[no-untyped-def]
@@ -243,11 +395,24 @@ def route_endpoint(app, path):  # type: ignore[no-untyped-def]
 def wait_for_http_work_run(work_route, run_id: str):  # type: ignore[no-untyped-def]
     deadline = time.time() + 2
     while time.time() < deadline:
-        payload = work_route(run_id)
+        payload = work_route(run_id, FakeRequest({}))
         if payload["status"] in {"succeeded", "failed"}:
             return payload
         time.sleep(0.01)
     raise AssertionError("Background work run did not finish.")
+
+
+def auth_headers(token: str) -> dict[str, str]:
+    return {"authorization": f"Bearer {token}"}
+
+
+def connector_status(payload: dict[str, object], connector_name: str) -> str:
+    connectors = payload["connectors"]
+    assert isinstance(connectors, list)
+    for connector in connectors:
+        if connector["name"] == connector_name:
+            return str(connector["status"])
+    raise AssertionError(f"No connector named {connector_name}")
 
 
 def runtime_with_connector_repository() -> tuple[AssistantRuntime, sqlite3.Connection]:

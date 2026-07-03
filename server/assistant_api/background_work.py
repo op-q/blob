@@ -23,6 +23,7 @@ class WorkRun:
     status: str
     created_at: str
     updated_at: str
+    user_id: str | None = None
     events: list[WorkRunEvent] = field(default_factory=list)
     response: AssistantResponse | None = None
     error: str | None = None
@@ -41,6 +42,8 @@ class BackgroundWorkManager:
         self,
         prompt: str,
         worker: Callable[[], AssistantResponse],
+        *,
+        user_id: str | None = None,
     ) -> WorkRun:
         now = timestamp()
         run = WorkRun(
@@ -49,6 +52,7 @@ class BackgroundWorkManager:
             status="queued",
             created_at=now,
             updated_at=now,
+            user_id=user_id,
             events=[
                 WorkRunEvent(
                     type="queued",
@@ -69,9 +73,14 @@ class BackgroundWorkManager:
         thread.start()
         return run
 
-    def get(self, run_id: str) -> WorkRun | None:
+    def get(self, run_id: str, *, user_id: str | None = None) -> WorkRun | None:
         with self._lock:
-            return self._runs.get(run_id)
+            run = self._runs.get(run_id)
+            if run is None:
+                return None
+            if user_id is not None and run.user_id != user_id:
+                return None
+            return run
 
     def _run_worker(
         self,

@@ -47,7 +47,7 @@ def load_dotenv() -> None:
             os.environ[key] = value
 
 
-def build_runtime_from_environment() -> AssistantRuntime:
+def build_runtime_from_environment(user_id: str | None = None) -> AssistantRuntime:
     reasoning_provider = (
         OllamaReasoningProvider.from_environment()
         or OpenAIResponsesProvider.from_environment()
@@ -57,7 +57,7 @@ def build_runtime_from_environment() -> AssistantRuntime:
             f"[blob] reasoning provider: {reasoning_provider.__class__.__name__}",
             file=sys.stderr,
         )
-    repos = build_local_repositories_from_environment()
+    repos = build_local_repositories_from_environment(user_id=user_id)
     kwargs: dict = {
         "memory_repository": repos[0],
         "memory_user_id": repos[1],
@@ -112,7 +112,10 @@ def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str 
     return repos[0], repos[1]
 
 
-def build_local_repositories_from_environment() -> tuple[
+def build_local_repositories_from_environment(
+    *,
+    user_id: str | None = None,
+) -> tuple[
     MemoryRepository | None,
     str | None,
     ConnectorRepository | None,
@@ -128,11 +131,16 @@ def build_local_repositories_from_environment() -> tuple[
 
     connection = connect()
     initialize_database(connection)
-    user_id = os.environ.get("ASSISTANT_LOCAL_USER_ID", "local-terminal")
+    resolved_user_id = user_id or os.environ.get("ASSISTANT_LOCAL_USER_ID", "local-terminal")
     UserRepository(connection).upsert(
         UserRecord(
-            id=user_id,
-            display_name=os.environ.get("ASSISTANT_LOCAL_DISPLAY_NAME", "Local Terminal"),
+            id=resolved_user_id,
+            display_name=(
+                os.environ.get("ASSISTANT_LOCAL_DISPLAY_NAME")
+                if user_id is None
+                else None
+            )
+            or ("Local Terminal" if user_id is None else "Blob user"),
         )
     )
     connector_repository = ConnectorRepository(connection)
@@ -142,14 +150,14 @@ def build_local_repositories_from_environment() -> tuple[
     connector_repository.seed_from_registry(registry)
     return (
         MemoryRepository(connection),
-        user_id,
+        resolved_user_id,
         connector_repository,
-        user_id,
+        resolved_user_id,
         TaskRepository(connection),
-        user_id,
+        resolved_user_id,
         ProjectRepository(connection),
         ProjectNoteRepository(connection),
-        user_id,
+        resolved_user_id,
     )
 
 
