@@ -6,6 +6,17 @@ import os
 import re
 import sys
 
+from server.autopilot import (
+    AutopilotLoopState,
+    DEFAULT_LOOP_NEXT_ACTION,
+    DEFAULT_LOOP_SCOPE,
+    is_autopilot_start_phrase,
+    is_autopilot_stop_phrase,
+    is_autopilot_summary_phrase,
+    read_repo_backlog,
+    requested_permission_for_autopilot,
+    select_autopilot_candidate,
+)
 from server.storage.repositories import (
     AutopilotActivityRecord,
     AutopilotActivityRepository,
@@ -117,6 +128,7 @@ class AssistantRuntime:
     autopilot_activity_user_id: str | None = None
     autopilot_permission_repository: AutopilotPermissionRepository | None = None
     autopilot_permission_user_id: str | None = None
+    autopilot_repo_root: str = "."
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -129,6 +141,7 @@ class AssistantRuntime:
     current_project_id: str | None = None
     idle_nudge_count: int = 0
     pending_mcp_server_names: dict[str, str] = field(default_factory=dict)
+    autopilot_loop: AutopilotLoopState = field(default_factory=AutopilotLoopState)
     # The latest successful Codex answer, kept so "open a PR" can turn the
     # proposed change into a GitHub branch + pull request without re-asking.
     last_codex_answer: str = ""
@@ -191,6 +204,15 @@ class AssistantRuntime:
         weather_response = self.respond_to_weather_intent(text, command)
         if weather_response is not None:
             return self.finalize_response(text, command, weather_response)
+
+        autopilot_response = self.respond_to_autopilot_conversation(text, command)
+        if autopilot_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                autopilot_response,
+                source="server-reflex",
+            )
 
         intent = analyze_intent(text, self.service_registry.names())
         memory_lines = self.memory_book.brief_for(text)
@@ -2205,6 +2227,158 @@ class AssistantRuntime:
             operator_user_id
             and self.connector_user_id
             and self.connector_user_id == operator_user_id
+        )
+
+    def respond_to_autopilot_conversation(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if is_autopilot_summary_phrase(text):
+            if (
+                self.autopilot_activity_repository is None
+                or self.autopilot_activity_user_id is None
+            ):
+                return AssistantResponse(
+                    face_state=FaceState.CONCERNED,
+                    caption="Autopilot",
+                    speech="Autopilot activity storage is not attached.",
+                )
+            records = self.autopilot_activity_repository.list_for_user(
+                self.autopilot_activity_user_id
+            )
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Autopilot summary",
+                speech=(
+                    "I checked the durable autopilot log. Tiny lantern, real "
+                    "receipts."
+                ),
+                content=format_autopilot_activity_records(records),
+            )
+
+        if is_autopilot_stop_phrase(text, active=self.autopilot_loop.active):
+            if (
+                self.task_repository is not None
+                and self.task_user_id is not None
+                and self.autopilot_loop.task_id
+            ):
+                self.task_repository.update_current(
+                    user_id=self.task_user_id,
+                    status="paused",
+                    blocker="Autopilot stopped by conversation.",
+                )
+            stopped_task = self.autopilot_loop.task
+            self.autopilot_loop = AutopilotLoopState()
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Autopilot stopped",
+                speech=(
+                    "Autopilot is stopped. I put the tools down and kept the "
+                    "log instead of freewheeling in the vents."
+                ),
+                content=stopped_task if stopped_task else None,
+            )
+
+        if not is_autopilot_start_phrase(text):
+            return None
+
+        requested_permission = requested_permission_for_autopilot(text)
+        if requested_permission and not self.autopilot_permission_allowed(
+            requested_permission
+        ):
+            return AssistantResponse(
+                face_state=FaceState.WAITING_FOR_APPROVAL,
+                caption="Autopilot needs permission",
+                speech=(
+                    f"I cannot start an autopilot loop that may {requested_permission} "
+                    "without your explicit standing grant first."
+                ),
+            )
+
+        if (
+            self.task_repository is None
+            or self.task_user_id is None
+            or self.autopilot_activity_repository is None
+            or self.autopilot_activity_user_id is None
+        ):
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Autopilot storage unavailable",
+                speech=(
+                    "Autopilot needs task storage and durable activity storage "
+                    "before I can keep working while you are away."
+                ),
+            )
+
+        checklist_text, roadmap_text, save_text = read_repo_backlog(
+            self.autopilot_repo_root
+        )
+        selection = select_autopilot_candidate(
+            checklist_text=checklist_text,
+            roadmap_text=roadmap_text,
+            save_text=save_text,
+            allowed_permissions={
+                permission
+                for permission in AUTOPILOT_PERMISSION_ACTIONS
+                if self.autopilot_permission_allowed(permission)
+            },
+        )
+        if selection.candidate is None:
+            skipped = "\n".join(f"- {item}" for item in selection.skipped)
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Autopilot blocked",
+                speech=(
+                    "I could not find a safe autopilot task. The remaining "
+                    "candidates are protected, owner-gated, or missing."
+                ),
+                content=skipped or None,
+            )
+
+        candidate = selection.candidate
+        task = self.task_repository.create_current(
+            user_id=self.task_user_id,
+            objective=candidate.task,
+            scope=DEFAULT_LOOP_SCOPE,
+            next_action=DEFAULT_LOOP_NEXT_ACTION,
+            budget="one supervised loop",
+        )
+        self.task_repository.add_run_entry(
+            task_id=task.id,
+            summary=f"Autopilot chose this from {candidate.source}: {candidate.reason}",
+        )
+        activity = self.autopilot_activity_repository.create(
+            user_id=self.autopilot_activity_user_id,
+            task=candidate.task,
+            reason=candidate.reason,
+            checks_run="pending: validation ladder has not run yet",
+            review_result="pending: reviewer pass has not run yet",
+            next_planned_task=DEFAULT_LOOP_NEXT_ACTION,
+        )
+        entries = self.task_repository.list_run_entries(task.id)
+        self.autopilot_loop = AutopilotLoopState(
+            active=True,
+            task_id=task.id,
+            activity_id=activity.id,
+            task=candidate.task,
+        )
+        packet = format_task_packet(task, entries, agent="codex")
+        if selection.skipped:
+            packet = (
+                "Skipped before choosing:\n"
+                + "\n".join(f"- {item}" for item in selection.skipped)
+                + "\n\n"
+                + packet
+            )
+        return AssistantResponse(
+            face_state=FaceState.WORKING,
+            caption="Autopilot started",
+            speech=(
+                "Autopilot is started. I picked one safe backlog task, wrote "
+                "it into the durable log, and made the handoff packet."
+            ),
+            content=packet,
         )
 
     def respond_to_autopilot_permission_command(
