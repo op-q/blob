@@ -50,8 +50,8 @@ account, key, or approval and cannot be finished by an agent alone.
 9. Autopilot foundation:
    - [x] Persistent activity log (task, reason, files, checks, review,
      commit, next).
-   - [ ] Task chooser + delegation packet from the backlog docs.
-   - [ ] "Keep improving yourself while I'm away" starts a supervised loop
+   - [x] Task chooser + delegation packet from the backlog docs.
+   - [x] "Keep improving yourself while I'm away" starts a supervised loop
      demo; never-touch list at minimum strongly documented, enforced where
      feasible.
 10. [ ] Mobile polish pass: face presence (Rive if ready, blank reserve if
@@ -502,9 +502,9 @@ The loop:
 - [x] Activity log records per task: task, reason, files changed, checks
   run, review result, commit hash, push/PR link, next planned task —
   persisted, not in-memory.
-- [ ] "What happened while I was away" conversation summary generated from
+- [x] "What happened while I was away" conversation summary generated from
   the activity log.
-- [ ] Start/stop by conversation: "keep improving yourself" begins the loop,
+- [x] Start/stop by conversation: "keep improving yourself" begins the loop,
   "stop"/"pause" halts it immediately; blocked states report what they are
   waiting on.
 

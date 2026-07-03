@@ -82,6 +82,8 @@ docs/
 External service and connector reference docs. New real connectors must follow
 `rules/SERVICE_DOCS.md` and add a doc here before being enabled.
 
+- `elevenlabs.md` — ElevenLabs text-to-speech configuration, boundaries, and failure modes.
+- `github.md` — GitHub scopes, read/write actions, and approval rules for the doer loop.
 - `google-calendar.md` — Calendar scopes, actions, approvals, failure modes.
 - `mcp.md` — Model Context Protocol connector reference.
 - `stripe.md` — Stripe billing reference.

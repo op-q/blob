@@ -47,9 +47,10 @@ path plainly:
 - write actions
 - approval rules
 
-For GitHub, Codex, ChatGPT, or MCP-style integrations, Blob should say that the
+For third-party, custom MCP, or new API integrations, Blob should say that the
 service needs a connector doc and one safe action first. Blob should not claim
-it can self-install MCP or wire Codex by itself.
+it can self-install MCP by itself. Core integrations like GitHub and Codex are
+built-in and ready to be connected directly.
 
 ## Tool Truthfulness
 
