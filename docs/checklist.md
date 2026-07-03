@@ -477,7 +477,7 @@ Spec and rails:
 
 - [x] Write `docs/product/autopilot.md`: loop, ownership model, hard
   never-touch list, standing permissions, branch rules.
-- [ ] Enforce the never-touch list in code, not just prompts: protected
+- [x] Enforce the never-touch list in code, not just prompts: protected
   paths (`.env*`, `AGENTS.md`, secrets, migrations, deploy/billing/auth
   config) rejected by the autopilot executor before any agent write.
 - [ ] Add a standing-permission registry (server-owned, per owner): push,
