@@ -487,10 +487,10 @@ Spec and rails:
 
 The loop:
 
-- [ ] Durable backlog: Blob derives and prioritizes candidate tasks from
+- [x] Durable backlog: Blob derives and prioritizes candidate tasks from
   the checklist, roadmap, saves, product docs, user requests, bug reports,
   and its own observations.
-- [ ] Task chooser that records the task and the reason it was chosen.
+- [x] Task chooser that records the task and the reason it was chosen.
 - [ ] Delegation adapter: hand a bounded task packet to a Claude/Codex-style
   coding agent and collect the diff/result (grow from `/task packet`).
 - [ ] Validation gate: unittest, typecheck, build, and repo checks must pass
