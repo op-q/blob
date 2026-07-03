@@ -121,6 +121,7 @@ class AssistantRuntime:
     activity_events: list[ServiceActivityEvent] = field(default_factory=list)
     current_project_id: str | None = None
     idle_nudge_count: int = 0
+    pending_mcp_server_names: dict[str, str] = field(default_factory=dict)
     # The latest successful Codex answer, kept so "open a PR" can turn the
     # proposed change into a GitHub branch + pull request without re-asking.
     last_codex_answer: str = ""
@@ -158,6 +159,7 @@ class AssistantRuntime:
                     actions=tuple(
                         self.connector_repository.actions_for(definition.name)
                     ),
+                    server_name=self.pending_mcp_server_names.get(definition.name, ""),
                 )
             )
 
@@ -753,6 +755,10 @@ class AssistantRuntime:
                 caption="Connectors",
                 speech=connector_command_help(),
             )
+
+        connector_review_response = self.respond_to_connector_review_command(command)
+        if connector_review_response is not None:
+            return connector_review_response
 
         if command in {"/connector catalog", "/connectors catalog", "/catalog"}:
             return self.respond_with_connector_catalog()
@@ -2081,6 +2087,101 @@ class AssistantRuntime:
             content=format_connector_catalog(self.connector_repository, definitions),
         )
 
+    def respond_to_connector_review_command(
+        self,
+        command: str,
+    ) -> AssistantResponse | None:
+        actions = {
+            "/connector approve ": "accepted",
+            "/connector reject ": "rejected",
+        }
+        selected_status: str | None = None
+        raw_name = ""
+        for prefix, status in actions.items():
+            if command.startswith(prefix):
+                selected_status = status
+                raw_name = command[len(prefix) :].strip()
+                break
+        if selected_status is None:
+            return None
+
+        if self.connector_repository is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Connector review",
+                speech="Connector catalog storage is not attached.",
+            )
+        if not raw_name:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Connector review",
+                speech='Use "/connector approve <name>" or "/connector reject <name>".',
+            )
+        if not self.current_user_is_connector_operator():
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Connector review denied",
+                speech=(
+                    "Connector catalog review is operator-only. This account "
+                    "cannot approve or reject global connector candidates."
+                ),
+            )
+
+        connector_name = normalize_connector_source_name(raw_name)
+        definition = self.connector_repository.get_definition(connector_name)
+        if definition is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Connector review",
+                speech=f'No connector candidate named "{connector_name}" is in the catalog.',
+            )
+        if definition.status != "pending_review":
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector review",
+                speech=(
+                    f"{connector_name} is {definition.status}, not pending_review. "
+                    "No catalog review transition was applied."
+                ),
+            )
+
+        if selected_status == "accepted":
+            updated = self.connector_repository.update_definition_status(
+                connector_name,
+                status="accepted",
+                status_message="Approved by operator review.",
+                verification_status="passed",
+                verification_message="Approved by operator review.",
+            )
+            self.hydrate_mcp_connectors()
+            self.component_registry = build_component_registry(self.service_registry)
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Connector approved",
+                speech=f"{updated.name if updated else connector_name} is accepted.",
+            )
+
+        updated = self.connector_repository.update_definition_status(
+            connector_name,
+            status="rejected",
+            status_message="Rejected by operator review.",
+            verification_status="failed",
+            verification_message="Rejected by operator review.",
+        )
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Connector rejected",
+            speech=f"{updated.name if updated else connector_name} is rejected.",
+        )
+
+    def current_user_is_connector_operator(self) -> bool:
+        operator_user_id = connector_review_operator_user_id()
+        return bool(
+            operator_user_id
+            and self.connector_user_id
+            and self.connector_user_id == operator_user_id
+        )
+
     def respond_to_mcp_discovery(self, raw_candidate: str) -> AssistantResponse:
         if self.connector_repository is None:
             return AssistantResponse(
@@ -2142,7 +2243,10 @@ class AssistantRuntime:
             decision,
             service_actions=service_actions,
         )
-        if decision.is_greenlit:
+        self.pending_mcp_server_names[normalize_connector_source_name(candidate.name)] = (
+            discovery.server_name
+        )
+        if proposal is not None and proposal.status == "accepted":
             self.service_registry.register(
                 McpConnector(
                     name=normalize_connector_source_name(candidate.name),
@@ -4257,7 +4361,7 @@ def should_persist_connector_candidate(candidate: ConnectorAdmissionRequest) -> 
 
 def connector_lifecycle_status(decision: ConnectorAdmissionDecision) -> str:
     if decision.status == ConnectorAdmissionStatus.GREENLIT:
-        return "accepted"
+        return "pending_review"
     if decision.status == ConnectorAdmissionStatus.BLOCKED:
         return "rejected"
     return "pending"
@@ -4274,6 +4378,13 @@ def verification_status_for_admission(decision: ConnectorAdmissionDecision) -> s
 def connector_status_message(decision: ConnectorAdmissionDecision) -> str:
     details = decision.reasons or decision.requirements or (decision.title,)
     return " ".join(details)
+
+
+def connector_review_operator_user_id() -> str:
+    return (
+        os.environ.get("BLOB_CONNECTOR_OPERATOR_USER_ID", "").strip()
+        or os.environ.get("ASSISTANT_OPERATOR_USER_ID", "").strip()
+    )
 
 
 def action_requires_approval(action_name: str) -> bool:

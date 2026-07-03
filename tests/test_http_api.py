@@ -234,6 +234,74 @@ class HttpApiTests(unittest.TestCase):
         self.assertIn("No memory", user_b_memory["speech"])
         self.assertIn("Nothing in the project pile", user_b_projects["speech"])
 
+    def test_connector_catalog_review_uses_verified_http_user_id(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        def runtime_for_user(user_id: str | None) -> AssistantRuntime:
+            resolved_user_id = user_id or "local-terminal"
+            UserRepository(connection).upsert(
+                UserRecord(id=resolved_user_id, display_name=resolved_user_id)
+            )
+            return AssistantRuntime(
+                connector_repository=ConnectorRepository(connection),
+                connector_user_id=resolved_user_id,
+            )
+
+        app = create_fastapi_app(create_app(runtime_for_user=runtime_for_user))
+        message_route = route_endpoint(app, "/v1/message")
+        repository = ConnectorRepository(connection)
+
+        import server.auth.supabase as supabase
+
+        original_client = supabase.SupabaseAuthClient
+        supabase.SupabaseAuthClient = FakeSupabaseAuthClient
+        self.addCleanup(lambda: setattr(supabase, "SupabaseAuthClient", original_client))
+
+        with patched_env("SUPABASE_URL", "https://project.supabase.co"):
+            with patched_env("SUPABASE_PUBLISHABLE_KEY", "publishable"):
+                with patched_env("BLOB_CONNECTOR_OPERATOR_USER_ID", "user-a"):
+                    proposed = asyncio.run(
+                        message_route(
+                            FakeRequest(
+                                {
+                                    "text": (
+                                        "connect app Linear "
+                                        "docs=https://linear.app/docs "
+                                        "category=issue auth=oauth actions=list_issues"
+                                    )
+                                },
+                                auth_headers("token-b"),
+                            )
+                        )
+                    )
+                    denied = asyncio.run(
+                        message_route(
+                            FakeRequest(
+                                {"text": "/connector approve linear"},
+                                auth_headers("token-b"),
+                            )
+                        )
+                    )
+                    approved = asyncio.run(
+                        message_route(
+                            FakeRequest(
+                                {"text": "/connector approve linear"},
+                                auth_headers("token-a"),
+                            )
+                        )
+                    )
+
+        definition = repository.get_definition("linear")
+        assert definition is not None
+        self.assertIn("pending_review", proposed["speech"])
+        self.assertIn("operator-only", denied["speech"])
+        self.assertIn("linear is accepted", approved["speech"])
+        self.assertEqual(definition.status, "accepted")
+
     def test_task_route_and_components_serialize_current_task(self) -> None:
         runtime, connection = runtime_with_task_repository()
         self.addCleanup(connection.close)

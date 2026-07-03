@@ -1,4 +1,5 @@
 import unittest
+import os
 import sqlite3
 import sys
 import tempfile
@@ -1217,10 +1218,10 @@ class RuntimeTests(unittest.TestCase):
 
         definitions = connector_repository.list_definitions()
         self.assertEqual(response.face_state, FaceState.DONE)
-        self.assertIn("Saved connector: google_calendar (accepted)", response.speech)
+        self.assertIn("Saved connector: google_calendar (pending_review)", response.speech)
         self.assertEqual(len(definitions), 1)
         self.assertEqual(definitions[0].name, "google_calendar")
-        self.assertEqual(definitions[0].status, "accepted")
+        self.assertEqual(definitions[0].status, "pending_review")
         self.assertIn("connection documentation", definitions[0].status_message)
         self.assertEqual(
             [action.name for action in connector_repository.actions_for("google_calendar")],
@@ -1264,13 +1265,13 @@ class RuntimeTests(unittest.TestCase):
 
         definitions = connector_repository.list_definitions()
         self.assertEqual(response.face_state, FaceState.DONE)
-        self.assertIn("Saved connector: playwright (accepted)", response.speech)
+        self.assertIn("Saved connector: playwright (pending_review)", response.speech)
         self.assertEqual(len(definitions), 1)
         self.assertEqual(definitions[0].name, "playwright")
         self.assertEqual(definitions[0].source_type, "mcp")
         self.assertEqual(definitions[0].source_locator, "npx")
-        self.assertEqual(definitions[0].status, "accepted")
-        self.assertIn("playwright: accepted; source=mcp", catalog.content)
+        self.assertEqual(definitions[0].status, "pending_review")
+        self.assertIn("playwright: pending_review; source=mcp", catalog.content)
         self.assertIn("browser_snapshot", catalog.content)
         self.assertIn("browser_click", catalog.content)
         connection.close()
@@ -1366,7 +1367,8 @@ for line in sys.stdin:
 
             self.assertEqual(response.face_state, FaceState.DONE)
             self.assertIn("fake-mcp 1.0.0", response.speech)
-            self.assertIn("Saved connector: localnotes (accepted)", response.speech)
+            self.assertIn("Saved connector: localnotes (pending_review)", response.speech)
+            self.assertEqual(definitions[0].status, "pending_review")
             self.assertEqual(definitions[0].source_type, "mcp")
             self.assertEqual(definitions[0].source_locator, command)
             self.assertEqual(create_action.risk_level, "write")
@@ -1484,6 +1486,33 @@ for line in sys.stdin:
                     )
                 )
                 self.assertEqual(discovery_response.face_state, FaceState.DONE)
+                self.assertIn("pending_review", discovery_response.speech)
+
+                blocked_connect = runtime.respond(
+                    TerminalMessage(text="/connect connector localnotes")
+                )
+                self.assertEqual(blocked_connect.face_state, FaceState.CONFUSED)
+                self.assertIn("No connector named", blocked_connect.speech)
+
+                non_operator_review = runtime.respond(
+                    TerminalMessage(text="/connector approve localnotes")
+                )
+                self.assertEqual(non_operator_review.face_state, FaceState.CONCERNED)
+                self.assertIn("operator-only", non_operator_review.speech)
+
+                previous_operator = os.environ.get("BLOB_CONNECTOR_OPERATOR_USER_ID")
+                os.environ["BLOB_CONNECTOR_OPERATOR_USER_ID"] = "user-1"
+                try:
+                    review_response = runtime.respond(
+                        TerminalMessage(text="/connector approve localnotes")
+                    )
+                finally:
+                    if previous_operator is None:
+                        os.environ.pop("BLOB_CONNECTOR_OPERATOR_USER_ID", None)
+                    else:
+                        os.environ["BLOB_CONNECTOR_OPERATOR_USER_ID"] = previous_operator
+                self.assertEqual(review_response.face_state, FaceState.DONE)
+                self.assertIn("localnotes is accepted", review_response.speech)
 
                 connect_response = runtime.respond(
                     TerminalMessage(text="/connect connector localnotes")
@@ -1558,7 +1587,7 @@ for line in sys.stdin:
         self.assertIn("Saved connector:", second.speech)
         self.assertEqual(len(definitions), 1)
         self.assertEqual(definitions[0].name, "github")
-        self.assertEqual(definitions[0].status, "accepted")
+        self.assertEqual(definitions[0].status, "pending_review")
         connection.close()
 
     def test_runtime_blocks_money_connector_candidate(self) -> None:

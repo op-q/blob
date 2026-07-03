@@ -268,6 +268,36 @@ class ConnectorRepository:
             icon=row["icon"],
         )
 
+    def update_definition_status(
+        self,
+        name: str,
+        *,
+        status: str,
+        status_message: str = "",
+        verification_status: str | None = None,
+        verification_message: str | None = None,
+    ) -> ConnectorDefinitionRecord | None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE connector_definitions
+                SET status = ?,
+                    status_message = ?,
+                    verification_status = coalesce(?, verification_status),
+                    verification_message = coalesce(?, verification_message),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE name = ?
+                """,
+                (
+                    status,
+                    status_message,
+                    verification_status,
+                    verification_message,
+                    name,
+                ),
+            )
+        return self.get_definition(name)
+
     def list_definitions(self) -> list[ConnectorDefinitionRecord]:
         rows = self.connection.execute(
             """
