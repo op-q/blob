@@ -48,7 +48,7 @@ account, key, or approval and cannot be finished by an agent alone.
 8. [ ] Claude worker path documented as a task-packet handoff callable from
    Blob (`/task packet claude` exists; make Blob offer it naturally).
 9. Autopilot foundation:
-   - [ ] Persistent activity log (task, reason, files, checks, review,
+   - [x] Persistent activity log (task, reason, files, checks, review,
      commit, next).
    - [ ] Task chooser + delegation packet from the backlog docs.
    - [ ] "Keep improving yourself while I'm away" starts a supervised loop
@@ -499,7 +499,7 @@ The loop:
   low-risk findings fixed automatically, higher-risk ones queued for the
   owner.
 - [ ] Commit step: clear messages, `dev`-only guard, never force/rewrite.
-- [ ] Activity log records per task: task, reason, files changed, checks
+- [x] Activity log records per task: task, reason, files changed, checks
   run, review result, commit hash, push/PR link, next planned task —
   persisted, not in-memory.
 - [ ] "What happened while I was away" conversation summary generated from

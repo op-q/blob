@@ -11,6 +11,7 @@ from server.connectors.services import ServiceRegistry
 from server.reasoning.ollama_provider import OllamaReasoningProvider
 from server.reasoning.openai_provider import OpenAIResponsesProvider
 from server.storage import (
+    AutopilotActivityRepository,
     ConnectorRepository,
     MemoryRepository,
     ProjectNoteRepository,
@@ -68,6 +69,8 @@ def build_runtime_from_environment(user_id: str | None = None) -> AssistantRunti
         "project_repository": repos[6],
         "project_note_repository": repos[7],
         "project_user_id": repos[8],
+        "autopilot_activity_repository": repos[9],
+        "autopilot_activity_user_id": repos[10],
     }
     # Fall back to a stored codex_cloud key if no env-var reasoning provider.
     # This lets users connect once and have the CLI work on every restart
@@ -125,9 +128,11 @@ def build_local_repositories_from_environment(
     ProjectRepository | None,
     ProjectNoteRepository | None,
     str | None,
+    AutopilotActivityRepository | None,
+    str | None,
 ]:
     if os.environ.get("ASSISTANT_DISABLE_MEMORY", "").lower() in {"1", "true", "yes"}:
-        return None, None, None, None, None, None, None, None, None
+        return None, None, None, None, None, None, None, None, None, None, None
 
     connection = connect()
     initialize_database(connection)
@@ -157,6 +162,8 @@ def build_local_repositories_from_environment(
         resolved_user_id,
         ProjectRepository(connection),
         ProjectNoteRepository(connection),
+        resolved_user_id,
+        AutopilotActivityRepository(connection),
         resolved_user_id,
     )
 

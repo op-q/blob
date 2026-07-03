@@ -4,6 +4,8 @@ from .database import connect, default_database_path, initialize_database
 from .repositories import (
     AssistantSessionRecord,
     AssistantSessionRepository,
+    AutopilotActivityRecord,
+    AutopilotActivityRepository,
     ConnectorConnectionRecord,
     ConnectorDefinitionRecord,
     ConnectorRepository,
@@ -26,6 +28,8 @@ from .repositories import (
 __all__ = [
     "AssistantSessionRecord",
     "AssistantSessionRepository",
+    "AutopilotActivityRecord",
+    "AutopilotActivityRepository",
     "ConnectorConnectionRecord",
     "ConnectorDefinitionRecord",
     "ConnectorRepository",

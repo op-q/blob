@@ -145,6 +145,28 @@ SCHEMA_STATEMENTS = (
     ON task_run_entries (task_id, created_at)
     """,
     """
+    CREATE TABLE IF NOT EXISTS autopilot_activity_log (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        task TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        files_changed TEXT NOT NULL DEFAULT '',
+        checks_run TEXT NOT NULL DEFAULT '',
+        review_result TEXT NOT NULL DEFAULT '',
+        commit_hash TEXT NOT NULL DEFAULT '',
+        push_pr_link TEXT NOT NULL DEFAULT '',
+        next_planned_task TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS autopilot_activity_user_created_idx
+    ON autopilot_activity_log (user_id, created_at)
+    """,
+    """
     CREATE TABLE IF NOT EXISTS worker_definitions (
         name TEXT PRIMARY KEY,
         connector_name TEXT,

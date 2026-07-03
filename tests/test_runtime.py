@@ -25,6 +25,7 @@ from server.connectors.services import (
     ServiceResult,
 )
 from server.storage import (
+    AutopilotActivityRepository,
     ConnectorRepository,
     MemoryRepository,
     ProjectRepository,
@@ -146,6 +147,36 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("Stored preference", stored.speech)
         self.assertNotIn("wording..", stored.speech)
         self.assertIn("fresh wording", listed.speech)
+
+    def test_activity_command_reads_persistent_autopilot_log(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = AutopilotActivityRepository(connection)
+        repository.create(
+            user_id="user-1",
+            task="Persist activity.",
+            reason="Needed for away summary.",
+            files_changed="server/storage/database.py",
+            checks_run="unittest: OK",
+            review_result="No findings.",
+            commit_hash="abc1234",
+            next_planned_task="Choose backlog task.",
+        )
+        runtime = AssistantRuntime(
+            autopilot_activity_repository=repository,
+            autopilot_activity_user_id="user-1",
+        )
+
+        response = runtime.respond(TerminalMessage(text="/activity"))
+
+        self.assertIn("Autopilot activity", response.speech)
+        self.assertIn("Persist activity.", response.speech)
+        self.assertIn("server/storage/database.py", response.speech)
+        self.assertIn("abc1234", response.speech)
+        connection.close()
 
     def test_runtime_captures_repeat_wording_preference_as_memory(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="Understood."))

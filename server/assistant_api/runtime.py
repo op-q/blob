@@ -7,6 +7,8 @@ import re
 import sys
 
 from server.storage.repositories import (
+    AutopilotActivityRecord,
+    AutopilotActivityRepository,
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
@@ -110,6 +112,8 @@ class AssistantRuntime:
     project_repository: ProjectRepository | None = None
     project_note_repository: ProjectNoteRepository | None = None
     project_user_id: str | None = None
+    autopilot_activity_repository: AutopilotActivityRepository | None = None
+    autopilot_activity_user_id: str | None = None
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -719,6 +723,18 @@ class AssistantRuntime:
             return approval_response
 
         if command in {"/activity", "/connector activity", "/activity log"}:
+            if (
+                self.autopilot_activity_repository is not None
+                and self.autopilot_activity_user_id is not None
+            ):
+                records = self.autopilot_activity_repository.list_for_user(
+                    self.autopilot_activity_user_id
+                )
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Activity",
+                    speech=format_autopilot_activity_records(records),
+                )
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Activity",
@@ -2892,6 +2908,32 @@ def format_activity_events(events: list[ServiceActivityEvent]) -> str:
             f"- {event.service_name}.{event.action_name}: "
             f"{event.status} - {event.summary}"
         )
+    return "\n".join(lines)
+
+
+def format_autopilot_activity_records(
+    records: list[AutopilotActivityRecord],
+) -> str:
+    if not records:
+        return "No autopilot activity logged yet."
+
+    lines = ["Autopilot activity:"]
+    for record in records:
+        lines.append(f"- Task: {record.task}")
+        if record.reason:
+            lines.append(f"  Reason: {record.reason}")
+        if record.files_changed:
+            lines.append(f"  Files: {record.files_changed}")
+        if record.checks_run:
+            lines.append(f"  Checks: {record.checks_run}")
+        if record.review_result:
+            lines.append(f"  Review: {record.review_result}")
+        if record.commit_hash:
+            lines.append(f"  Commit: {record.commit_hash}")
+        if record.push_pr_link:
+            lines.append(f"  Push/PR: {record.push_pr_link}")
+        if record.next_planned_task:
+            lines.append(f"  Next: {record.next_planned_task}")
     return "\n".join(lines)
 
 

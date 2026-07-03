@@ -89,6 +89,20 @@ class TaskRunEntryRecord:
 
 
 @dataclass(frozen=True)
+class AutopilotActivityRecord:
+    id: str
+    user_id: str
+    task: str
+    reason: str = ""
+    files_changed: str = ""
+    checks_run: str = ""
+    review_result: str = ""
+    commit_hash: str = ""
+    push_pr_link: str = ""
+    next_planned_task: str = ""
+
+
+@dataclass(frozen=True)
 class ProjectRecord:
     id: str
     user_id: str
@@ -869,6 +883,82 @@ class WorkerRepository:
         ]
 
 
+class AutopilotActivityRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def create(
+        self,
+        *,
+        user_id: str,
+        task: str,
+        reason: str = "",
+        files_changed: str = "",
+        checks_run: str = "",
+        review_result: str = "",
+        commit_hash: str = "",
+        push_pr_link: str = "",
+        next_planned_task: str = "",
+    ) -> AutopilotActivityRecord:
+        record = AutopilotActivityRecord(
+            id=str(uuid4()),
+            user_id=user_id,
+            task=task.strip(),
+            reason=reason.strip(),
+            files_changed=files_changed.strip(),
+            checks_run=checks_run.strip(),
+            review_result=review_result.strip(),
+            commit_hash=commit_hash.strip(),
+            push_pr_link=push_pr_link.strip(),
+            next_planned_task=next_planned_task.strip(),
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO autopilot_activity_log
+                    (
+                        id, user_id, task, reason, files_changed, checks_run,
+                        review_result, commit_hash, push_pr_link,
+                        next_planned_task
+                    )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.id,
+                    record.user_id,
+                    record.task,
+                    record.reason,
+                    record.files_changed,
+                    record.checks_run,
+                    record.review_result,
+                    record.commit_hash,
+                    record.push_pr_link,
+                    record.next_planned_task,
+                ),
+            )
+        return record
+
+    def list_for_user(
+        self,
+        user_id: str,
+        *,
+        limit: int = 10,
+    ) -> list[AutopilotActivityRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT
+                id, user_id, task, reason, files_changed, checks_run,
+                review_result, commit_hash, push_pr_link, next_planned_task
+            FROM autopilot_activity_log
+            WHERE user_id = ?
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        ).fetchall()
+        return [autopilot_activity_from_row(row) for row in rows]
+
+
 def auth_type_for_connector(connector_name: str) -> str:
     if connector_name in {"github", "calendar"}:
         return "oauth"
@@ -922,6 +1012,21 @@ def task_run_entry_from_row(row: sqlite3.Row) -> TaskRunEntryRecord:
         id=row["id"],
         task_id=row["task_id"],
         summary=row["summary"],
+    )
+
+
+def autopilot_activity_from_row(row: sqlite3.Row) -> AutopilotActivityRecord:
+    return AutopilotActivityRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        task=row["task"],
+        reason=row["reason"],
+        files_changed=row["files_changed"],
+        checks_run=row["checks_run"],
+        review_result=row["review_result"],
+        commit_hash=row["commit_hash"],
+        push_pr_link=row["push_pr_link"],
+        next_planned_task=row["next_planned_task"],
     )
 
 
