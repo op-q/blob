@@ -170,6 +170,32 @@ class UserRepository:
             email=row["email"],
         )
 
+    def get_current_project_id(self, user_id: str) -> str | None:
+        row = self.connection.execute(
+            "SELECT current_project_id FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        return row["current_project_id"]
+
+    def set_current_project_id(
+        self,
+        user_id: str,
+        project_id: str | None,
+    ) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE users
+                SET current_project_id = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (project_id, user_id),
+            )
+
 
 class ConnectorRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:

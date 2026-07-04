@@ -16,6 +16,7 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | OLLAMA_TOP_P | 0.92 | ollama_provider.py:72 | Sampling | production | yes |
 | OPENAI_API_KEY | "" | openai_provider.py:33; http.py:260 (Whisper) | Hosted reasoning + STT | production | yes |
 | ASSISTANT_MODEL | gpt-5.4-mini | openai_provider.py:39 | OpenAI model | production | yes |
+| BLOB_LOCAL_STT_MODEL | base | server/reasoning/local_stt.py:60 | faster-whisper model for keyless local STT fallback (needs `pip install -e ".[local-stt]"`; added 2026-07-04) | production | yes |
 | CODEX_MODEL | gpt-4o-mini | server/connectors/codex_cloud.py:16 | Codex connector model (was codex-mini-latest → 404 fix 2026-06-30) | production | **no** |
 
 ## Server — API surface
@@ -78,6 +79,7 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | EXPO_PUBLIC_BLOB_API_URL | http://127.0.0.1:8000 | useBlobLiveSession.ts:34 | Server URL; eas.json preview/production bake https://api.ponchii.com | yes |
 | EXPO_PUBLIC_BLOB_WEB_URL | https://blob.lifbom.com (code default) | useBlobSession.ts | Connect deep-link target | **no** |
 | EXPO_PUBLIC_BLOB_IDLE_NUDGE_MS | 45000 (min 10000) | useBlobSession.ts | Idle nudge timing (0/absent-safe) | yes |
+| EXPO_PUBLIC_BLOB_MIC | on unless literally `off` | useBlobSession.ts:54 | Mic-loop kill switch (mic re-enabled 2026-07-04) | yes |
 | EXPO_PUBLIC_BLOB_FACE_RENDERER | rive | BlobFaceSurface/metro.config.js | `none` swaps in a Rive shim | yes |
 | EXPO_PUBLIC_BLOB_RIVE_URL / _ARTBOARD / _STATE_MACHINE | "" / Blob / BlobFace | BlobRiveFace.tsx | Rive asset + contract | yes |
 | EXPO_PUBLIC_SUPABASE_URL / _PUBLISHABLE_KEY / _ANON_KEY | none | lib/supabase.ts | Mobile auth | yes (not ANON) |

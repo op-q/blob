@@ -15,6 +15,7 @@ from server.reasoning.models import (
 from server.assistant_api.runtime import (
     AssistantRuntime,
     freshen_repeated_speech,
+    parse_project_command,
     time_context_lines,
 )
 from server.assistant_api.session import FaceState, TerminalMessage
@@ -29,6 +30,7 @@ from server.storage import (
     AutopilotPermissionRepository,
     ConnectorRepository,
     MemoryRepository,
+    ProjectNoteRepository,
     ProjectRepository,
     TaskRepository,
     UserRecord,
@@ -2049,20 +2051,70 @@ class ConnectorGroundingTests(unittest.TestCase):
 
 
 class ProjectRuntimeTests(unittest.TestCase):
-    def _runtime(self) -> tuple[AssistantRuntime, sqlite3.Connection]:
+    def _runtime(
+        self,
+        reasoning_provider=None,
+    ) -> tuple[AssistantRuntime, sqlite3.Connection]:
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         initialize_database(connection)
         self.addCleanup(connection.close)
 
-        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        user_repository = UserRepository(connection)
+        user_repository.upsert(UserRecord(id="user-1", display_name="O"))
         project_repository = ProjectRepository(connection)
-        runtime = AssistantRuntime(
-            project_repository=project_repository,
-            project_user_id="user-1",
-        )
+        kwargs = {
+            "project_repository": project_repository,
+            "project_note_repository": ProjectNoteRepository(connection),
+            "project_user_id": "user-1",
+            "user_repository": user_repository,
+        }
+        if reasoning_provider is not None:
+            kwargs["reasoning_provider"] = reasoning_provider
+        runtime = AssistantRuntime(**kwargs)
         return runtime, connection
+
+    def test_parse_project_command_accepts_natural_language_phrases(self) -> None:
+        cases = [
+            ("what project are we in?", ("current", "")),
+            ("which project are we in", ("current", "")),
+            ("what project am i in.", ("current", "")),
+            ("what project is this!", ("current", "")),
+            ("what's the current project", ("current", "")),
+            ("whats the current project", ("current", "")),
+            ("what is the current project", ("current", "")),
+            ("list my projects", ("list", "")),
+            ("show my projects", ("list", "")),
+            ("show projects", ("list", "")),
+            ("my projects", ("list", "")),
+            ("what projects do i have", ("list", "")),
+            ("what projects are there", ("list", "")),
+            ("plan work for Blob.", ("plan", "Blob")),
+            ("plan work on demo!", ("plan", "demo")),
+            ("make a plan for alpha?", ("plan", "alpha")),
+            ("draft a plan for beta", ("plan", "beta")),
+            ("what's the plan?", ("plan_show", "")),
+            ("whats the plan", ("plan_show", "")),
+            ("what is the plan", ("plan_show", "")),
+            ("show the plan", ("plan_show", "")),
+            ("show me the plan", ("plan_show", "")),
+            ("what's next", ("plan_show", "")),
+            ("whats next", ("plan_show", "")),
+            ("what is next", ("plan_show", "")),
+        ]
+
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(parse_project_command(text, text.lower()), expected)
+
+        for text in (
+            "what's the planet",
+            "planning my day",
+            "explain the plan of the movie",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(parse_project_command(text, text.lower()))
 
     def test_create_project_enters_it_and_reports_current_project(self) -> None:
         runtime, _connection = self._runtime()
@@ -2104,6 +2156,125 @@ class ProjectRuntimeTests(unittest.TestCase):
 
         self.assertIn("Current project: ponchii", response.speech)
         self.assertEqual(response.current_project, "ponchii")
+
+    def test_open_conversation_prompt_includes_current_project(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Model saw it."))
+        runtime, _connection = self._runtime(reasoning_provider=provider)
+        runtime.respond(TerminalMessage(text="create project demo"))
+        runtime.respond(TerminalMessage(text="enter project demo"))
+
+        runtime.respond(TerminalMessage(text="why is this hard?"))
+
+        self.assertIsNotNone(provider.last_request)
+        system_prompt = provider.last_request.messages[0].content
+        self.assertIn("Server current project:", system_prompt)
+        self.assertIn("- name: demo", system_prompt)
+
+    def test_plan_work_creates_and_updates_single_plan_note_offline(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project demo"))
+
+        response = runtime.respond(TerminalMessage(text="plan work for demo"))
+
+        self.assertEqual(response.current_project, "demo")
+        self.assertTrue(response.content)
+        self.assertNotIn(response.content, response.speech)
+        self.assertEqual(runtime.current_project().name, "demo")
+        notes = runtime.project_note_repository.list_for_project(
+            runtime.current_project().id
+        )
+        plan_notes = [note for note in notes if note.title == "Plan"]
+        self.assertEqual(len(plan_notes), 1)
+
+        second = runtime.respond(TerminalMessage(text="plan work for demo"))
+
+        self.assertTrue(second.content)
+        notes = runtime.project_note_repository.list_for_project(
+            runtime.current_project().id
+        )
+        plan_notes = [note for note in notes if note.title == "Plan"]
+        self.assertEqual(len(plan_notes), 1)
+
+    def test_plan_work_provider_revises_existing_plan_context(self) -> None:
+        provider = SequenceReasoningProvider(
+            (
+                "Goal: Ship demo.\n\nNext steps:\n- [ ] First provider step\n\nBlockers: none.",
+                "Goal: Revise demo.\n\nNext steps:\n- [ ] Second provider step\n\nBlockers: none.",
+            )
+        )
+        runtime, _connection = self._runtime(reasoning_provider=provider)
+        runtime.respond(TerminalMessage(text="create project demo: Ship the demo"))
+
+        runtime.respond(TerminalMessage(text="plan work for demo"))
+        runtime.respond(TerminalMessage(text="plan work for demo"))
+
+        self.assertEqual(len(provider.requests), 2)
+        second_prompt = provider.requests[1].messages[0].content
+        self.assertIn("Project name: demo", second_prompt)
+        self.assertIn("Ship the demo", second_prompt)
+        self.assertIn("Existing Plan body:", second_prompt)
+        self.assertIn("First provider step", second_prompt)
+        notes = runtime.project_note_repository.list_for_project(
+            runtime.current_project().id
+        )
+        self.assertEqual(len([note for note in notes if note.title == "Plan"]), 1)
+
+    def test_show_plan_returns_current_project_plan_body(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project demo"))
+        planned = runtime.respond(TerminalMessage(text="plan work for demo"))
+
+        shown = runtime.respond(TerminalMessage(text="what's the plan"))
+
+        self.assertEqual(shown.current_project, "demo")
+        self.assertEqual(shown.content, planned.content)
+        self.assertNotIn(planned.content, shown.speech)
+
+    def test_show_plan_without_current_project_falls_through(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Ordinary next."))
+        runtime, _connection = self._runtime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="what's next"))
+
+        self.assertEqual(response.speech, "Ordinary next.")
+        self.assertIsNotNone(provider.last_request)
+
+    def test_show_plan_without_plan_note_nudges_to_plan_project(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project demo"))
+
+        response = runtime.respond(TerminalMessage(text="what's the plan"))
+
+        self.assertIn('Say "plan work for demo"', response.speech)
+        self.assertFalse(response.content)
+        self.assertEqual(response.current_project, "demo")
+
+    def test_current_project_persists_through_user_repository(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        user_repository = UserRepository(connection)
+        user_repository.upsert(UserRecord(id="user-1", display_name="O"))
+        project_repository = ProjectRepository(connection)
+        first_runtime = AssistantRuntime(
+            project_repository=project_repository,
+            project_note_repository=ProjectNoteRepository(connection),
+            project_user_id="user-1",
+            user_repository=user_repository,
+        )
+        first_runtime.respond(TerminalMessage(text="create project demo"))
+
+        second_runtime = AssistantRuntime(
+            project_repository=ProjectRepository(connection),
+            project_note_repository=ProjectNoteRepository(connection),
+            project_user_id="user-1",
+            user_repository=UserRepository(connection),
+        )
+
+        self.assertEqual(second_runtime.current_project().name, "demo")
 
 
 class CodexDoLoopTests(unittest.TestCase):

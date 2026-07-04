@@ -74,6 +74,7 @@ def build_runtime_from_environment(user_id: str | None = None) -> AssistantRunti
         "autopilot_activity_user_id": repos[10],
         "autopilot_permission_repository": repos[11],
         "autopilot_permission_user_id": repos[12],
+        "user_repository": repos[13] if len(repos) > 13 else None,
     }
     # Fall back to a stored codex_cloud key if no env-var reasoning provider.
     # This lets users connect once and have the CLI work on every restart
@@ -135,17 +136,19 @@ def build_local_repositories_from_environment(
     str | None,
     AutopilotPermissionRepository | None,
     str | None,
+    UserRepository | None,
 ]:
     if os.environ.get("ASSISTANT_DISABLE_MEMORY", "").lower() in {"1", "true", "yes"}:
         return (
             None, None, None, None, None, None, None,
-            None, None, None, None, None, None,
+            None, None, None, None, None, None, None,
         )
 
     connection = connect()
     initialize_database(connection)
     resolved_user_id = user_id or os.environ.get("ASSISTANT_LOCAL_USER_ID", "local-terminal")
-    UserRepository(connection).upsert(
+    user_repository = UserRepository(connection)
+    user_repository.upsert(
         UserRecord(
             id=resolved_user_id,
             display_name=(
@@ -175,6 +178,7 @@ def build_local_repositories_from_environment(
         resolved_user_id,
         AutopilotPermissionRepository(connection),
         resolved_user_id,
+        user_repository,
     )
 
 

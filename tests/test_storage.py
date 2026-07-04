@@ -1,5 +1,6 @@
 import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -296,6 +297,31 @@ class StorageTests(unittest.TestCase):
             )
             self.assertEqual(len(records), 1)
             self.assertEqual(records[0].task, "Persist the activity log.")
+
+    def test_connect_connection_can_be_used_from_worker_thread(self) -> None:
+        connection = connect(":memory:")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+        errors: list[BaseException] = []
+
+        def write_user() -> None:
+            try:
+                UserRepository(connection).upsert(
+                    UserRecord(id="thread-user", display_name="Thread User")
+                )
+            except BaseException as error:
+                errors.append(error)
+
+        thread = threading.Thread(target=write_user)
+        thread.start()
+        thread.join()
+
+        if errors:
+            raise errors[0]
+        self.assertEqual(
+            UserRepository(connection).get("thread-user").display_name,
+            "Thread User",
+        )
 
     def test_autopilot_permission_grants_default_deny_and_revoke(self) -> None:
         UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))

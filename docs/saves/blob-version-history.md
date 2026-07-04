@@ -10,26 +10,32 @@ is continuity, not release history.
 
 ## Current Save
 
-- Date: 2026-07-02 (end goal declared + first GitHub doer loop)
-- End goal (now written into `docs/product/roadmap.md` and
-  `docs/checklist.md`): **Blob can use anything and help with anything** —
-  any granted tool usable through one conversation under server policy, any
-  goal gets real background work or a truthful gap report. Milestones 9–11
-  (Use Anything / Help With Anything / Anywhere) path there.
-- Current focus: the Real Doer Loop. The GitHub connector now exists:
-  `read_repo` + approval-gated `open_pr` turn the latest Codex answer's
-  fenced files into branch + commits + a real pull request
-  (`/github pr <owner/repo> <title>`, PAT via the web connect form).
-- Current small goal: validate `/github pr` against a real repo with a real
-  PAT, then take the loop through CI → staging → manual prod. Physical-phone
-  voice validation is blocked on ElevenLabs credits (the account currently
-  401s); the expo-speech fallback keeps the loop usable meanwhile.
+- Date: 2026-07-04 (MVP showcase build: stateful API, conversational
+  projects, working voice loop)
+- End goal (see `docs/product/roadmap.md` and `docs/checklist.md`): **Blob
+  can use anything and help with anything**. Milestones 9–11 path there.
+- Current focus: the showable mobile demo (`docs/product/mvp-demo.md`).
+  Landed today: per-user runtime cache (HTTP turns finally share history/
+  project/pending state — they rebuilt a fresh runtime per request before,
+  which is why mobile felt dumber than terminal), natural-language projects
+  with a restart-persistent current project and notes-as-plan ("plan work
+  for blob" → model-drafted `Plan` note), mobile mic re-enabled with a
+  scrollable un-truncated turn panel, and a keyless local STT fallback
+  (faster-whisper) behind OpenAI Whisper — live-verified on wav and mobile
+  m4a audio.
+- Current small goal: owner pastes `OLLAMA_API_KEY` + `OPENAI_API_KEY` into
+  the local `.env` skeleton (placeholders marked `<PASTE-...>`), then a
+  physical-phone LAN rehearsal of the demo script: wake → speak →
+  transcript → brain reply → device voice → "create project blob" → "plan
+  work for blob" → server restart → "what project are we in" still answers.
+- ElevenLabs still 401s (no credits, owner); expo-speech device voice is the
+  intended demo TTS and no longer shows a false offline pill.
 - Decided: Blob is a full-body slime (not face-only, not humanoid) with the
   asymmetric face on the body, two arms, a bimodal `energy` axis, and a `prop`
   layer (glasses/book/magnifier/hat/cartridge/nightcap/dizzy).
-- Next engineering checkpoint: live-validate the GitHub PR loop, wire
-  natural-language "open a PR" intent (currently slash-command only), then
-  project-scoped connectors and the ChatGPT MCP showcase.
+- Next engineering checkpoint: phone rehearsal of the voice+projects demo,
+  then the sprint's GitHub + Codex demo path (owner PAT/key connects) and
+  the hosted Fly.io deploy (owner).
 
 ## Handoff Instructions For The Next Agent
 
@@ -154,6 +160,9 @@ prompt.
 | 2026-07-03 | Ported the useful Claude skill library into repo-local Codex skills. | Added curated `.codex/skills/` copies for architecture, change control, connector authoring, debugging, docs, personality, reasoning, validation, build/env, run/operate, and config catalog, including the small reference files needed by debugging/validation/config/run skills. Skipped the pure skill index, autopilot campaign, and frontier research skills for now to avoid over-triggering/stale roadmap context. Validated all 11 skills with the Codex `quick_validate.py` script through `python3`; all passed. |
 | 2026-07-03 | Reviewed docs and applied proposed upgrades to README.md and discussion-behavior.md. | Updated docs/README.md to include services/elevenlabs.md and services/github.md in the index. Updated docs/product/discussion-behavior.md to specify that core connectors (GitHub, Codex) are built-in and ready to connect. Verified all relative links. |
 | 2026-07-03 | Continued the autopilot campaign through Phase 5. | Found Phase 4 already committed in `bf7b1e9` despite the handoff saying it was uncommitted, verified `tests.test_autopilot_backlog` and the full suite, then added the supervised loop state machine: natural-language start/stop/away-summary, backlog chooser -> task capsule -> Codex packet content, protected/owner-gated skip logic, standing-permission checks for push/draft-PR asks, and activity-summary reads from the durable log. Landed local dev commit `3222a57` (`Wire supervised autopilot loop`). Demoed a file-backed SQLite activity row in `/tmp/blob-autopilot-demo.sqlite3` with files/checks/review/commit/next populated and summarized through `AssistantRuntime`, not chat memory. Checks: focused autopilot tests 9 OK; full `python3 -m unittest discover -s tests` 302 OK (12 skipped); `tests.server.test_platform_structure` 3 OK; `/home/user/.local/bin/npm run check` passed. No pushes. |
+| 2026-07-04 | Made projects conversational, persistent, and plannable for the MVP demo script. | Added natural-language project current/list/plan routing, injected current project context into model prompts, drafted/upserted project `Plan` notes with deterministic fallback, persisted `users.current_project_id` plus Supabase mirror migration, and stopped auto-backgrounding create/enter project HTTP turns. Checklist sprint project item marked done. Checks: `.venv/bin/python -m unittest discover -s tests` 317 OK; `tests.server.test_platform_structure` 3 OK. |
+| 2026-07-04 | Added keyless local STT fallback for `/v1/audio/message`. | Added optional `server.reasoning.local_stt` faster-whisper adapter, `local-stt` extra, `BLOB_LOCAL_STT_MODEL` example config, and HTTP fallback from missing/failed OpenAI Whisper to local transcription. Added adapter and route fallback tests without loading a real model. Check: `.venv/bin/python -m unittest discover -s tests` 322 OK. |
+| 2026-07-04 | Session: MVP showcase push (Claude orchestrating `codex exec` workers). | Fixed the biggest demo defect: `/v1/message` built a fresh `AssistantRuntime` per request, so mobile lost history/current-project/pending flows every turn — added `server/assistant_api/runtime_cache.py` (per-user LRU, `None`-key cached) wired into the default HTTP app, with `check_same_thread=False` on the shared SQLite connection. Re-enabled the mobile mic (`EXPO_PUBLIC_BLOB_MIC` kill-switch, default on), fixed mic-reopen after generated audio (audio mode reset each `startListening`), made `BlobTurnPanel` scroll instead of truncating replies/content, and stopped the false "elevenlabs needs_config" offline pill. Rebuilt this machine's env (fresh `.venv`, npm + pnpm deps, faster-whisper installed and model pre-warmed) and wrote a gitignored `.env` skeleton (real `BLOB_ENCRYPTION_KEY`, `<PASTE-...>` markers for owner `OLLAMA_API_KEY`/`OPENAI_API_KEY`). Live-verified: project demo script end-to-end through the real runtime incl. restart persistence; local STT transcribed real speech (wav + mobile-style m4a, 1.8s warm). Review fixes on worker output: removed leftover `"open project "` background marker, de-faked a "side pane" speech line. |
 
 ## Update Rules
 

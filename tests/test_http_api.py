@@ -7,6 +7,7 @@ import sqlite3
 from server.assistant_api.app import create_app
 from server.assistant_api.http import assistant_response_to_dict, create_fastapi_app
 from server.assistant_api.runtime import AssistantRuntime
+from server.assistant_api.runtime_cache import cached_runtime_provider
 from server.assistant_api.session import AssistantResponse, FaceState
 from server.auth.supabase import SupabaseUser
 from server.connectors.builtin import default_connectors
@@ -26,6 +27,7 @@ from server.storage import (
     UserRepository,
     initialize_database,
 )
+from server.reasoning.models import ReasoningRequest, ReasoningResponse
 
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "FastAPI is optional")
@@ -234,6 +236,54 @@ class HttpApiTests(unittest.TestCase):
         self.assertIn("No memory", user_b_memory["speech"])
         self.assertIn("Nothing in the project pile", user_b_projects["speech"])
 
+    def test_cached_runtime_provider_preserves_http_message_history(self) -> None:
+        built: list[tuple[str | None, AssistantRuntime]] = []
+
+        def build(user_id: str | None) -> AssistantRuntime:
+            runtime = AssistantRuntime(
+                reasoning_provider=CountingHttpReasoningProvider()
+            )
+            built.append((user_id, runtime))
+            return runtime
+
+        app = create_fastapi_app(
+            create_app(runtime_for_user=cached_runtime_provider(build))
+        )
+        message_route = route_endpoint(app, "/v1/message")
+
+        import server.auth.supabase as supabase
+
+        original_client = supabase.SupabaseAuthClient
+        supabase.SupabaseAuthClient = FakeSupabaseAuthClient
+        self.addCleanup(
+            lambda: setattr(supabase, "SupabaseAuthClient", original_client)
+        )
+
+        with patched_env("SUPABASE_URL", "https://project.supabase.co"):
+            with patched_env("SUPABASE_PUBLISHABLE_KEY", "publishable"):
+                first = asyncio.run(
+                    message_route(
+                        FakeRequest(
+                            {"text": "help me plan"},
+                            auth_headers("token-a"),
+                        )
+                    )
+                )
+                second = asyncio.run(
+                    message_route(
+                        FakeRequest(
+                            {"text": "keep going"},
+                            auth_headers("token-a"),
+                        )
+                    )
+                )
+
+        user_runtimes = [runtime for user_id, runtime in built if user_id == "user-a"]
+        self.assertEqual(len(user_runtimes), 1)
+        self.assertEqual(first["speech"], "HTTP answer 1.")
+        self.assertEqual(second["speech"], "HTTP answer 2.")
+        self.assertEqual(len(user_runtimes[0].history), 4)
+
     def test_connector_catalog_review_uses_verified_http_user_id(self) -> None:
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
@@ -355,6 +405,122 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(response.body, b"mp3-bytes")
         self.assertEqual(response.media_type, "audio/mpeg")
 
+    def test_audio_message_uses_local_stt_when_no_openai_key_exists(self) -> None:
+        import server.reasoning.local_stt as local_stt
+
+        runtime = AssistantRuntime(reasoning_provider=CountingHttpReasoningProvider())
+        app = create_fastapi_app(create_app(runtime=runtime))
+        audio_route = route_endpoint(app, "/v1/audio/message")
+
+        original_available = local_stt.local_stt_available
+        original_transcribe = local_stt.transcribe_audio_bytes_local
+        local_stt.local_stt_available = lambda: True
+        local_stt.transcribe_audio_bytes_local = (
+            lambda audio_bytes, filename: "local hello"
+        )
+        self.addCleanup(lambda: setattr(local_stt, "local_stt_available", original_available))
+        self.addCleanup(
+            lambda: setattr(
+                local_stt,
+                "transcribe_audio_bytes_local",
+                original_transcribe,
+            )
+        )
+
+        with patched_env("OPENAI_API_KEY", None):
+            payload = asyncio.run(audio_route(FakeFormRequest()))
+
+        self.assertEqual(payload["transcript"], "local hello")
+        self.assertEqual(payload["speech"], "HTTP answer 1.")
+
+    def test_audio_message_falls_back_to_local_stt_when_openai_transcribe_fails(self) -> None:
+        import server.connectors.codex_cloud as codex_cloud
+        import server.reasoning.local_stt as local_stt
+
+        runtime = AssistantRuntime(reasoning_provider=CountingHttpReasoningProvider())
+        app = create_fastapi_app(create_app(runtime=runtime))
+        audio_route = route_endpoint(app, "/v1/audio/message")
+        openai_calls: list[str] = []
+        local_calls: list[str] = []
+
+        original_openai_transcribe = codex_cloud.transcribe_audio_bytes
+        original_available = local_stt.local_stt_available
+        original_local_transcribe = local_stt.transcribe_audio_bytes_local
+
+        def failing_openai(audio_bytes: bytes, filename: str, api_key: str) -> str:
+            openai_calls.append(api_key)
+            raise RuntimeError("quota empty")
+
+        def local_transcribe(audio_bytes: bytes, filename: str) -> str:
+            local_calls.append(filename)
+            return "rescued locally"
+
+        codex_cloud.transcribe_audio_bytes = failing_openai
+        local_stt.local_stt_available = lambda: True
+        local_stt.transcribe_audio_bytes_local = local_transcribe
+        self.addCleanup(
+            lambda: setattr(
+                codex_cloud,
+                "transcribe_audio_bytes",
+                original_openai_transcribe,
+            )
+        )
+        self.addCleanup(lambda: setattr(local_stt, "local_stt_available", original_available))
+        self.addCleanup(
+            lambda: setattr(
+                local_stt,
+                "transcribe_audio_bytes_local",
+                original_local_transcribe,
+            )
+        )
+
+        with patched_env("OPENAI_API_KEY", "sk-test"):
+            payload = asyncio.run(audio_route(FakeFormRequest()))
+
+        self.assertEqual(openai_calls, ["sk-test"])
+        self.assertEqual(local_calls, ["utterance.m4a"])
+        self.assertEqual(payload["transcript"], "rescued locally")
+        self.assertEqual(payload["speech"], "HTTP answer 1.")
+
+    def test_audio_message_without_key_or_local_stt_returns_truthful_error(self) -> None:
+        import server.reasoning.local_stt as local_stt
+
+        app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
+        audio_route = route_endpoint(app, "/v1/audio/message")
+
+        original_available = local_stt.local_stt_available
+        original_transcribe = local_stt.transcribe_audio_bytes_local
+        local_stt.local_stt_available = lambda: False
+        local_stt.transcribe_audio_bytes_local = (
+            lambda _audio_bytes, _filename: (_ for _ in ()).throw(
+                AssertionError("local STT should not run")
+            )
+        )
+        self.addCleanup(lambda: setattr(local_stt, "local_stt_available", original_available))
+        self.addCleanup(
+            lambda: setattr(
+                local_stt,
+                "transcribe_audio_bytes_local",
+                original_transcribe,
+            )
+        )
+
+        with patched_env("OPENAI_API_KEY", None):
+            payload = asyncio.run(audio_route(FakeFormRequest()))
+
+        self.assertEqual(payload["error"], "No OpenAI key available for transcription")
+        self.assertEqual(payload["transcript"], "")
+        self.assertEqual(payload["face_state"], "concerned")
+        self.assertEqual(payload["caption"], "Not connected")
+        self.assertEqual(
+            payload["speech"],
+            (
+                "Connect your OpenAI account first. Tap connect and paste "
+                "the key in the web form; I do not take keys in chat. Or "
+                "install faster-whisper on the server for local transcription."
+            ),
+        )
+
     def test_text_message_returns_optional_elevenlabs_audio_url(self) -> None:
         runtime, connection = runtime_with_elevenlabs_repository()
         self.addCleanup(connection.close)
@@ -413,6 +579,32 @@ class HttpApiTests(unittest.TestCase):
         self.assertIsNotNone(final["response"])
         self.assertTrue(final["response"]["speech"])
 
+    def test_create_project_message_returns_direct_response(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        user_repository = UserRepository(connection)
+        user_repository.upsert(UserRecord(id="user-1", display_name="O"))
+        runtime = AssistantRuntime(
+            project_repository=ProjectRepository(connection),
+            project_note_repository=ProjectNoteRepository(connection),
+            project_user_id="user-1",
+            user_repository=user_repository,
+        )
+        app = create_fastapi_app(create_app(runtime=runtime))
+        message_route = route_endpoint(app, "/v1/message")
+
+        payload = asyncio.run(
+            message_route(FakeRequest({"text": "create project demo"}))
+        )
+
+        self.assertNotIn("work_run", payload)
+        self.assertEqual(payload["current_project"], "demo")
+        self.assertEqual(payload["face_state"], "done")
+
 
 class FakeRequest:
     """Minimal stand-in for a Starlette Request for direct endpoint calls."""
@@ -437,6 +629,17 @@ class FakeFormRequest:
 
     async def form(self) -> dict[str, object]:
         return {"audio": FakeUploadFile()}
+
+
+class CountingHttpReasoningProvider:
+    name = "http-counting"
+
+    def __init__(self) -> None:
+        self.requests: list[ReasoningRequest] = []
+
+    def generate(self, request: ReasoningRequest) -> ReasoningResponse:
+        self.requests.append(request)
+        return ReasoningResponse(speech=f"HTTP answer {len(self.requests)}.")
 
 
 class FakeSupabaseAuthClient:
@@ -589,7 +792,7 @@ class FakeElevenLabsConnector:
 
 
 class patched_env:
-    def __init__(self, key: str, value: str) -> None:
+    def __init__(self, key: str, value: str | None) -> None:
         self.key = key
         self.value = value
         self.previous: str | None = None
@@ -598,7 +801,10 @@ class patched_env:
         import os
 
         self.previous = os.environ.get(self.key)
-        os.environ[self.key] = self.value
+        if self.value is None:
+            os.environ.pop(self.key, None)
+        else:
+            os.environ[self.key] = self.value
 
     def __exit__(self, *args):  # type: ignore[no-untyped-def]
         import os

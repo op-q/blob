@@ -44,9 +44,6 @@ BACKGROUND_WORK_MARKERS = (
     "review ",
     "write code",
     "write a script",
-    "create project ",
-    "enter project ",
-    "open project ",
     "build ",
     "set up ",
     "setup ",
@@ -82,8 +79,11 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
 
     if application is None:
         from .bootstrap import build_runtime_from_environment
+        from .runtime_cache import cached_runtime_provider
 
-        application = create_app(runtime_for_user=build_runtime_from_environment)
+        application = create_app(
+            runtime_for_user=cached_runtime_provider(build_runtime_from_environment)
+        )
 
     fastapi_app = FastAPI(title="Blob Assistant API")
     fastapi_app.state.blob_application = application
@@ -284,13 +284,55 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             from fastapi import HTTPException
             raise HTTPException(status_code=400, detail="audio field required")
 
+        audio_bytes = await audio_file.read()
+        filename = getattr(audio_file, "filename", None) or "audio.webm"
+
         # Use the user's Codex Cloud API key for transcription (Whisper).
         # Falls back to server env var only if set (useful for self-hosted setups).
         creds = runtime.connector_credentials("codex_cloud")
-        import os
         api_key = creds.get("key", "") or os.environ.get("OPENAI_API_KEY", "").strip()
 
-        if not api_key:
+        transcript = ""
+        transcription_completed = False
+        openai_error: Exception | None = None
+        if api_key:
+            try:
+                from server.connectors.codex_cloud import transcribe_audio_bytes
+                transcript = transcribe_audio_bytes(audio_bytes, filename, api_key)
+                transcription_completed = True
+            except Exception as exc:
+                openai_error = exc
+
+        if (not api_key or openai_error is not None) and not transcription_completed:
+            try:
+                from server.reasoning import local_stt
+                local_available = local_stt.local_stt_available()
+            except Exception:
+                local_available = False
+
+            if local_available:
+                try:
+                    transcript = local_stt.transcribe_audio_bytes_local(
+                        audio_bytes,
+                        filename,
+                    )
+                    transcription_completed = True
+                except Exception as exc:
+                    result = {
+                        "error": f"Transcription failed: {exc}",
+                        "transcript": "",
+                        "face_state": "error",
+                        "caption": "Transcription failed",
+                        "speech": "I couldn't hear that clearly. Try again.",
+                    }
+                    chat_logger.log_http_payload("http.audio.error", result)
+                    return attach_speech_audio(
+                        result,
+                        runtime,
+                        speech_audio_cache,
+                    )
+
+        if not api_key and not transcription_completed:
             result = {
                 "error": "No OpenAI key available for transcription",
                 "transcript": "",
@@ -298,7 +340,8 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
                 "caption": "Not connected",
                 "speech": (
                     "Connect your OpenAI account first. Tap connect and paste "
-                    "the key in the web form; I do not take keys in chat."
+                    "the key in the web form; I do not take keys in chat. Or "
+                    "install faster-whisper on the server for local transcription."
                 ),
             }
             chat_logger.log_http_payload("http.audio.error", result)
@@ -308,15 +351,9 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
                 speech_audio_cache,
             )
 
-        audio_bytes = await audio_file.read()
-        filename = getattr(audio_file, "filename", None) or "audio.webm"
-
-        try:
-            from server.connectors.codex_cloud import transcribe_audio_bytes
-            transcript = transcribe_audio_bytes(audio_bytes, filename, api_key)
-        except Exception as exc:
+        if openai_error is not None and not transcription_completed:
             result = {
-                "error": f"Transcription failed: {exc}",
+                "error": f"Transcription failed: {openai_error}",
                 "transcript": "",
                 "face_state": "error",
                 "caption": "Transcription failed",

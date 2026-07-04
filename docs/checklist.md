@@ -39,10 +39,20 @@ account, key, or approval and cannot be finished by an agent alone.
    - [ ] Run the builds **(owner: EAS account/build)**.
    - [ ] Fix all build blockers.
 3. [ ] Supabase auth/session working in the real app against the hosted API.
-4. [ ] Text turn reliable against the hosted API.
-5. [ ] Voice in/out against the hosted API (ElevenLabs needs credits
-   **(owner)**; expo-speech fallback must stay solid).
-6. [ ] Projects surfaced in conversation: list, enter, plan, current state.
+4. Text turn reliable:
+   - [x] Per-user runtime cache for the HTTP API so conversation history,
+     current project, and pending flows survive across requests (they were
+     rebuilt per request before — mobile Blob had no memory at all).
+   - [ ] Validate against the hosted API once deployed **(owner)**.
+5. Voice in/out (hosted-API validation still open):
+   - [x] Mobile mic re-enabled (`EXPO_PUBLIC_BLOB_MIC=off` kill-switch) with
+     the recorder audio-mode reset so the mic reopens after generated audio.
+   - [x] Local keyless STT fallback: `server.reasoning.local_stt`
+     (faster-whisper, `local-stt` extra) behind connected-key/env OpenAI
+     Whisper, live-verified on wav and mobile m4a audio.
+   - [ ] ElevenLabs voice needs credits **(owner)**; expo-speech fallback is
+     the demo voice and no longer shows a false offline pill.
+6. [x] Projects surfaced in conversation: list, enter, plan, current state.
 7. [ ] GitHub + Codex demo path: repo context read, task delegated, PR-ready
    work under approval **(owner: PAT + OpenAI key connect)**.
 8. [ ] Claude worker path documented as a task-packet handoff callable from

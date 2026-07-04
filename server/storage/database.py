@@ -11,6 +11,7 @@ SCHEMA_STATEMENTS = (
         id TEXT PRIMARY KEY,
         display_name TEXT NOT NULL,
         email TEXT,
+        current_project_id TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
@@ -285,7 +286,7 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     if str(database_path) != ":memory:":
         database_path.parent.mkdir(parents=True, exist_ok=True)
 
-    connection = sqlite3.connect(database_path)
+    connection = sqlite3.connect(database_path, check_same_thread=False)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
@@ -300,6 +301,12 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             table_name="connector_definitions",
             column_name="status_message",
             definition="TEXT NOT NULL DEFAULT ''",
+        )
+        ensure_column(
+            connection,
+            table_name="users",
+            column_name="current_project_id",
+            definition="TEXT",
         )
         ensure_column(
             connection,

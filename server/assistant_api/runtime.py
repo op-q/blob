@@ -31,6 +31,7 @@ from server.storage.repositories import (
     TaskCapsuleRecord,
     TaskRepository,
     TaskRunEntryRecord,
+    UserRepository,
 )
 from server.reasoning.models import (
     ConversationMessage,
@@ -121,6 +122,7 @@ class AssistantRuntime:
     connector_user_id: str | None = None
     task_repository: TaskRepository | None = None
     task_user_id: str | None = None
+    user_repository: UserRepository | None = None
     project_repository: ProjectRepository | None = None
     project_note_repository: ProjectNoteRepository | None = None
     project_user_id: str | None = None
@@ -239,6 +241,7 @@ class AssistantRuntime:
                     *memory_context_lines(memory_lines),
                     *time_context_lines(),
                     *task_context_lines(self.current_task()),
+                    *project_context_lines(self.current_project()),
                 ],
             )
             return self.finalize_response(
@@ -291,6 +294,7 @@ class AssistantRuntime:
                                 *self.identity_context_lines(),
                                 *time_context_lines(),
                                 *task_context_lines(self.current_task()),
+                                *project_context_lines(self.current_project()),
                                 "The server owns connector execution and approval policy.",
                                 *self.connector_grounding_lines(),
                             RESPONSE_STYLE_PROMPT,
@@ -1088,9 +1092,75 @@ class AssistantRuntime:
         self,
         action: str,
         payload: str,
-    ) -> AssistantResponse:
+    ) -> AssistantResponse | None:
+        if action == "plan_show":
+            project = self.current_project()
+            if project is None:
+                return None
+            if self.project_note_repository is None:
+                return _no_project_storage_response()
+            notes = self.project_note_repository.list_for_project(project.id)
+            plan_note = _find_plan_note(notes)
+            if plan_note is None:
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Plan",
+                    speech=f'No plan yet. Say "plan work for {project.name}".',
+                    current_project=project.name,
+                )
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Plan",
+                speech="Plan is open. Tiny clipboard mode.",
+                content=plan_note.body,
+                current_project=project.name,
+            )
+
         if self.project_repository is None or self.project_user_id is None:
             return _no_project_storage_response()
+
+        if action == "plan":
+            if self.project_note_repository is None:
+                return _no_project_storage_response()
+            if not payload:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Projects",
+                    speech='Say "plan work for <project name>".',
+                )
+            project = self.project_repository.get_by_name(
+                self.project_user_id,
+                payload,
+            )
+            if project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Project not found",
+                    speech=f'No project named "{payload}". Say "create project {payload}" first.',
+                )
+            self.enter_project(project)
+            notes = self.project_note_repository.list_for_project(project.id)
+            plan_note = _find_plan_note(notes)
+            plan_body = self._draft_project_plan(
+                project,
+                plan_note.body if plan_note is not None else None,
+            )
+            if plan_note is None:
+                self.project_note_repository.create(
+                    project_id=project.id,
+                    user_id=self.project_user_id,
+                    title="Plan",
+                    body=plan_body,
+                )
+            else:
+                self.project_note_repository.update(plan_note.id, body=plan_body)
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Plan drafted",
+                speech="Plan stashed. The tidy little steps are right below.",
+                content=plan_body,
+                current_project=project.name,
+            )
 
         if action == "list":
             projects = self.project_repository.list_for_user(self.project_user_id)
@@ -1311,6 +1381,77 @@ class AssistantRuntime:
 
         return raw_body
 
+    def _draft_project_plan(
+        self,
+        project: ProjectRecord,
+        existing_plan_body: str | None,
+    ) -> str:
+        notes: list[ProjectNoteRecord] = []
+        if self.project_note_repository is not None:
+            notes = self.project_note_repository.list_for_project(project.id)
+        note_titles = [note.title for note in notes if note.title.strip()]
+        recent_turns = self.history[-6:]
+
+        if (
+            self.reasoning_provider is not None
+            and not isinstance(self.reasoning_provider, OfflineReasoningProvider)
+        ):
+            try:
+                context_lines = [
+                    (
+                        "You are drafting a short working plan for project "
+                        f"{project.name} ({format_task_field(project.description)})."
+                    ),
+                    "Return only the plan body.",
+                    "Include a one-line goal, 3-6 concrete next steps as a markdown checklist, and blockers if any.",
+                    "If an existing Plan body is provided, revise it instead of starting over.",
+                    "",
+                    f"Project name: {project.name}",
+                    f"Project description: {format_task_field(project.description)}",
+                    f"Project status: {project.status}",
+                    "Existing project note titles:",
+                ]
+                if note_titles:
+                    context_lines.extend(f"- {title}" for title in note_titles)
+                else:
+                    context_lines.append("- none")
+                context_lines.extend(
+                    [
+                        "",
+                        "Existing Plan body:",
+                        existing_plan_body.strip() if existing_plan_body else "none",
+                        "",
+                        "Recent conversation turns:",
+                    ]
+                )
+                if recent_turns:
+                    context_lines.extend(
+                        f"- {message.role.value}: {message.content}"
+                        for message in recent_turns
+                    )
+                else:
+                    context_lines.append("- none")
+                request = ReasoningRequest(
+                    messages=[
+                        ConversationMessage(
+                            role=MessageRole.SYSTEM,
+                            content="\n".join(context_lines),
+                        ),
+                        ConversationMessage(
+                            role=MessageRole.USER,
+                            content="Draft the project plan now.",
+                        ),
+                    ],
+                )
+                response = self.reasoning_provider.generate(request)
+                plan_body = response.speech.strip()
+                if plan_body:
+                    return plan_body
+            except Exception:
+                pass
+
+        return _deterministic_project_plan(project)
+
     def current_task(self) -> TaskCapsuleRecord | None:
         if self.task_repository is None or self.task_user_id is None:
             return None
@@ -1337,20 +1478,44 @@ class AssistantRuntime:
 
     def current_project(self) -> ProjectRecord | None:
         if (
-            self.current_project_id is None
-            or self.project_repository is None
+            self.project_repository is None
             or self.project_user_id is None
         ):
             return None
 
-        project = self.project_repository.get(self.current_project_id)
+        project_id = self.current_project_id
+        if project_id is None and self.user_repository is not None:
+            project_id = self.user_repository.get_current_project_id(
+                self.project_user_id
+            )
+            if project_id:
+                self.current_project_id = project_id
+
+        if project_id is None:
+            return None
+
+        project = self.project_repository.get(project_id)
         if project is None or project.user_id != self.project_user_id:
             self.current_project_id = None
+            if self.user_repository is not None:
+                self.user_repository.set_current_project_id(
+                    self.project_user_id,
+                    None,
+                )
             return None
         return project
 
     def enter_project(self, project: ProjectRecord) -> None:
         self.current_project_id = project.id
+        if (
+            self.user_repository is not None
+            and self.project_user_id is not None
+            and project.user_id == self.project_user_id
+        ):
+            self.user_repository.set_current_project_id(
+                self.project_user_id,
+                project.id,
+            )
 
     def component_definitions(self) -> list[ComponentDefinition]:
         components = self.component_registry.list()
@@ -4074,11 +4239,52 @@ def format_approval_request(approval: ApprovalRequest) -> str:
 
 
 def parse_project_command(text: str, command: str) -> tuple[str, str] | None:
-    if command in {"project", "/project", "current project", "/current project"}:
+    raw_text = text.strip().rstrip("?.!").strip()
+    command = command.strip().rstrip("?.!").strip()
+
+    current_phrases = {
+        "project",
+        "/project",
+        "current project",
+        "/current project",
+        "what project are we in",
+        "which project are we in",
+        "what project am i in",
+        "what project is this",
+        "what's the current project",
+        "whats the current project",
+        "what is the current project",
+    }
+    if command in current_phrases:
         return "current", ""
 
-    if command in {"/projects", "projects", "list projects", "/list projects"}:
+    list_phrases = {
+        "/projects",
+        "projects",
+        "list projects",
+        "/list projects",
+        "list my projects",
+        "show my projects",
+        "show projects",
+        "my projects",
+        "what projects do i have",
+        "what projects are there",
+    }
+    if command in list_phrases:
         return "list", ""
+
+    plan_show_phrases = {
+        "what's the plan",
+        "whats the plan",
+        "what is the plan",
+        "show the plan",
+        "show me the plan",
+        "what's next",
+        "whats next",
+        "what is next",
+    }
+    if command in plan_show_phrases:
+        return "plan_show", ""
 
     project_prefixes = (
         "create project ",
@@ -4088,7 +4294,7 @@ def parse_project_command(text: str, command: str) -> tuple[str, str] | None:
     )
     for prefix in project_prefixes:
         if command.startswith(prefix):
-            return "create", text[len(prefix):].strip()
+            return "create", raw_text[len(prefix):].strip()
 
     enter_prefixes = (
         "enter project ",
@@ -4104,7 +4310,17 @@ def parse_project_command(text: str, command: str) -> tuple[str, str] | None:
     )
     for prefix in enter_prefixes:
         if command.startswith(prefix):
-            return "enter", text[len(prefix):].strip()
+            return "enter", raw_text[len(prefix):].strip()
+
+    plan_prefixes = (
+        "plan work for ",
+        "plan work on ",
+        "make a plan for ",
+        "draft a plan for ",
+    )
+    for prefix in plan_prefixes:
+        if command.startswith(prefix):
+            return "plan", raw_text[len(prefix):].strip()
 
     note_prefixes = (
         "project note ",
@@ -4112,7 +4328,7 @@ def parse_project_command(text: str, command: str) -> tuple[str, str] | None:
     )
     for prefix in note_prefixes:
         if command.startswith(prefix):
-            return "note", text[len(prefix):].strip()
+            return "note", raw_text[len(prefix):].strip()
 
     show_prefixes = (
         "project ",
@@ -4120,7 +4336,7 @@ def parse_project_command(text: str, command: str) -> tuple[str, str] | None:
     )
     for prefix in show_prefixes:
         if command.startswith(prefix):
-            raw = text[len(prefix):].strip()
+            raw = raw_text[len(prefix):].strip()
             raw_lower = raw.lower()
             if raw_lower.startswith("add connector "):
                 return "add_connector", raw[len("add connector "):].strip()
@@ -4136,6 +4352,34 @@ def _no_project_storage_response() -> AssistantResponse:
         face_state=FaceState.CONCERNED,
         caption="Project storage unavailable",
         speech="Project storage is not attached.",
+    )
+
+
+def _find_plan_note(notes: list[ProjectNoteRecord]) -> ProjectNoteRecord | None:
+    for note in notes:
+        if note.title.lower() == "plan":
+            return note
+    return None
+
+
+def _deterministic_project_plan(project: ProjectRecord) -> str:
+    goal = (
+        project.description.strip()
+        or f"Move {project.name} forward with one clear, testable slice."
+    )
+    return "\n".join(
+        [
+            f"Goal: {goal}",
+            "",
+            "Next steps:",
+            "- [ ] Clarify the next concrete outcome.",
+            "- [ ] Identify the smallest useful change.",
+            "- [ ] Make the change.",
+            "- [ ] Run the relevant checks.",
+            "- [ ] Record what changed.",
+            "",
+            "Blockers: None known yet.",
+        ]
     )
 
 
