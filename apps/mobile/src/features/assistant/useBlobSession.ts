@@ -51,7 +51,7 @@ export type BlobLastTurn = {
 
 const BACKGROUND_SLEEP_MS = 15 * 60 * 1000;
 const DEFAULT_WEB_URL = "https://blob.lifbom.com";
-const MIC_ENABLED = false;
+const MIC_ENABLED = process.env.EXPO_PUBLIC_BLOB_MIC !== "off";
 const DEFAULT_IDLE_NUDGE_MS = 45 * 1000;
 const MAX_IDLE_NUDGES = 2;
 const IDLE_NUDGE_MS = configuredIdleNudgeMs();
@@ -295,7 +295,7 @@ export function useBlobSession({
     hasGeneratedAudio: boolean,
     status: BlobSpeechAudioStatus | null
   ) => {
-    if (hasGeneratedAudio) {
+    if (hasGeneratedAudio || status?.status === "needs_config") {
       setPrompt((current) =>
         current?.label.startsWith("elevenlabs ") ? null : current
       );

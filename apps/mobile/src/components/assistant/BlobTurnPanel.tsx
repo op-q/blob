@@ -1,4 +1,10 @@
-import { StyleSheet, Text, View } from "react-native";
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View
+} from "react-native";
 
 import { borders, colors, radius, spacing, typography } from "../../theme/theme";
 import type { BlobLastTurn } from "../../features/assistant/useBlobSession";
@@ -8,38 +14,47 @@ type BlobTurnPanelProps = {
 };
 
 export function BlobTurnPanel({ turn }: BlobTurnPanelProps) {
+  const { height } = useWindowDimensions();
+
   if (!turn || (!turn.userText && !turn.blobText && !turn.content)) {
     return null;
   }
 
   return (
     <View style={styles.panel}>
-      {turn.userText ? (
-        <Text numberOfLines={3} style={styles.userText}>
-          {turn.userText}
-        </Text>
-      ) : null}
-      {turn.blobText ? (
-        <Text numberOfLines={6} style={styles.blobText}>
-          {turn.blobText}
-        </Text>
-      ) : null}
-      {turn.content ? (
-        <Text numberOfLines={5} style={styles.contentText}>
-          {turn.content}
-        </Text>
-      ) : null}
-      {turn.workStatus ? (
-        <Text numberOfLines={2} style={styles.workText}>
-          {turn.workStatus}
-          {turn.workMessage ? ` · ${turn.workMessage}` : ""}
-        </Text>
-      ) : null}
-      {turn.responseSource ? (
-        <Text numberOfLines={1} style={styles.sourceText}>
-          {turn.responseSource}
-        </Text>
-      ) : null}
+      <ScrollView
+        nestedScrollEnabled
+        showsVerticalScrollIndicator={false}
+        style={[styles.body, { maxHeight: Math.round(height * 0.45) }]}
+        contentContainerStyle={styles.bodyContent}
+      >
+        {turn.userText ? (
+          <Text numberOfLines={3} style={styles.userText}>
+            {turn.userText}
+          </Text>
+        ) : null}
+        {turn.blobText ? (
+          <Text style={styles.blobText}>
+            {turn.blobText}
+          </Text>
+        ) : null}
+        {turn.content ? (
+          <Text style={styles.contentText}>
+            {turn.content}
+          </Text>
+        ) : null}
+        {turn.workStatus ? (
+          <Text numberOfLines={2} style={styles.workText}>
+            {turn.workStatus}
+            {turn.workMessage ? ` · ${turn.workMessage}` : ""}
+          </Text>
+        ) : null}
+        {turn.responseSource ? (
+          <Text numberOfLines={1} style={styles.sourceText}>
+            {turn.responseSource}
+          </Text>
+        ) : null}
+      </ScrollView>
     </View>
   );
 }
@@ -49,9 +64,14 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.primary,
     borderWidth: borders.xs,
-    gap: spacing.sm,
     padding: spacing.lg,
     width: "100%"
+  },
+  body: {
+    width: "100%"
+  },
+  bodyContent: {
+    gap: spacing.sm
   },
   blobText: {
     color: colors.textDark,
