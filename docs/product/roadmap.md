@@ -223,6 +223,9 @@ Must land:
 - Durable queued tasks grown out of the background work lane, resumable from
   stored state.
 - Scheduled routines that run from records, not chat history.
+- Token-aware delegation: per-connector budget records with reset estimates,
+  and a dispatcher that spends Codex/Claude/service token windows as they
+  refill on banked work orders (`docs/product/token-aware-delegation.md`).
 - Proactive follow-ups when watched work changes state ("your PR is green").
 - Mainstream approval UX: voice-friendly yes/no moments, not `/approve <id>`.
 - Always-available "what are you doing / waiting on" activity summaries.

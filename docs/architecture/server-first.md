@@ -145,4 +145,20 @@ to optional adapters or connectors, not to the core assistant runtime:
 
 Adding a connector should not make the base server harder to run.
 
+Default credentials policy (owner-stated 2026-07-04): the product itself
+holds as few provider credentials as possible — Supabase (auth/hosted DB)
+and an Ollama model are the only intended product-level defaults. Everything
+else rides on the user's own connected credentials or on keyless local
+infrastructure:
+
+- Voice input (STT) defaults to Blob's own server-local transcription
+  (`server/reasoning/local_stt.py`, faster-whisper, no external key). A
+  user's connected OpenAI key or a self-host `OPENAI_API_KEY` may be used
+  when present, but the product must never REQUIRE an OpenAI key for the
+  mic to work.
+- Voice output prefers server-owned ElevenLabs when configured, with the
+  client device voice as the always-working keyless fallback.
+- New capabilities should be designed keyless-local first, user-connected
+  second, and product-keyed only as a last resort with an owner decision.
+
 Do not split into microservices until a boundary is painful enough to justify it.

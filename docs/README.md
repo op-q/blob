@@ -28,6 +28,7 @@ docs/
   personality/    Blob's character source of truth and voice rules
   services/       per-service connector/provider reference docs
   rules/          reusable engineering rules for future work
+  validation/     dated exploratory API and product-readiness test reports
   dev/            local development setup notes for specific tools
   saves/          cross-agent handoff/save files for continuity
   checklist.md    living milestone roadmap (tactical)
@@ -64,6 +65,8 @@ docs/
   rules.
 - `projects-and-tasks.md` — projects, queued tasks, scheduled tasks, and
   standalone routines.
+- `token-aware-delegation.md` — banked work orders, per-connector token
+  budgets, and the reset-aware dispatch loop (planned).
 - `mobile-app.md` — one-view mobile app rules and Blob presence.
 - `onboarding-billing.md` — authentication, onboarding, and billing behavior.
 - `blob-face-language.md` — source of truth for the full-body slime form and the
@@ -93,6 +96,16 @@ External service and connector reference docs. New real connectors must follow
 ## Rules (`rules/`)
 
 - `SERVICE_DOCS.md` — required shape for every external service doc.
+
+## Validation (`validation/`)
+
+Exploratory test reports and repeatable test recipes.
+
+- `server-api-shakeout-001-2026-07-04.md` — first deep HTTP API shakeout
+  report, focused on phone-readiness, persistence, connectors, and background
+  work.
+- `server-api-shakeout-template.md` — repeatable checklist and invocation
+  prompt for future numbered API shakeouts.
 
 ## Dev (`dev/`)
 

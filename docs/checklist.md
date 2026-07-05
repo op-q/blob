@@ -66,6 +66,19 @@ account, key, or approval and cannot be finished by an agent alone.
      feasible.
 10. [ ] Mobile polish pass: face presence (Rive if ready, blank reserve if
     not), content rendering, one-screen feel.
+11. API trust repair from `docs/validation/server-api-shakeout-001-2026-07-04.md`:
+   - [ ] Keep user-connected Codex keys from becoming Blob's reasoning brain.
+   - [ ] Stop auto-backgrounding slash commands unless explicitly requested.
+   - [ ] Mark background work failed when the final response or connector
+     result failed.
+   - [ ] Replace hardcoded capability speech with live connector-derived
+     status.
+   - [ ] Add deterministic server-owned date/time replies.
+   - [ ] Make `/v1/audio/message` return clean Blob-shaped errors when upload
+     parsing is unavailable or malformed.
+   - [ ] Keep autopilot from silently replacing the user's active task.
+   - [ ] Move memory/notes/task result rows out of `speech` and into
+     `content`.
 
 ## Milestone 1: Baseline Stabilization
 
@@ -439,6 +452,16 @@ Multi-step work:
 - [ ] Add proactive follow-ups when watched work changes state ("your PR went
   green").
 - [ ] Add budget and rate limits per routine.
+- [ ] Add per-connector token-budget records (window kind, `reset_at`
+  estimate, learned-from) fed by real signals only: 429s, rate-limit
+  headers, user-stated plans (`docs/product/token-aware-delegation.md`).
+- [ ] Add the reset-aware dispatcher: banked work orders × available service
+  budget → existing delegation paths, one activity row per dispatch, no
+  speculative token spending.
+- [ ] Add delegation adapters for owner-machine coding workers (`codex exec`,
+  Claude CLI) behind the same executor guardrails as connectors.
+- [ ] Prove the loop: bank two coding tasks in the evening, Blob spends the
+  overnight Codex reset, truthful morning summary from the activity log.
 
 Trust surface:
 
