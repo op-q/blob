@@ -144,7 +144,7 @@ def read_repo_backlog(root: str | Path) -> tuple[str, str, str]:
     return (
         read_text_if_present(repo_root / "docs/checklist.md"),
         read_text_if_present(repo_root / "docs/product/roadmap.md"),
-        read_text_if_present(repo_root / "docs/saves/blob-version-history.md"),
+        read_text_if_present(repo_root / "docs/saves/current-handoff.md"),
     )
 
 

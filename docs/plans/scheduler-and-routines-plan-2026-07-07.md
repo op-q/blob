@@ -4,7 +4,7 @@ Status: proposed
 Created by: Claude Fable plan session, 2026-07-07
 Last updated: 2026-07-07
 
-Read `AGENTS.md`, then `docs/saves/blob-version-history.md`, then
+Read `AGENTS.md`, then `docs/saves/current-handoff.md`, then
 `docs/product/projects-and-tasks.md` before working this plan. Work on `dev`
 only; never push; owner commits. Update checkboxes here as work lands.
 
@@ -122,6 +122,10 @@ with a persisted item and truthful confirmation; garbage times refused.
   6h) old, else mark `missed` with `last_result` — never a silent skip,
   never a burst replay of every missed recurrence (fire the latest missed
   occurrence only).
+- [ ] Every fire is a retryable job transition, not an in-memory hope:
+  `pending -> processing -> done|failed|waiting`, with `attempts`,
+  `run_after`, and `last_error`. A failed fire schedules a later retry or
+  marks the item failed with a user-visible delivery; no silent drops.
 - [ ] Terminal process: no tick engine in v1 (API-only); the terminal reads
   the same table so "what's scheduled" agrees everywhere.
 
@@ -210,12 +214,12 @@ in sync in the same change that ships behavior.
 ## Kickoff prompt for a fresh agent
 
 ```text
-Read AGENTS.md, docs/saves/blob-version-history.md,
+Read AGENTS.md, docs/saves/current-handoff.md,
 docs/product/projects-and-tasks.md, and
 docs/plans/scheduler-and-routines-plan-2026-07-07.md. Work on dev only; do
 not push; leave work uncommitted unless the owner says otherwise. Execute
 the next unchecked phase in plan order (storage first). Check the autopilot
 plan's migration-numbering note before creating the Supabase migration.
-Update this plan's checkboxes and append a save-file Message Log row when
+Update this plan's checkboxes and append a save-file Recent Message Log row when
 you stop.
 ```

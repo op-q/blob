@@ -4,7 +4,7 @@ Status: proposed
 Created by: Claude Fable plan session, 2026-07-07
 Last updated: 2026-07-07
 
-Read `AGENTS.md`, `docs/saves/blob-version-history.md`,
+Read `AGENTS.md`, `docs/saves/current-handoff.md`,
 `docs/architecture/server-first.md`, `docs/architecture/minimal-db.md`, and
 `docs/dev/deploy-fly.md` first. Work on `dev` only; never push; deploys,
 secrets, DNS, and hosted-DB pushes are owner-only. Update checkboxes as work
@@ -59,6 +59,19 @@ One repository protocol, two backends:
   pooling sized for Fly, migrations remain the single schema truth.
 - Selection is boot-time config (`DATABASE_URL` present → Postgres), never
   per-request; mixed-backend operation is not a goal.
+
+Hosted security shape:
+
+- RLS protects user-owned rows, but feature code still scopes every query by
+  `user_id`; RLS is defense in depth, not the only isolation.
+- Privileged mutations use narrow repository/RPC paths with explicit input
+  validation instead of broad table access. Public/client-safe reads should
+  expose only the columns the surface needs.
+- Server routes re-check auth, membership, entitlement, and connector
+  connection state even if the UI already checked.
+- Background cleanup and migration jobs are claim-once, retryable, and
+  auditable (`status`, `attempts`, `run_after`, `last_error`) before they touch
+  user or provider state.
 
 ## Phase 1 — Storage-boundary audit + repository protocol
 
@@ -189,11 +202,11 @@ docs updated; save-file row + checklist mirror.
 ## Kickoff prompt for a fresh agent
 
 ```text
-Read AGENTS.md, docs/saves/blob-version-history.md,
+Read AGENTS.md, docs/saves/current-handoff.md,
 docs/architecture/server-first.md, docs/architecture/minimal-db.md, and
 docs/plans/postgres-switch-and-hosted-multiuser-plan-2026-07-07.md. Work on
 dev only; never push; never touch hosted resources or .env files (owner
 steps stay marked). Execute the next unchecked phase (Phase 1 is a pure
 refactor gated on a green suite). Update this plan's checkboxes and append
-a save-file Message Log row when you stop.
+a save-file Recent Message Log row when you stop.
 ```

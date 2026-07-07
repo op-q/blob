@@ -394,7 +394,7 @@ class RuntimeTests(unittest.TestCase):
             )
             self.assertIn("Approval required:", packet.content or "")
             self.assertIn(
-                "docs/saves/blob-version-history.md", packet.content or ""
+                "docs/saves/current-handoff.md", packet.content or ""
             )
             self.assertIn("Agent target: Codex", codex_packet.content or "")
             self.assertIn("Agent target: Claude", claude_packet.content or "")

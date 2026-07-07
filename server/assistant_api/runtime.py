@@ -4086,7 +4086,7 @@ def format_task_packet(
             "Run targeted tests for touched behavior, then broader checks when shared code changes.",
             "",
             "Handoff:",
-            "Update docs/checklist.md and docs/saves/blob-version-history.md after meaningful work.",
+            "Update docs/checklist.md and docs/saves/current-handoff.md after meaningful work.",
         ]
     )
 
@@ -4104,14 +4104,14 @@ def task_packet_agent_lines(agent: str) -> list[str]:
         return [
             "Agent target: Codex",
             "Start:",
-            "Read AGENTS.md, docs/saves/blob-version-history.md, and docs/checklist.md before edits.",
+            "Read AGENTS.md, docs/saves/current-handoff.md, and docs/checklist.md before edits.",
             "",
         ]
     if agent == "claude":
         return [
             "Agent target: Claude",
             "Start:",
-            "Read AGENTS.md, docs/saves/blob-version-history.md, and docs/checklist.md before edits.",
+            "Read AGENTS.md, docs/saves/current-handoff.md, and docs/checklist.md before edits.",
             "",
         ]
 

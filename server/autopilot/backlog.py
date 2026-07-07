@@ -77,7 +77,7 @@ def choose_backlog_task_from_repo(
     return choose_backlog_task(
         checklist_text=(root / "docs/checklist.md").read_text(),
         roadmap_text=(root / "docs/product/roadmap.md").read_text(),
-        save_text=(root / "docs/saves/blob-version-history.md").read_text(),
+        save_text=(root / "docs/saves/current-handoff.md").read_text(),
         activity_repository=activity_repository,
         user_id=user_id,
     )
@@ -139,7 +139,7 @@ def candidates_from_save_file(text: str) -> list[BacklogCandidate]:
         candidates.append(
             BacklogCandidate(
                 task=task,
-                source="docs/saves/blob-version-history.md",
+                source="docs/saves/current-handoff.md",
                 reason="Save-file follow-up.",
                 owner_gated=is_owner_gated(task),
             )

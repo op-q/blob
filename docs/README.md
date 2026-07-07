@@ -155,8 +155,10 @@ Local setup notes for specific tools.
 
 Lightweight cross-agent handoff files:
 
-- `saves/blob-version-history.md` — current save, message-level work history,
+- `saves/README.md` — save-file map and archive rules.
+- `saves/current-handoff.md` — current save, recent message-level work history,
   small goals, and V1 continuity for Codex/Claude handoff.
+- `saves/archive/` — monthly archives of older message-log rows.
 - `saves/rive-character-handoff.md` — designer handoff for authoring the
   actual `.riv` art.
 

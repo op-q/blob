@@ -12,10 +12,13 @@ from `AGENTS.md`, `CLAUDE.md`, skills, tests, and scripts.
 - [x] Create `docs/plans/` for full AI-generated plans.
 - [x] Keep plan progress tracked with `[ ]` / `[x]`.
 - [x] Add `docs/users/` for durable user/developer working-memory notes.
+- [x] Rename the hot save file to `docs/saves/current-handoff.md` and archive
+  older message-log rows by month.
+- [x] Add `docs/saves/README.md` as the save-file map.
 - [ ] Split `docs/checklist.md` into smaller milestone files.
 - [ ] Keep `docs/checklist.md` as a short index/current-sprint mirror.
-- [ ] Update `docs/README.md` after any doc move.
-- [ ] Sweep references after any move or rename.
+- [x] Update `docs/README.md` after the save-file move.
+- [x] Sweep references after the save-file rename.
 
 ## Proposed Layout
 
@@ -30,6 +33,12 @@ docs/
   product/
   rules/
   saves/
+    README.md
+    current-handoff.md
+    archive/
+      2026-06.md
+      2026-07.md
+    rive-character-handoff.md
   services/
   users/
     README.md
@@ -68,11 +77,11 @@ docs/
 - [ ] Do not rename `CODEX_COMMANDS.md` or `SERVICE_DOCS.md` until doing the
   known-cleanup reference sweep.
 - [ ] After meaningful docs movement, add a row to
-  `docs/saves/blob-version-history.md`.
+  `docs/saves/current-handoff.md`.
 
 ## Open Questions
 
-- [ ] Should `docs/saves/` keep only session handoffs, with all plans moved to
+- [x] Should `docs/saves/` keep only session handoffs, with all plans moved to
   `docs/plans/`?
 - [ ] Should validation reports stay under `docs/validation/`, or should live
   manual-test recipes split into `docs/runbooks/` later?

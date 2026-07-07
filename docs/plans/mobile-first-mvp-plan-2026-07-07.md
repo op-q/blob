@@ -638,7 +638,7 @@ Original first task summary:
 ## Exact Codex Prompt From Original Plan
 
 ```text
-Read AGENTS.md, then docs/saves/blob-version-history.md. Work on the dev
+Read AGENTS.md, then docs/saves/current-handoff.md. Work on the dev
 branch only; do not create branches, do not push, do not start dev servers.
 
 Task: make the mobile connector prompt server-informed and truthful.
@@ -681,8 +681,8 @@ Validation: .venv/bin/python -m unittest discover -s tests (expect the full
 suite green; it was 395 OK), npm run mobile:typecheck, npm run check.
 
 Docs: check the connector-prompt boxes / add a row in docs/checklist.md
-(Current Sprint item 10 area) and append a Message Log row to
-docs/saves/blob-version-history.md describing the change and test counts.
+(Current Sprint item 10 area) and append a Recent Message Log row to
+docs/saves/current-handoff.md describing the change and test counts.
 Do not touch .env files, migrations, or AGENTS.md. Do not commit unless the
 owner asks.
 ```
@@ -703,5 +703,5 @@ owner asks.
   - no OpenAI key
   - no ElevenLabs key
   - voice loop still works with local STT + device/self-hosted TTS
-- Update `docs/checklist.md` and `docs/saves/blob-version-history.md` after
+- Update `docs/checklist.md` and `docs/saves/current-handoff.md` after
   each landed phase.

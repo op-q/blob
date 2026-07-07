@@ -186,6 +186,13 @@ Examples:
 - code task status
 - auth or permission prompt
 
+Temporary components that accept user input, files, drafts, or approvals must
+be lossless. They should track dirty/saving/error state, retry failed saves with
+backoff, preserve recoverable local drafts across app background/reload, compare
+draft timestamps against the latest server update before restoring, and strip
+client-only fields before persisting. If a user might lose work by leaving a
+component, Blob or the client must warn before the surface disappears.
+
 Components should feel like things Blob is showing the user, not destinations
 the user navigated to.
 

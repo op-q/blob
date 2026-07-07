@@ -164,6 +164,9 @@ account, key, or approval and cannot be finished by an agent alone.
      mobile-first MVP plan there.
    - [x] Create `docs/users/maintainer/memory.md` for durable owner/developer
      workflow memory.
+   - [x] Rename the oversized save/version-history file to
+     `docs/saves/current-handoff.md` and move older message-log rows into
+     monthly archives under `docs/saves/archive/`.
    - [ ] Split this checklist into smaller milestone files per
      `docs/plans/docs-organization-plan-2026-07-07.md`.
 
@@ -241,6 +244,9 @@ Goal: make Blob feel continuous instead of one-message-at-a-time.
 - [x] Add local live-session TTL and max-session pruning.
 - [x] Document knockout as a mic-closed quiet pause that preserves visible content.
 - [x] Document sleep as lifecycle-driven instead of a permanent button.
+- [ ] Add production live-session hardening: signed session/user binding,
+  exact origin allow-lists, connection attempt/active-session caps,
+  heartbeat/idle timeout, stable WebSocket error codes, and bounded replay.
 - [x] Add a first background work lane so Blob can acknowledge immediately,
   then expose queued/running/succeeded status and a final response while the
   client keeps the conversation surface alive.
@@ -313,6 +319,8 @@ Goal: add more useful tools without letting model text bypass policy.
 - [x] Add approval request objects for connector writes.
 - [ ] Persist activity events and approval requests in SQLite/Postgres instead
   of keeping them only in the active runtime.
+- [ ] Add idempotent external event records for provider callbacks, webhooks,
+  scheduled connector fires, and remote tool events before any side effects.
 - [ ] Add approval expiration, cancellation, and replay protection.
 - [ ] Encrypt external connector tokens at rest before production OAuth.
 - [ ] Add connector token refresh and revoke paths.
@@ -412,6 +420,8 @@ permission.
 - [ ] Add budget and rate limits per routine and connector.
 - [ ] Add user-visible "what are you doing / waiting on" activity summaries.
 - [ ] Add stop/pause controls for any autonomous routine.
+- [ ] Make background/scheduled jobs claim-once and retryable with persisted
+  `status`, `attempts`, `run_after`, and `last_error`.
 - [ ] Add audit retention rules for connector reads, writes, approvals, and
   routine runs.
 - [ ] Add prompt-injection handling for connector/tool results before MCP or web
@@ -452,6 +462,8 @@ CI -> staging -> manual prod, with Blob keeping its own local brain.
     stack-aware preflight script after explicit approval.
   - [ ] Route the setup through existing local-diff/commit/PR approval gates,
     never copying Blob-specific rules wholesale.
+- [ ] Add lossless draft/autosave/recovery semantics to any editable
+  Blob-summoned component before it holds substantial user work.
 - [ ] Take the Blob -> Codex -> GitHub PR through CI to a staging deploy, with
   manual promotion to prod.
 - [ ] Widen coding-intent detection (e.g. bare "build X") and add a goal router
@@ -499,6 +511,9 @@ Safety rails (required before wide execution):
   produced it.
 - [ ] Persist activity events and approval requests to durable storage.
 - [ ] Add approval expiration, cancellation, and replay protection.
+- [ ] Apply private/no-store cache rules to account, connector, approval,
+  signed-URL, and user-state responses; cache only versioned public assets for
+  long lifetimes.
 
 Scope:
 
@@ -649,8 +664,8 @@ readable teammate summary on return.
 
 ## Standing Hygiene
 
-- [ ] Keep `docs/saves/blob-version-history.md` updated after meaningful work sessions
-  so Codex-to-Claude handoff stays cheap.
+- [ ] Keep `docs/saves/current-handoff.md` updated after meaningful work sessions
+  and periodically archive older rows so Codex-to-Claude handoff stays cheap.
 - [ ] Keep `docs/product/blob-v1-goals.md` aligned with roadmap changes.
 - [ ] Keep `AGENTS.md` updated when architecture or commands change.
 - [ ] Keep `README.md` focused on running and understanding the project.

@@ -4,7 +4,7 @@ Status: proposed (owner has not started this; supersedes nothing)
 Created by: Claude Fable plan session, 2026-07-07
 Last updated: 2026-07-07
 
-Read `AGENTS.md`, then `docs/saves/blob-version-history.md`, then
+Read `AGENTS.md`, then `docs/saves/current-handoff.md`, then
 `docs/product/autopilot.md` (the never-touch spec — itself owner-gated)
 before working this plan. Work on `dev` only; never push; owner commits
 unless told otherwise. Update every finished item from `[ ]` to `[x]` in
@@ -226,10 +226,10 @@ violations, and a readable teammate summary.
 ## Kickoff prompt for a fresh agent
 
 ```text
-Read AGENTS.md, docs/saves/blob-version-history.md, docs/product/autopilot.md,
+Read AGENTS.md, docs/saves/current-handoff.md, docs/product/autopilot.md,
 and docs/plans/autopilot-completion-plan-2026-07-07.md. Work on dev only; do
 not push; leave work uncommitted unless the owner says otherwise. Execute the
 next unchecked phase of the plan (start at Phase A). Load the repo skill
 blob-autopilot-campaign if available. Update the plan file's checkboxes and
-append a save-file Message Log row when you stop.
+append a save-file Recent Message Log row when you stop.
 ```

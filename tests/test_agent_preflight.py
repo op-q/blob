@@ -114,7 +114,7 @@ class AgentPreflightTests(unittest.TestCase):
 
         agent_preflight.check_paired_duties(
             record,
-            ["scripts/agent_preflight.py", "docs/saves/blob-version-history.md"],
+            ["scripts/agent_preflight.py", "docs/saves/current-handoff.md"],
         )
 
         self.assertTrue(

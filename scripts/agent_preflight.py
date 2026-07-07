@@ -49,7 +49,7 @@ The five rules past incidents keep teaching (full history: docs/saves/):
 3. Owner-gated files (.env*, AGENTS.md, migrations, autopilot policy) are
    edited only with a named owner grant — say the grant in your save row.
 4. Docs move with behavior in the same change: checklist box, save-file
-   Message Log row, and any plan file you worked from get updated.
+   Recent Message Log row, and any plan file you worked from get updated.
 5. Weird runtime behavior is usually an old incident: read
    the blob-debugging-playbook skill before declaring anything new."""
 
@@ -249,11 +249,11 @@ def check_paired_duties(record, changed) -> None:
             "add or update tests (AGENTS.md Coding Rules).",
         )
 
-    if changed_set and "docs/saves/blob-version-history.md" not in changed_set:
+    if changed_set and "docs/saves/current-handoff.md" not in changed_set:
         record(
             WARN,
-            "Non-empty diff but no save-file update — append a Message Log row to "
-            "docs/saves/blob-version-history.md before you stop.",
+            "Non-empty diff but no save-file update — append a Recent Message Log row to "
+            "docs/saves/current-handoff.md before you stop.",
         )
 
 

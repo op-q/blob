@@ -19,8 +19,8 @@ is here.
    (`Last updated:`).
 3. **Mirror and link.** Mirror roadmap-level progress into
    `docs/checklist.md`, and link the plan from
-   `docs/saves/blob-version-history.md` when it becomes the active handoff
-   path. Append a save-file Message Log row when you stop working.
+   `docs/saves/current-handoff.md` when it becomes the active handoff
+   path. Append a save-file Recent Message Log row when you stop working.
 4. **Before starting any plan:** read `AGENTS.md`, then the save file's
    Current Save + recent Message Log rows — plans record intent at writing
    time; the repo may have moved. Verify a plan's "Context" claims against

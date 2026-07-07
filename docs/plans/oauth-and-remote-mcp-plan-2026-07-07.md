@@ -4,7 +4,7 @@ Status: proposed
 Created by: Claude Fable plan session, 2026-07-07
 Last updated: 2026-07-07
 
-Read `AGENTS.md`, `docs/saves/blob-version-history.md`,
+Read `AGENTS.md`, `docs/saves/current-handoff.md`,
 `docs/product/connector-ground-rules.md`, `docs/architecture/dynamic-mcp.md`,
 and `docs/services/google-calendar.md` (if present) before working this
 plan. Work on `dev` only; never push; owner commits. Update checkboxes as
@@ -154,6 +154,9 @@ classification identical in shape to stdio discovery.
   (extend `POST /v1/connectors/mcp/admit` fields; never chat).
 - [ ] Timeouts + response-size caps (env, class experimental) so a hostile
   server can't hang a turn or flood memory.
+- [ ] Remote calls default to no cache, use stable server-owned error codes,
+  and record attempts/activity before returning to the user so failures are
+  diagnosable instead of disappearing inside the model turn.
 
 **Acceptance:** fake remote server: approved tool executes with approval in
 between; bearer header sent only over https URLs (or explicitly-flagged
@@ -170,6 +173,9 @@ local http); oversize/slow responses fail truthfully.
   (aligns with the self-building-connectors plan's invariants).
 - [ ] Per-connector call quotas (simple daily cap, env) as a blast-radius
   limit for hosted mode.
+- [ ] Per-IP and per-user connection/call rate limits for remote discovery and
+  execution. Start in-process for local single-server mode; move to Redis or a
+  platform limiter before multi-instance hosted traffic.
 
 **Acceptance:** unit tests for each guard; a planted "malicious" fake
 server (huge payload, private-IP redirect, injection-styled description)
@@ -188,12 +194,12 @@ fails safely with truthful errors.
 ## Kickoff prompt for a fresh agent
 
 ```text
-Read AGENTS.md, docs/saves/blob-version-history.md,
+Read AGENTS.md, docs/saves/current-handoff.md,
 docs/product/connector-ground-rules.md, docs/architecture/dynamic-mcp.md,
 and docs/plans/oauth-and-remote-mcp-plan-2026-07-07.md. Work on dev only;
 do not push; leave work uncommitted unless the owner says otherwise. Pick
 the next unchecked box in Part A or Part B per the owner's stated priority
 (they are independent); load blob-connector-authoring if available. Service
 docs come BEFORE enabling any real external call. Update this plan's
-checkboxes and append a save-file Message Log row when you stop.
+checkboxes and append a save-file Recent Message Log row when you stop.
 ```

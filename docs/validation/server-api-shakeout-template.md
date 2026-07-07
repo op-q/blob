@@ -272,7 +272,7 @@ The report must include:
 
 Also update:
 
-- `docs/saves/blob-version-history.md`
+- `docs/saves/current-handoff.md`
 - `docs/checklist.md` if findings create or change planned work
 - `docs/README.md` if a new docs area or report type is introduced
 

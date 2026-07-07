@@ -4,7 +4,7 @@ Status: proposed
 Created by: Claude Fable plan session, 2026-07-07
 Last updated: 2026-07-07
 
-Read `AGENTS.md`, `docs/saves/blob-version-history.md`,
+Read `AGENTS.md`, `docs/saves/current-handoff.md`,
 `docs/architecture/dynamic-mcp.md`, `docs/product/roadmap.md` Phase 7, and
 checklist Milestone 9 before working this plan. Work on `dev` only; never
 push; owner commits. Update checkboxes as work lands.
@@ -180,11 +180,11 @@ rejects the planted bad candidates in the same run.
 ## Kickoff prompt for a fresh agent
 
 ```text
-Read AGENTS.md, docs/saves/blob-version-history.md,
+Read AGENTS.md, docs/saves/current-handoff.md,
 docs/architecture/dynamic-mcp.md, and
 docs/plans/self-building-connectors-plan-2026-07-07.md. Work on dev only;
 do not push; leave work uncommitted unless the owner says otherwise.
 Execute the next unchecked phase (Phase 0 first — the MCP execution
 surface). Load blob-connector-authoring if available. Update this plan's
-checkboxes and append a save-file Message Log row when you stop.
+checkboxes and append a save-file Recent Message Log row when you stop.
 ```

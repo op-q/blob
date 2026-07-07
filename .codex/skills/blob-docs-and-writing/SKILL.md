@@ -2,7 +2,7 @@
 name: blob-docs-and-writing
 description: >
   Load when creating or editing any doc in the Blob repo: which doc owns which
-  fact, the save-file (blob-version-history.md) update duty, service-doc
+  fact, the save-file (current-handoff.md) update duty, service-doc
   template, checklist/roadmap sync, house style, and the KNOWN-STALE doc list
   (minimal-db.md, discussion-behavior.md). Triggers: "update the docs",
   "where do I document X", "save file", "handoff", "service doc",
@@ -25,7 +25,7 @@ out. Verified 2026-07-03.
 ## Authority map (one home per fact)
 
 Precedence: `AGENTS.md` (canonical engineering contract) → domain
-source-of-truth docs → `docs/saves/blob-version-history.md` (running state;
+source-of-truth docs → `docs/saves/current-handoff.md` (running state;
 often AHEAD of the durable docs).
 
 | Fact domain | Authoritative doc |
@@ -40,7 +40,7 @@ often AHEAD of the durable docs).
 | Visual/face/Rive | `docs/product/blob-face-language.md` |
 | Interaction model (wake/sleep/knockout) | `docs/product/interaction-model.md` |
 | Per-service facts | `docs/services/<name>.md` |
-| Recent work state, decisions | `docs/saves/blob-version-history.md` |
+| Recent work state, decisions | `docs/saves/current-handoff.md` |
 | Doc directory map + cleanup tracker | `docs/README.md` |
 
 Milestone↔Phase numbering DIFFERS: checklist M8=roadmap Phase 6, M9=7,
@@ -49,8 +49,8 @@ writing about either.
 
 ## The save-file duty (the most important habit)
 
-After meaningful work, append a `Message Log` row to
-`docs/saves/blob-version-history.md` (date | what was asked/done | result with
+After meaningful work, append a `Recent Message Log` row to
+`docs/saves/current-handoff.md` (date | what was asked/done | result with
 test counts and commit hashes), and update `Current Save` if focus changed
 (file's own "Update Rules"). Keep rows compact — the file is read under tight
 token budgets. Skipping this is how work gets lost: commit `4682abf` has no
@@ -97,5 +97,5 @@ their wrong claims into new docs or skills.
 - Cleanup tracker: `grep -n -A5 "Known Cleanup" docs/README.md`
 - Stale claim #1 still stale? `grep -n "select-only\|0007" docs/architecture/minimal-db.md`
 - Stale claim #2: `grep -n "wire Codex" docs/product/discussion-behavior.md`
-- Save-file rules: `grep -n -A6 "Update Rules" docs/saves/blob-version-history.md`
+- Save-file rules: `grep -n -A6 "Update Rules" docs/saves/current-handoff.md`
 - Service-doc shape: `cat docs/rules/SERVICE_DOCS.md`

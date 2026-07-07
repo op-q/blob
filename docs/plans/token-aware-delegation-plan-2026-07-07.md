@@ -4,7 +4,7 @@ Status: proposed
 Created by: Claude Fable plan session, 2026-07-07
 Last updated: 2026-07-07
 
-Read `AGENTS.md`, `docs/saves/blob-version-history.md`, and the owning spec
+Read `AGENTS.md`, `docs/saves/current-handoff.md`, and the owning spec
 `docs/product/token-aware-delegation.md` (owner durable decision,
 2026-07-04) before working this plan. Work on `dev` only; never push; owner
 commits. Update checkboxes as work lands.
@@ -154,11 +154,11 @@ a live-verified (owner-watched) first real dispatch.
 ## Kickoff prompt for a fresh agent
 
 ```text
-Read AGENTS.md, docs/saves/blob-version-history.md,
+Read AGENTS.md, docs/saves/current-handoff.md,
 docs/product/token-aware-delegation.md, and
 docs/plans/token-aware-delegation-plan-2026-07-07.md. Work on dev only; do
 not push; leave work uncommitted unless the owner says otherwise. Execute
 the next unchecked phase (Phase 1 and 2 do not need the scheduler; check
 the scheduler plan's progress before starting Phase 3). Update this plan's
-checkboxes and append a save-file Message Log row when you stop.
+checkboxes and append a save-file Recent Message Log row when you stop.
 ```

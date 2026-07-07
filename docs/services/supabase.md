@@ -41,16 +41,29 @@ Minimum migration push options:
 
 - Hosted DB mutations must go through server repositories or narrow RPC paths.
 - RLS should protect user-owned state.
+- RLS is defense in depth, not the only isolation. Server routes and
+  repositories must still scope reads/writes by the verified user and re-check
+  membership, connector state, and entitlement where relevant.
+- Privileged RPCs should validate JSON/patch shapes, trim/normalize inputs,
+  expose only narrow behavior, and grant execute only to the roles that need
+  them.
 - Service-role operations stay server-only.
 - Web account deletion must verify the signed-in bearer token and a fresh email
   OTP before using the service-role client.
 - Hosted DB push is a deliberate operation, not part of normal local startup.
+- Scheduled Edge Functions or cron-triggered jobs must use bearer-secret
+  checks, idempotent run rows, and retryable job state before touching user
+  data or provider records.
 
 ## Failure Modes
 
 - Missing auth vars: terminal runs unauthenticated.
 - Missing push vars or CLI: `assistant-doctor` reports Supabase push as missing.
 - Postgres dependency missing: setup should tell the user to run editable install.
+- Cron/worker secret missing or mismatched: the job must return unauthorized
+  and leave rows untouched.
+- Partial cleanup failure: keep the job row with `last_error`, attempts, and
+  `run_after` so the next run can retry or report truthfully.
 
 ## Validation
 

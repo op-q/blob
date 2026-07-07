@@ -4,7 +4,7 @@ Status: proposed
 Created by: Claude Fable plan session, 2026-07-07
 Last updated: 2026-07-07
 
-Read `AGENTS.md`, `docs/saves/blob-version-history.md`, and
+Read `AGENTS.md`, `docs/saves/current-handoff.md`, and
 `docs/product/companion-thesis.md` before working this plan. Work on `dev`
 only; never push; owner commits. Update checkboxes as work lands.
 
@@ -72,9 +72,15 @@ thing") is the product.
 - [ ] SQLite safety: confirm every repository write in the read-only lane
   really is absent; add an assertion seam in dev mode
   (`BLOB_DEV=1` raises on write from a read-only run).
+- [ ] Live-session safety before scaling the pile: signed session/user binding
+  for joins, exact origin allow-listing, connection-attempt and active-WS caps,
+  per-user thread caps, heartbeat/idle timeouts, bounded recent work replay,
+  and stable error codes. Redis fanout is allowed later, but store the work
+  result/event before broadcasting so reconnects can recover.
 
 **Files:** `server/assistant_api/background_work.py`,
 `server/assistant_api/runtime.py` (snapshot seam),
+`server/assistant_api/live.py`, `server/assistant_api/http.py`,
 `tests/test_background_work.py`, `.env.example`, config-catalog references.
 **Risks:** hidden state mutation in "read" paths (history append IS a
 mutation — decide: read-only runs append their turn to history only at
@@ -159,11 +165,11 @@ mid-sentence.
 ## Kickoff prompt for a fresh agent
 
 ```text
-Read AGENTS.md, docs/saves/blob-version-history.md,
+Read AGENTS.md, docs/saves/current-handoff.md,
 docs/product/companion-thesis.md, and
 docs/plans/companion-concurrency-plan-2026-07-07.md. Work on dev only; do
 not push; leave work uncommitted unless the owner says otherwise. Execute
 the next unchecked phase — Phase 1 starts with MEASUREMENT; record the
 baseline numbers into the plan before changing the lock. Update this plan's
-checkboxes and append a save-file Message Log row when you stop.
+checkboxes and append a save-file Recent Message Log row when you stop.
 ```

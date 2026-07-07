@@ -134,9 +134,10 @@ home.
 - `docs/CODEX_COMMANDS.md`: short commands for common validation and setup.
 - `docs/dev/autonomous-agent-workflow.md`: dev-first workflow and prompt
   templates for Codex, Claude, and future coding-worker coordination.
-- `docs/saves/blob-version-history.md`: cross-agent handoff save for Codex, Claude,
-  and future agents; includes current save, message-level work history, small
-  goals, and V1 continuity notes.
+- `docs/saves/current-handoff.md`: cross-agent handoff save for Codex, Claude,
+  and future agents; includes current save, recent message-level work history,
+  small goals, and V1 continuity notes. Older rows live under
+  `docs/saves/archive/`.
 - `docs/plans/`: full AI-created plans; save the entire plan text there, then
   update `[ ]` / `[x]` progress as work lands.
 - `docs/users/maintainer/memory.md`: owner/developer workflow memory for how to
@@ -323,9 +324,9 @@ Keep personality grounded:
 - Add tests for behavior changes.
 - Keep docs in sync with architecture changes.
 - Update `docs/checklist.md` when work adds or completes a checkpoint.
-- Update `docs/saves/blob-version-history.md` after meaningful work sessions so
-  Codex, Claude, or future agents can recover the current save, message-level
-  work history, small goals, and V1 direction when tokens run out.
+- Update `docs/saves/current-handoff.md` after meaningful work sessions so
+  Codex, Claude, or future agents can recover the current save, recent work
+  history, small goals, and V1 direction when tokens run out.
 - When Codex, Claude, or another agent creates a multi-step plan in plan mode,
   save the full plan in `docs/plans/<topic>-plan-YYYY-MM-DD.md` before or as
   implementation starts. Do not compress it down to a chat summary: preserve
@@ -334,7 +335,7 @@ Keep personality grounded:
   as work progresses by changing finished items from `[ ]` to `[x]`, adding
   brief notes for blockers or changed scope, mirroring roadmap-level progress
   into `docs/checklist.md`, and linking the plan from
-  `docs/saves/blob-version-history.md` when it becomes the active handoff path.
+  `docs/saves/current-handoff.md` when it becomes the active handoff path.
 - Keep Supabase migrations and local storage schema conceptually aligned until
   SQLite is removed.
 - Add or update a service doc before enabling a real external connector.

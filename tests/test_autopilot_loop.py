@@ -43,7 +43,7 @@ class AutopilotLoopTests(unittest.TestCase):
         (root / "docs/saves").mkdir(parents=True)
         (root / "docs/checklist.md").write_text(checklist)
         (root / "docs/product/roadmap.md").write_text("## Current Focus\n")
-        (root / "docs/saves/blob-version-history.md").write_text("## Message Log\n")
+        (root / "docs/saves/current-handoff.md").write_text("## Recent Message Log\n")
 
     def test_start_phrase_chooses_task_creates_packet_and_loop_state(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

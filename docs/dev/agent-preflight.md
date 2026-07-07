@@ -34,7 +34,7 @@ one home.
 - **Paired duties (WARN):** personality code ↔ personality doc together;
   migrations ↔ `server/storage/database.py` alignment; connector code ↔
   `docs/services/` doc; behavior change ↔ tests; non-empty diff ↔
-  save-file Message Log row.
+  save-file Recent Message Log row.
 - **The suite:** runs `unittest discover` with the venv interpreter,
   understands the skip trap (~24 skips outside the venv is normal, 0
   inside), fails loudly on failures.

@@ -4,7 +4,7 @@ Status: proposed
 Created by: Codex, 2026-07-07
 Last updated: 2026-07-07
 
-Read `AGENTS.md`, `docs/saves/blob-version-history.md`,
+Read `AGENTS.md`, `docs/saves/current-handoff.md`,
 `docs/product/companion-thesis.md`, and
 `docs/dev/autonomous-agent-workflow.md` before working this plan. Work on
 `dev` only; never push; owner commits unless explicitly told otherwise.
@@ -176,7 +176,7 @@ phases need the backend suite.
 ## Kickoff Prompt For A Fresh Agent
 
 ```text
-Read AGENTS.md, docs/saves/blob-version-history.md,
+Read AGENTS.md, docs/saves/current-handoff.md,
 docs/dev/autonomous-agent-workflow.md, and
 docs/plans/project-agent-kit-plan-2026-07-07.md. Work on dev only; do not
 push. Implement the next unchecked phase. Keep the kit project-specific:

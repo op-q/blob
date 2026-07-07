@@ -18,7 +18,7 @@ continue until it reaches a real decision, risk, blocker, or budget limit.
 When asked to continue work on this repository, the acting agent should:
 
 1. Read `AGENTS.md`.
-2. Read `docs/saves/blob-version-history.md`.
+2. Read `docs/saves/current-handoff.md`.
 3. Read `docs/product/blob-v1-goals.md`.
 4. Read `docs/product/attention-operator.md`.
 5. Read `docs/checklist.md`.
@@ -28,7 +28,7 @@ When asked to continue work on this repository, the acting agent should:
    task.
 9. Make one coherent slice.
 10. Validate the slice.
-11. Update `docs/checklist.md` and `docs/saves/blob-version-history.md` after
+11. Update `docs/checklist.md` and `docs/saves/current-handoff.md` after
     meaningful work.
 
 If the user gave a direct task, follow that task first. Use the checklist only
@@ -153,7 +153,7 @@ Use this when starting a fresh coding-agent session for Blob:
 You are working in /home/user/code/blob.
 
 Read AGENTS.md first. Then read:
-- docs/saves/blob-version-history.md
+- docs/saves/current-handoff.md
 - docs/product/blob-v1-goals.md
 - docs/product/attention-operator.md
 - docs/checklist.md
@@ -167,7 +167,7 @@ checkpoint that fits the current focus and make one coherent slice.
 
 Keep Blob server-first. Do not turn it into a generic model wrapper. Do not use
 external services unless the user has connected or approved them. Add tests for
-behavior changes. Update docs/checklist.md and docs/saves/blob-version-history.md
+behavior changes. Update docs/checklist.md and docs/saves/current-handoff.md
 after meaningful work.
 
 Stop only for real blockers, risky choices, credentials, destructive commands,

@@ -105,6 +105,18 @@ real surface area to justify it.
 Typography is Space Grotesk. Web uses the five static `.woff2` files under
 `public/fonts/space-grotesk/` and loads them from `src/app/globals.css`.
 
+## Caching
+
+Account, connector, billing, approval, and private assistant responses should
+default to `no-store`. If a response contains user-owned state, credentials,
+signed URLs, approval state, or connector results, do not let framework caching
+make it stale or visible across users.
+
+Public immutable assets may be cached for a long time only when the URL is
+versioned or content-addressed. Signed URLs should be cached only on the client,
+with a TTL shorter than the server-issued expiry, and the cache key must include
+the user/account/scope that authorized the URL.
+
 ## Profile Images
 
 The current profile image upload happens by clicking the avatar and is
@@ -155,6 +167,8 @@ browser may detect the visitor's OS and place the matching build first.
 - Production Stripe billing should create a customer-specific Customer Portal
   session server-side. The public URL is a temporary account-surface entry point
   until customer IDs and entitlements are wired.
+- Future billing state should be rendered from server entitlement rows repaired
+  from Stripe/provider truth, not from client assumptions or cached account UI.
 
 ## Account
 
@@ -172,6 +186,11 @@ then deletes the Supabase Auth user through the server-only
 This is the auth-account delete path. Before production, define the wider data
 cleanup policy for billing records, connector grants, memory, notes, and any
 audit records that must be retained.
+
+Account deletion and other account-lifecycle flows should be request-driven,
+retryable, and reversible within the stated grace window: mark pending first,
+disable new risky activity, wait for billing/connector obligations to settle,
+then purge through a logged background job.
 
 ## Public Reference
 

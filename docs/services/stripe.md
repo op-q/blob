@@ -30,6 +30,22 @@ Last checked: 2026-06-18
   server route after verifying the signed-in user.
 - Billing changes are user-representing actions and must require explicit user
   clicks.
+- Future webhook handling must verify signatures, record every Stripe event id
+  before side effects, and skip already-processed ids without replaying writes.
+- Future entitlement checks must be repaired from Stripe/provider truth plus
+  local entitlement rows. Failed, incomplete, expired, or unverified payment
+  states must not grant Blob access or account capability.
+
+When server-side billing is wired:
+
+- store Stripe customer/subscription/invoice ids and enough metadata to recover
+  if a webhook arrives before Blob's local row exists
+- snapshot price, currency, and plan/fee details onto subscription rows so old
+  subscribers are not reinterpreted through a newer public price
+- preserve billing history; archive/deactivate instead of deleting provider or
+  local records unless a cleanup policy says it is safe
+- add a support/recovery path that compares Stripe objects, local rows, webhook
+  event status, and entitlement state before any manual repair
 
 ## Failure Modes
 
@@ -37,6 +53,8 @@ Last checked: 2026-06-18
 - Signed-out user: the web manage button stays disabled.
 - Future server route failure: show a small account-surface error and keep the
   subscription card stable.
+- Missed or failed webhook: resend/reprocess from the recorded event id after
+  fixing the root cause; never force duplicate side effects blindly.
 
 ## Validation
 

@@ -205,6 +205,26 @@ The user should be able to ask:
 
 Blob must not hide connector activity.
 
+## External Events And Recovery
+
+Provider callbacks, webhooks, scheduled connector jobs, and remote tool events
+must be idempotent and recoverable.
+
+For any external event path:
+
+- verify the event before side effects
+- record the provider event id or stable action id
+- skip already-processed ids without replaying side effects
+- store attempts, status, and last error for failed processing
+- keep enough provider metadata to repair local state if the event arrives
+  before Blob's local row exists
+
+Provider truth is the recovery anchor. If Blob later adds billing,
+entitlements, connector sync, or hosted account lifecycle jobs, local rows
+should be repaired from the provider's current state instead of guessed from
+old conversation context. Failed, incomplete, expired, or unverified provider
+states must not grant access, capability, or authority.
+
 ## Self-Change Rule
 
 Blob cannot change its own rules silently.

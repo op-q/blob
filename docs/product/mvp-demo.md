@@ -117,7 +117,7 @@ As nice as reasonably possible by next week:
 
 - Work on `dev` only. Keep clients thin. Keep Blob server-first.
 - Do not turn Blob into a dashboard. Do not commit secrets.
-- Update `docs/checklist.md` and `docs/saves/blob-version-history.md` after
+- Update `docs/checklist.md` and `docs/saves/current-handoff.md` after
   meaningful work.
 - Prefer small working slices over big incomplete architecture.
 - The autopilot hard rule and never-touch list in `docs/product/autopilot.md`
