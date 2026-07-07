@@ -540,6 +540,76 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(payload["transcript"], "rescued locally")
         self.assertEqual(payload["speech"], "HTTP answer 1.")
 
+    def test_speech_audio_provider_resolution_order(self) -> None:
+        from server.assistant_api.http import speech_audio_provider
+
+        with patched_env("BLOB_TTS_PROVIDER", "off"):
+            self.assertIsNone(speech_audio_provider())
+        with patched_env("BLOB_TTS_PROVIDER", "local"):
+            self.assertEqual(speech_audio_provider(), "local_tts")
+        with patched_env("BLOB_TTS_PROVIDER", "elevenlabs"):
+            self.assertEqual(speech_audio_provider(), "elevenlabs")
+        # No override and no piper installed in the test env: elevenlabs.
+        with patched_env("BLOB_TTS_PROVIDER", None):
+            with patched_env("BLOB_LOCAL_TTS_MODEL", None):
+                self.assertEqual(speech_audio_provider(), "elevenlabs")
+
+    def test_message_returns_local_tts_audio_when_provider_is_local(self) -> None:
+        from server.connectors.local_tts import LocalTtsConnector
+
+        registry = ServiceRegistry()
+        registry.register(
+            LocalTtsConnector(
+                synthesizer=lambda text: (b"wav-bytes", "audio/wav"),
+                availability=lambda: True,
+            )
+        )
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            reasoning_provider=CountingHttpReasoningProvider(),
+        )
+        app = create_fastapi_app(create_app(runtime=runtime))
+        message_route = route_endpoint(app, "/v1/message")
+        reply_audio_route = route_endpoint(app, "/v1/audio/replies/{audio_id}")
+
+        with patched_env("BLOB_TTS_PROVIDER", "local"):
+            payload = asyncio.run(message_route(FakeRequest({"text": "say something"})))
+
+        speech_audio = payload["speech_audio"]
+        self.assertEqual(speech_audio["status"], "ready")
+        self.assertEqual(speech_audio["provider"], "local_tts")
+        self.assertEqual(speech_audio["mime_type"], "audio/wav")
+
+        audio_id = str(speech_audio["url"]).rsplit("/", 1)[-1]
+        response = reply_audio_route(audio_id)
+        self.assertEqual(response.body, b"wav-bytes")
+
+    def test_message_speech_audio_disabled_when_provider_off(self) -> None:
+        runtime = AssistantRuntime(reasoning_provider=CountingHttpReasoningProvider())
+        app = create_fastapi_app(create_app(runtime=runtime))
+        message_route = route_endpoint(app, "/v1/message")
+
+        with patched_env("BLOB_TTS_PROVIDER", "off"):
+            payload = asyncio.run(message_route(FakeRequest({"text": "quiet mode"})))
+
+        self.assertEqual(payload["speech_audio"]["status"], "disabled")
+        self.assertEqual(payload["speech_audio"]["provider"], "none")
+
+    def test_audio_message_upload_problems_return_blob_shaped_errors(self) -> None:
+        app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
+        audio_route = route_endpoint(app, "/v1/audio/message")
+
+        broken = asyncio.run(audio_route(BrokenFormRequest()))
+        self.assertIn("Audio upload parsing failed", broken["error"])
+        self.assertEqual(broken["face_state"], "error")
+        self.assertTrue(broken["speech"])
+        self.assertEqual(broken["transcript"], "")
+
+        missing = asyncio.run(audio_route(EmptyFormRequest()))
+        self.assertEqual(missing["error"], "audio field required")
+        self.assertEqual(missing["face_state"], "confused")
+        self.assertTrue(missing["speech"])
+
     def test_audio_message_without_key_or_local_stt_returns_truthful_error(self) -> None:
         import server.reasoning.local_stt as local_stt
 
@@ -687,6 +757,20 @@ class FakeFormRequest:
 
     async def form(self) -> dict[str, object]:
         return {"audio": FakeUploadFile()}
+
+
+class BrokenFormRequest:
+    headers: dict[str, str] = {}
+
+    async def form(self) -> dict[str, object]:
+        raise RuntimeError("python-multipart is not installed")
+
+
+class EmptyFormRequest:
+    headers: dict[str, str] = {}
+
+    async def form(self) -> dict[str, object]:
+        return {"audio": "not-a-file"}
 
 
 class CountingHttpReasoningProvider:

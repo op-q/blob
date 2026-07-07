@@ -6,6 +6,7 @@ from .calendar import GoogleCalendarConnector
 from .codex_cloud import CodexCloudConnector
 from .elevenlabs import ElevenLabsConnector
 from .github import GitHubConnector
+from .local_tts import LocalTtsConnector
 from .notes import NotesConnector, NotesStore
 from .services import ServiceAction, ServiceConnector, ServiceRequest, ServiceResult
 from .weather import WeatherConnector
@@ -30,6 +31,7 @@ def default_connectors(
     return (
         CodexCloudConnector(),
         ElevenLabsConnector(),
+        LocalTtsConnector(),
         GoogleCalendarConnector(),
         WeatherConnector(),
         StaticConnector(

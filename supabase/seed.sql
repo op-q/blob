@@ -6,6 +6,7 @@ values
     ('elevenlabs', 'ElevenLabs', 'Server-owned Blob voice text-to-speech provider.', 'manual', 'available', 'elevenlabs'),
     ('files', 'Files Connector', 'Connect and use files.', 'manual', 'available', 'files'),
     ('github', 'GitHub', 'Connect GitHub with a personal access token so Blob can open branches and pull requests.', 'api_key', 'available', 'github'),
+    ('local_tts', 'Local Voice', 'Keyless self-hosted Blob voice text-to-speech (piper).', 'manual', 'available', 'local_tts'),
     ('notes', 'Notes Connector', 'Create, search, list, append, and update Blob notes.', 'manual', 'available', 'notes'),
     ('web_search', 'Web Search Connector', 'Connect and use web_search.', 'api_key', 'available', 'web_search')
 on conflict (name) do update set
@@ -29,6 +30,7 @@ values
     ('files', 'summarize', 'Summarize a selected file.', false),
     ('github', 'read_repo', 'Read repository metadata and the default branch.', false),
     ('github', 'open_pr', 'Create a branch, commit proposed file changes, and open a pull request.', true),
+    ('local_tts', 'synthesize_speech', 'Generate spoken audio from Blob speech text with the local voice engine.', false),
     ('notes', 'create', 'Create a standalone note.', false),
     ('notes', 'search', 'Search notes.', false),
     ('notes', 'list', 'List recent notes.', false),

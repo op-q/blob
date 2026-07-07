@@ -17,6 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 local-stt = ["faster-whisper>=1.0"]
+local-tts = ["piper-tts>=1.2"]
 
 [project.scripts]
 assistant-api = "server.assistant_api.http:main"

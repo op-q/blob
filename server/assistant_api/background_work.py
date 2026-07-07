@@ -101,6 +101,14 @@ class BackgroundWorkManager:
             self._finish(run_id, "failed", response, str(exc))
             return
 
+        # A run that ends in an error response, or that could not execute
+        # because a connector is not connected, did not do the work — never
+        # report it as succeeded.
+        failure_reason = response_failure_reason(response)
+        if failure_reason is not None:
+            self._finish(run_id, "failed", response, failure_reason)
+            return
+
         self._finish(run_id, "succeeded", response, None)
 
     def _finish(
@@ -131,6 +139,16 @@ class BackgroundWorkManager:
             run.status = event_type
             run.updated_at = event.created_at
             run.events.append(event)
+
+
+def response_failure_reason(response: AssistantResponse) -> str | None:
+    if response.face_state == FaceState.ERROR:
+        return response.speech or "The final response reported an error."
+    if response.needs_connect:
+        return (
+            f"Blocked: the {response.needs_connect} connector is not connected."
+        )
+    return None
 
 
 def timestamp() -> str:

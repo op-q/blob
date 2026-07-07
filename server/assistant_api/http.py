@@ -319,11 +319,32 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     async def audio_message(request: Request) -> dict[str, object]:
         caller = _caller_from_request_if_configured(request)
         runtime = _runtime_for_caller(application, caller)
-        form = await request.form()
+        # Upload problems must come back Blob-shaped (error + face + speech),
+        # never a bare 4xx/500 the voice loop can't render or speak.
+        try:
+            form = await request.form()
+        except Exception as exc:
+            result = {
+                "error": f"Audio upload parsing failed: {exc}",
+                "transcript": "",
+                "face_state": "error",
+                "caption": "Upload failed",
+                "speech": "That audio never made it to me in one piece. Try once more?",
+            }
+            chat_logger.log_http_payload("http.audio.error", result)
+            return attach_speech_audio(result, runtime, speech_audio_cache)
+
         audio_file = form.get("audio")
-        if audio_file is None:
-            from fastapi import HTTPException
-            raise HTTPException(status_code=400, detail="audio field required")
+        if audio_file is None or not hasattr(audio_file, "read"):
+            result = {
+                "error": "audio field required",
+                "transcript": "",
+                "face_state": "confused",
+                "caption": "No audio",
+                "speech": "The message arrived, but no audio came with it.",
+            }
+            chat_logger.log_http_payload("http.audio.error", result)
+            return attach_speech_audio(result, runtime, speech_audio_cache)
 
         audio_bytes = await audio_file.read()
         filename = getattr(audio_file, "filename", None) or "audio.webm"
@@ -638,6 +659,31 @@ def attach_speech_audio(
     return payload
 
 
+def speech_audio_provider() -> str | None:
+    """Resolve which TTS connector should voice Blob, server-owned.
+
+    `BLOB_TTS_PROVIDER` wins when set (`local`/`local_tts`, `elevenlabs`, or
+    `off`/`none`). Otherwise keyless-local-first: piper when installed and
+    configured, else elevenlabs; clients keep their device-voice fallback.
+    """
+    configured = os.environ.get("BLOB_TTS_PROVIDER", "").strip().lower()
+    if configured in {"off", "none", "disabled"}:
+        return None
+    if configured in {"local", "local_tts", "piper"}:
+        return "local_tts"
+    if configured:
+        return configured
+
+    try:
+        from server.reasoning import local_tts
+
+        if local_tts.local_tts_available():
+            return "local_tts"
+    except Exception:
+        pass
+    return "elevenlabs"
+
+
 def synthesize_speech_audio(
     runtime: Any,
     speech: str,
@@ -645,9 +691,17 @@ def synthesize_speech_audio(
 ) -> dict[str, object]:
     from server.connectors.services import ServiceRequest
 
+    provider = speech_audio_provider()
+    if provider is None:
+        return {
+            "status": "disabled",
+            "provider": "none",
+            "summary": "Server speech audio is turned off (BLOB_TTS_PROVIDER).",
+        }
+
     execution = runtime.execute_connector(
         ServiceRequest(
-            service_name="elevenlabs",
+            service_name=provider,
             action_name="synthesize_speech",
             parameters={"text": speech},
         )
@@ -656,11 +710,11 @@ def synthesize_speech_audio(
         status = execution.decision.status.value
         data: dict[str, object] = {
             "status": status,
-            "provider": "elevenlabs",
+            "provider": provider,
             "summary": execution.decision.reason,
         }
         print(
-            f"ElevenLabs speech audio unavailable: {status} "
+            f"{provider} speech audio unavailable: {status} "
             f"({execution.decision.reason})",
             file=sys.stderr,
         )
@@ -669,13 +723,13 @@ def synthesize_speech_audio(
     result = execution.result
     if result is None:
         print(
-            "ElevenLabs speech audio unavailable: no result",
+            f"{provider} speech audio unavailable: no result",
             file=sys.stderr,
         )
         return {
             "status": "failed",
-            "provider": "elevenlabs",
-            "summary": "elevenlabs did not return a result.",
+            "provider": provider,
+            "summary": f"{provider} did not return a result.",
         }
 
     audio_bytes = result.data.get("audio_bytes")
@@ -683,7 +737,7 @@ def synthesize_speech_audio(
         mime_type = str(result.data.get("mime_type") or "audio/mpeg")
         audio_id = cache_speech_audio(speech_audio_cache, audio_bytes, mime_type)
         print(
-            "ElevenLabs speech audio ready: "
+            f"{provider} speech audio ready: "
             f"key={result.data.get('api_key_fingerprint', '')} "
             f"voice={result.data.get('voice_fingerprint', '')} "
             f"model={result.data.get('model_id', '')} "
@@ -692,7 +746,7 @@ def synthesize_speech_audio(
         )
         return {
             "status": "ready",
-            "provider": "elevenlabs",
+            "provider": provider,
             "url": f"/v1/audio/replies/{audio_id}",
             "mime_type": mime_type,
             "expires_in_seconds": SPEECH_AUDIO_TTL_SECONDS,
@@ -702,7 +756,7 @@ def synthesize_speech_audio(
     detail = str(result.data.get("detail") or "").strip()
     detail_suffix = f" detail={detail}" if detail else ""
     print(
-        f"ElevenLabs speech audio unavailable: {result.status.value} "
+        f"{provider} speech audio unavailable: {result.status.value} "
         f"({result.summary}) "
         f"key={result.data.get('api_key_fingerprint', '')} "
         f"voice={result.data.get('voice_fingerprint', '')}"
@@ -711,7 +765,7 @@ def synthesize_speech_audio(
     )
     return {
         "status": result.status.value,
-        "provider": "elevenlabs",
+        "provider": provider,
         "summary": result.summary,
     }
 

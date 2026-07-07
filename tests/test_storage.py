@@ -61,6 +61,7 @@ class StorageTests(unittest.TestCase):
                 "elevenlabs",
                 "files",
                 "github",
+                "local_tts",
                 "notes",
                 "weather",
                 "web_search",
