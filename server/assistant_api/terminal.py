@@ -84,6 +84,8 @@ def done_response() -> AssistantResponse:
 
 def print_response(response: AssistantResponse) -> None:
     print(f"\n[{response.face_state.value}] {response.caption}")
+    if response.current_project:
+        print(f"project> {response.current_project}")
     print(f"assistant> {response.speech}")
     if response.content:
         print()
@@ -185,17 +187,17 @@ def render_terminal(response: AssistantResponse) -> None:
     face = pixel_face_for(response.face_state)
     speech_lines = wrap_centered(response.speech, width, max_width=72)
     content_lines = format_content(response.content, width)
+    context_lines = terminal_context_lines(response, width)
 
     block = [
         *face,
         "",
         *speech_lines,
     ]
+    if context_lines:
+        block = [*context_lines, "", *block]
     if content_lines:
         block.extend(["", *content_lines])
-    if response.current_project:
-        project_line = center_text(f"inside {response.current_project}", width)
-        block.extend(["", dim(project_line)])
 
     top_padding = max(1, (height - len(block) - 4) // 2)
     sys.stdout.write("\n" * top_padding)
@@ -233,6 +235,12 @@ def input_prompt() -> str:
 
 def center_text(text: str, width: int) -> str:
     return text.center(width)
+
+
+def terminal_context_lines(response: AssistantResponse, width: int) -> list[str]:
+    if not response.current_project:
+        return []
+    return [dim(center_text(f"inside project: {response.current_project}", width))]
 
 
 def wrap_centered(text: str, width: int, *, max_width: int) -> list[str]:

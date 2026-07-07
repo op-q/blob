@@ -28,6 +28,7 @@ docs/validation/server-api-shakeout-002-YYYY-MM-DD.md
 Before testing:
 
 - Read `AGENTS.md`.
+- Read `docs/validation/ai-test-logging-manual.md`.
 - Load `blob-run-and-operate`.
 - Load `blob-debugging-playbook` if Blob gives stale, canned, fake, empty, or
   obviously wrong replies.
@@ -101,7 +102,11 @@ Record:
 Try:
 
 - `create project <name>: <description>`
+- `create a project called <name>`
 - `what project are we in?`
+- `enter it`
+- `enter <name>`
+- `enter project <name>`
 - `plan work for <name>`
 - `what's the plan?`
 - `list my projects`
@@ -109,7 +114,10 @@ Try:
 Record:
 
 - `current_project`
+- `response_source`
 - `content`
+- Whether `speech` claims a create/enter action that server state does not
+  confirm
 - Whether plan/current project survives restart
 - Whether project list includes enough state for mobile
 
@@ -159,6 +167,8 @@ Try:
 - `connect ChatGPT`
 - `is github connected yet?`
 - Connect fake keys only when testing storage/failure
+- `is my codex key live still?`
+- `ping my codex api for me`
 - Disconnect at least one connector
 
 Record:
@@ -166,6 +176,8 @@ Record:
 - Whether speech names user-facing service names
 - Whether fake keys are marked connected vs unverified
 - Whether live connector status matches capability speech
+- Whether key-health/ping language routes deterministically or truthfully
+  reports that no health check exists yet
 - Whether approvals are required for write-ish actions
 
 ### 7. Internal Tools

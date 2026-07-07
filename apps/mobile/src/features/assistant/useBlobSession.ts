@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Linking } from "react-native";
+import { AppState } from "react-native";
 
 import {
+  connectConnector,
   fetchWorkRun,
   sendAudioTurn,
   sendIdleNudge,
@@ -35,7 +36,7 @@ export type BlobSessionState = {
   pressBlob: () => Promise<void>;
   sendTextMessage: (text: string) => Promise<void>;
   sleepBlob: () => Promise<void>;
-  triggerConnect: () => void;
+  triggerConnect: (connector: string, key: string) => Promise<void>;
   wakeBlob: () => Promise<void>;
 };
 
@@ -50,7 +51,6 @@ export type BlobLastTurn = {
 };
 
 const BACKGROUND_SLEEP_MS = 15 * 60 * 1000;
-const DEFAULT_WEB_URL = "https://blob.lifbom.com";
 const MIC_ENABLED = process.env.EXPO_PUBLIC_BLOB_MIC !== "off";
 const DEFAULT_IDLE_NUDGE_MS = 45 * 1000;
 const MAX_IDLE_NUDGES = 2;
@@ -727,21 +727,31 @@ export function useBlobSession({
     sleep
   ]);
 
-  const triggerConnect = useCallback(() => {
-    if (prompt?.kind !== "connect") {
+  const triggerConnect = useCallback(async (connector: string, key: string) => {
+    if (!isSignedIn || !apiUrl) {
+      setPrompt({ kind: "offline", label: "set EXPO_PUBLIC_BLOB_API_URL" });
       return;
     }
 
-    const base = (process.env.EXPO_PUBLIC_BLOB_WEB_URL || DEFAULT_WEB_URL).replace(
-      /\/$/,
-      ""
-    );
-    // The key is entered on the web form and posted straight to the user's own
-    // server; it never passes through the app or blob.lifbom.com.
-    Linking.openURL(
-      `${base}/?connect=${encodeURIComponent(prompt.connector)}`
-    ).catch(() => undefined);
-  }, [prompt]);
+    clearIdleTimer();
+    applyFaceState("thinking");
+
+    const result = await connectConnector(apiUrl, accessToken, connector, key);
+    setPrompt(null);
+    applyResultPrompt(result);
+    showTurnResult(result, null);
+    speakTurnResult(result, () => resumeListening());
+  }, [
+    accessToken,
+    apiUrl,
+    applyFaceState,
+    applyResultPrompt,
+    clearIdleTimer,
+    isSignedIn,
+    resumeListening,
+    showTurnResult,
+    speakTurnResult
+  ]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {

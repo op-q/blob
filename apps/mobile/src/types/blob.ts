@@ -49,9 +49,8 @@ export function toBlobFaceState(value: unknown): BlobFaceState | null {
     : null;
 }
 
-// The only thing that ever appears on screen besides Blob's face: a single
-// button when Blob needs a connection, or a muted status pill when it can't
-// reach its server.
+// Temporary Blob-summoned prompt surface: a connector card when Blob needs a
+// connection, or a muted status pill when it can't reach its server.
 export type BlobPrompt =
   | { kind: "connect"; connector: string; label: string }
   | { kind: "offline"; label: string };

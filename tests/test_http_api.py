@@ -516,7 +516,7 @@ class HttpApiTests(unittest.TestCase):
             payload["speech"],
             (
                 "Connect your OpenAI account first. Tap connect and paste "
-                "the key in the web form; I do not take keys in chat. Or "
+                "the key in the connector prompt; I do not take keys in chat. Or "
                 "install faster-whisper on the server for local transcription."
             ),
         )

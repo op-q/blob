@@ -19,7 +19,22 @@ checks, an honest persisted log, zero never-touch violations, and a readable
 teammate summary. Sprint item 9 (`docs/checklist.md` Current Sprint) wants the
 foundation demo-visible by ~2026-07-09.
 
-**Status 2026-07-03:** spec written `[x]`; every implementation box `[ ]`.
+**Status 2026-07-06:** two implementations converged on dev. Committed
+(3222a57): conversational loop — `server/autopilot/backlog.py` (simple
+chooser, no sprint-first ranking, no never-touch classification),
+`loop.py` (state machine: start phrase -> task capsule + packet + activity
+row; does NOT execute), runtime wiring. Uncommitted from the Fable session:
+`executor.py` (guarded delegate dispatch: clean-tree/branch guards,
+guardrail check per changed path, checks-gate before commit, truthful
+revert, never pushes) + `summary.py` (away report from persisted rows) +
+real-git tests. The Fable session's stronger backlog/thread-loop/runtime
+variants live in `docs/saves/fable-autopilot-2026-07-06.patch` (base
+8ccddc8). REMAINING: unify — wire loop -> executor so a cycle actually
+delegates/validates/commits, port sprint-first ranking + protected
+classification into the landed backlog, reviewer pass, owner-scoping box.
+Machine fact: codex exec's bubblewrap sandbox cannot start here (user-ns
+restriction) — delegate via output-only packets or claude with an owner
+permission grant.
 Assets that already exist (build on, don't duplicate): task capsules
 (`task_capsules`/`task_run_entries` tables, `TaskRepository`, `/task`
 commands, `/task packet codex|claude`), `ConnectorExecutor` approval gates,

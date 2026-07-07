@@ -1,0 +1,7 @@
+# Time/date lane — shakeout-001 P1.3 retest.
+# Offline terminal must answer time/date deterministically from the server
+# clock, never with generic model filler.
+blob
+what time is it? ;; source=server speech~=:
+what day is it? ;; source=server
+what's the date today? ;; source=server

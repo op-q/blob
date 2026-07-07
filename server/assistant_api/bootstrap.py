@@ -76,42 +76,13 @@ def build_runtime_from_environment(user_id: str | None = None) -> AssistantRunti
         "autopilot_permission_user_id": repos[12],
         "user_repository": repos[13] if len(repos) > 13 else None,
     }
-    # Fall back to a stored codex_cloud key if no env-var reasoning provider.
-    # This lets users connect once and have the CLI work on every restart
-    # without setting OPENAI_API_KEY in their environment.
-    if reasoning_provider is None and repos[2] is not None and repos[3] is not None:
-        reasoning_provider = _reasoning_provider_from_stored_key(repos[2], repos[3])
-        if reasoning_provider is not None:
-            print(
-                "[blob] reasoning provider: stored codex_cloud OpenAI key",
-                file=sys.stderr,
-            )
+    # The user's stored codex_cloud key must never become Blob's reasoning
+    # brain: Codex is a delegated coding tool behind the connector boundary.
+    # Blob's brain comes only from OLLAMA_MODEL / OPENAI_API_KEY environment
+    # configuration, else the deterministic offline provider.
     if reasoning_provider is not None:
         kwargs["reasoning_provider"] = reasoning_provider
     return AssistantRuntime(**kwargs)
-
-
-def _reasoning_provider_from_stored_key(
-    connector_repo: "ConnectorRepository",
-    user_id: str,
-) -> "OpenAIResponsesProvider | None":
-    """Return an OpenAIResponsesProvider from the stored codex_cloud key, if any."""
-    try:
-        connection = connector_repo.get_connection(user_id, "codex_cloud")
-        if connection is None or not connection.credentials_encrypted:
-            return None
-        from server.auth.encryption import safe_decrypt_with_salt
-        creds = safe_decrypt_with_salt(
-            connection.credentials_encrypted,
-            connection.credential_salt,
-            connection.user_id,
-        )
-        key = creds.get("key", "").strip()
-        if not key:
-            return None
-        return OpenAIResponsesProvider(api_key=key)
-    except Exception:
-        return None
 
 
 def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str | None]:

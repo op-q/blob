@@ -154,6 +154,39 @@ export async function fetchWorkRun(
   return workRun;
 }
 
+export async function connectConnector(
+  apiUrl: string,
+  accessToken: string | null | undefined,
+  connector: string,
+  key: string
+): Promise<BlobTurnResult> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json"
+  };
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  const response = await fetch(
+    `${apiUrl}/v1/connectors/${encodeURIComponent(connector)}/connect`,
+    {
+      body: JSON.stringify({ key }),
+      headers,
+      method: "POST"
+    }
+  );
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+
+  if (!response.ok) {
+    const detail = stringOrNull(data.detail) ?? `Blob API returned ${response.status}.`;
+    throw new Error(detail);
+  }
+
+  return parseTurnResult(apiUrl, objectOrNull(data.response) ?? data, {
+    transcript: null
+  });
+}
+
 function parseTurnResult(
   apiUrl: string,
   data: Record<string, unknown>,

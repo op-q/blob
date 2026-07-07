@@ -23,6 +23,7 @@ values
     ('calendar', 'create_event', 'Create a new calendar event.', true),
     ('codex_cloud', 'ask_code', 'Ask Codex a coding question and get an immediate answer.', false),
     ('codex_cloud', 'submit_task', 'Submit a coding task to Codex for full implementation.', true),
+    ('codex_cloud', 'check_key', 'Check whether the stored OpenAI key is live (free API probe).', false),
     ('elevenlabs', 'synthesize_speech', 'Generate spoken audio from Blob speech text.', false),
     ('files', 'search', 'Search readable files.', false),
     ('files', 'summarize', 'Summarize a selected file.', false),

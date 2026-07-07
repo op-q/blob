@@ -182,8 +182,9 @@ Examples:
 Components should feel like things Blob is showing the user, not destinations
 the user navigated to.
 
-The connector prompt is the main button-bearing component. It should have one
-clear Connect action; normal information cards should not accumulate edit/action
+The connector prompt is the main button-bearing component. It should have a
+clear title, a short reason, key entry when the connector uses API-key auth, and
+one Connect action. Normal information cards should not accumulate edit/action
 buttons.
 
 Settings components may show current preferences, pending changes, or the

@@ -53,10 +53,29 @@ account, key, or approval and cannot be finished by an agent alone.
    - [ ] ElevenLabs voice needs credits **(owner)**; expo-speech fallback is
      the demo voice and no longer shows a false offline pill.
 6. [x] Projects surfaced in conversation: list, enter, plan, current state.
+   - [x] Give every project a single `Overview` note and include it in
+     project display, model prompt context, plan drafting, and Codex dispatch
+     context.
 7. [ ] GitHub + Codex demo path: repo context read, task delegated, PR-ready
-   work under approval **(owner: PAT + OpenAI key connect)**.
-8. [ ] Claude worker path documented as a task-packet handoff callable from
-   Blob (`/task packet claude` exists; make Blob offer it naturally).
+   work under approval **(owner: PAT + OpenAI key connect for the live run)**.
+   - [x] Route "use Codex for this task" from a current project to a
+     project-scoped task packet or real Codex dispatch (project name,
+     description, plan, and current task travel with the dispatch;
+     integration-tested in `tests/test_codex_github_flow.py`).
+   - [x] Keep Codex user-facing speech on "Codex", not internal
+     `codex_cloud` (policy-gate denials are Blob-voiced too).
+   - [x] Accept a real Codex result/diff into Blob state so GitHub can open a
+     PR from it (`last_codex_answer` + `extract_proposed_files`; capture is
+     announced truthfully; still in-memory only — persistence is open).
+   - [x] Route "open a PR" through GitHub only when a real proposed diff is on
+     hand and approval is satisfied (success/failure honesty both tested).
+   - [ ] Document and demo the no-local-computer path: Codex web/cloud can
+     edit a connected GitHub repo in a hosted container and open a PR
+     **(owner)**.
+8. [x] Claude worker path documented as a task-packet handoff callable from
+   Blob (`/task packet claude` exists; Blob offers it naturally).
+   - [x] Route "ask Claude/review with Claude" to the real Claude task packet
+     in `content` plus a truthful manual-handoff line (no fake Claude calls).
 9. Autopilot foundation:
    - [x] Persistent activity log (task, reason, files, checks, review,
      commit, next).
@@ -66,19 +85,40 @@ account, key, or approval and cannot be finished by an agent alone.
      feasible.
 10. [ ] Mobile polish pass: face presence (Rive if ready, blank reserve if
     not), content rendering, one-screen feel.
-11. API trust repair from `docs/validation/server-api-shakeout-001-2026-07-04.md`:
-   - [ ] Keep user-connected Codex keys from becoming Blob's reasoning brain.
+11. API trust repair from `docs/validation/server-api-shakeout-001-2026-07-04.md`
+   (terminal retest evidence: `docs/validation/terminal-chat-shakeout-002-2026-07-07.md`):
+   - [x] Keep user-connected Codex keys from becoming Blob's reasoning brain
+     (bootstrap stored-key fallback removed).
    - [ ] Stop auto-backgrounding slash commands unless explicitly requested.
    - [ ] Mark background work failed when the final response or connector
      result failed.
-   - [ ] Replace hardcoded capability speech with live connector-derived
-     status.
-   - [ ] Add deterministic server-owned date/time replies.
+   - [x] Replace hardcoded capability speech with live connector-derived
+     status (`respond_with_live_capabilities`).
+   - [x] Add deterministic server-owned date/time replies
+     (`respond_to_time_question`).
+   - [x] Expand server-owned project intent routing for common phrases like
+     "create a project called X", "enter it", and "enter X"; never let the
+     model claim project create/enter success without server state.
+   - [x] Strip "called/named" from explicit project-create commands
+     (`create project called X`) and route natural note-list requests
+     (`list notes`, `show my notes`) to the notes connector instead of the
+     model.
+   - [x] Add deterministic Codex/key-health handling for "is my Codex key
+     live?" and "ping my Codex API" (real free probe via the new
+     `codex_cloud.check_key` action, truthful when unconnected).
+   - [x] Route "what connectors do I have?" to real connector catalog/status
+     instead of the model.
+   - [x] Route natural current-task questions to task state.
    - [ ] Make `/v1/audio/message` return clean Blob-shaped errors when upload
      parsing is unavailable or malformed.
+   - [x] Let capability/status/tool questions interrupt the pending-name flow.
    - [ ] Keep autopilot from silently replacing the user's active task.
-   - [ ] Move memory/notes/task result rows out of `speech` and into
-     `content`.
+   - [x] Move memory/notes/task result rows out of `speech` and into
+     `content` (also fixed repeat-dedup dropping contract fields).
+   - [x] Add an AI manual-test logging checklist so future validation records
+     response source, state fields, persisted state, and exact evidence.
+   - [x] Scripted terminal regression runner + probe lanes
+     (`scripts/terminal_shakeout.py`, `docs/validation/probes/`).
 
 ## Milestone 1: Baseline Stabilization
 
@@ -134,6 +174,8 @@ that proves connector execution without external auth.
 - [x] Keep memory retrieval small by injecting only relevant memory lines.
 - [x] Add manual memory commands: `remember`, `memory`, `memory search`, and `forget memory`.
 - [x] Add first auto-captured memories for repeated wording, project-framing preference, live news, and Ollama cloud.
+- [x] Add one global user profile memory slot and ground model turns in it;
+  `remember profile: ...` updates the profile instead of creating duplicates.
 - [x] Add a real `notes` connector with create, search, list, append, and update actions.
 - [x] Back runtime notes with memory notes so they can flow through the same durable path.
 - [x] Add tests for durable memory, memory correction, and Notes connector actions.
@@ -388,8 +430,8 @@ Auth and secrets:
   to every stored secret).
 - [ ] Add scoped grants per connector (read-only vs write scopes recorded and
   enforced).
-- [ ] Keep every key/grant entry in safe UI surfaces (web connect form),
-  never chat.
+- [ ] Keep every key/grant entry in safe UI surfaces (mobile connector prompt
+  first), never chat.
 
 Safety rails (required before wide execution):
 
@@ -407,6 +449,9 @@ Scope:
   `[project:X]` context selection.
 - [ ] Add per-project connector autonomy levels (safe by default, tunable by
   talking to Blob).
+- [ ] Add user/context-based connector relevance ranking so a huge catalog stays
+  quiet until current project, task, memory, or repeated choices point to a
+  likely service.
 
 Self-building pipeline (see roadmap Phase 7):
 

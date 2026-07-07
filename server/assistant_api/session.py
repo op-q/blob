@@ -362,8 +362,9 @@ class AssistantSession:
     def _remember(self, response: AssistantResponse) -> AssistantResponse:
         voiced_response = self._voice(response)
         response_with_identity = self._with_identity(voiced_response)
-        self.face_state = response_with_identity.face_state
-        return response_with_identity
+        response_with_project = self._with_current_project(response_with_identity)
+        self.face_state = response_with_project.face_state
+        return response_with_project
 
     def _voice(self, response: AssistantResponse) -> AssistantResponse:
         if self.voice_profile is None:
@@ -380,6 +381,25 @@ class AssistantSession:
             user_id=self.identity.user_id,
             session_id=self.identity.session_id,
         )
+
+    def _with_current_project(self, response: AssistantResponse) -> AssistantResponse:
+        if response.current_project is not None or self.runtime is None:
+            return response
+
+        current_project = getattr(self.runtime, "current_project", None)
+        if not callable(current_project):
+            return response
+
+        try:
+            project = current_project()
+        except Exception:
+            return response
+
+        project_name = getattr(project, "name", None)
+        if not project_name:
+            return response
+
+        return replace(response, current_project=str(project_name))
 
 
 def parse_terminal_message(raw_input: str) -> TerminalMessage:

@@ -85,6 +85,8 @@ docs/
 External service and connector reference docs. New real connectors must follow
 `rules/SERVICE_DOCS.md` and add a doc here before being enabled.
 
+- `codex.md` — Codex web/cloud, local CLI/app boundaries, GitHub PR path, and
+  Blob connector status.
 - `elevenlabs.md` — ElevenLabs text-to-speech configuration, boundaries, and failure modes.
 - `github.md` — GitHub scopes, read/write actions, and approval rules for the doer loop.
 - `google-calendar.md` — Calendar scopes, actions, approvals, failure modes.
@@ -106,6 +108,16 @@ Exploratory test reports and repeatable test recipes.
   work.
 - `server-api-shakeout-template.md` — repeatable checklist and invocation
   prompt for future numbered API shakeouts.
+- `ai-test-logging-manual.md` — required evidence checklist for AI-run manual
+  tests, chat-log triage, and validation reports.
+- `terminal-chat-shakeout-001-2026-07-06.md` — 10 terminal conversation
+  shakeout covering projects, Codex/GitHub/Claude workflow readiness, memory,
+  notes, connectors, weather, and capability/status routing.
+- `terminal-chat-shakeout-002-2026-07-07.md` — retest report for the
+  trust-repair campaign: per-finding evidence, offline and live-provider
+  passes, and the re-run recipe.
+- `probes/` — assertable probe lanes for `scripts/terminal_shakeout.py`
+  (one file per conversation; expectations ride on each line).
 
 ## Dev (`dev/`)
 

@@ -59,9 +59,8 @@ Missing from `.env.example` but read by code — the drift list:
 `BLOB_DEV`, `ASSISTANT_CHAT_LOG` (default on) + `ASSISTANT_CHAT_LOG_DIR`,
 `ASSISTANT_TERMINAL_IDLE_NUDGE_SECONDS` (default 45),
 `GOOGLE_CALENDAR_ACCESS_TOKEN` (experimental — checklist wants it replaced),
-`EXPO_PUBLIC_BLOB_WEB_URL` (mobile connect deep-link; default blob.lifbom.com,
-`useBlobSession.ts`), `VITE_BLOB_RIVE_URL` + `BLOB_API_URL` +
-`BLOB_DESKTOP_DEV_SERVER_URL` (desktop). `SUPABASE_SERVICE_ROLE_KEY` is in
+`VITE_BLOB_RIVE_URL` + `BLOB_API_URL` + `BLOB_DESKTOP_DEV_SERVER_URL`
+(desktop). `SUPABASE_SERVICE_ROLE_KEY` is in
 `.env.example` but its only reader is the web app's account-delete API route
 (`apps/web/src/app/api/account/delete/route.ts`) — no Python server read
 found; treat as web-server-only.

@@ -1,0 +1,6 @@
+# Task-status lane — shakeout-001 P1.2 retest.
+# Natural current-task questions must read the task repository.
+blob
+/task start ship the demo ;; source=server
+what is my current task? ;; source=server content~=ship
+what am i working on right now? ;; source=server content~=ship

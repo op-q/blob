@@ -1,0 +1,13 @@
+# Projects lane — shakeout-001 P0.1 retest (ai-test-logging-manual.md).
+# Natural create/enter phrases must route server-side or truthfully refuse;
+# the model must never imply project state changes.
+blob
+what projects do i have ;; source=server
+create a project called code ;; source=server project=code
+enter it ;; source=server project=code
+what project are we in? ;; source=server project=code
+create project demo ;; source=server project=demo
+enter code ;; source=server project=code
+enter project demo ;; source=server project=demo
+enter project nope ;; source=server speech~=nope
+enter zzz ;; source=server speech~=zzz

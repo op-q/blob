@@ -1,0 +1,5 @@
+# GitHub PR lane — shakeout-001 P0.2 retest (no Codex result on hand).
+# PR asks must never fake success; with no proposed diff the reply is a
+# truthful nudge.
+blob
+open a pull request for this ;; source=server

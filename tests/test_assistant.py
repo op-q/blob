@@ -9,6 +9,7 @@ from server.assistant_api.session import (
     FaceState,
     parse_terminal_message,
 )
+from server.assistant_api.terminal import terminal_context_lines
 
 
 class AssistantSessionTests(unittest.TestCase):
@@ -69,6 +70,27 @@ class AssistantSessionTests(unittest.TestCase):
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertIn("waking", response.speech)
+
+    def test_session_owned_replies_include_current_project(self) -> None:
+        session = AssistantSession(runtime=FakeRuntime(current_project_name="ponchii"))
+        session.respond(parse_terminal_message("blob"))
+
+        response = session.respond(parse_terminal_message("/status"))
+
+        self.assertEqual(response.current_project, "ponchii")
+
+    def test_terminal_context_line_shows_current_project(self) -> None:
+        response = AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Project",
+            speech="Inside.",
+            current_project="ponchii",
+        )
+
+        lines = terminal_context_lines(response, width=40)
+
+        self.assertEqual(len(lines), 1)
+        self.assertIn("inside project: ponchii", lines[0])
 
     def test_mode_reports_offline_runtime_provider(self) -> None:
         from server.assistant_api.runtime import AssistantRuntime
@@ -247,13 +269,29 @@ class AssistantSessionTests(unittest.TestCase):
         self.assertIn("failed", response.speech)
 
 
+class FakeProject:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
 class FakeRuntime:
+    def __init__(self, current_project_name: str | None = None) -> None:
+        self.current_project_name = current_project_name
+
     def respond(self, message):  # type: ignore[no-untyped-def]
         return AssistantResponse(
             face_state=FaceState.SPEAKING,
             caption="Runtime",
             speech="Runtime response.",
         )
+
+    def brain_label(self) -> str:
+        return "fake"
+
+    def current_project(self):  # type: ignore[no-untyped-def]
+        if self.current_project_name is None:
+            return None
+        return FakeProject(self.current_project_name)
 
 
 class FakeAuthService:

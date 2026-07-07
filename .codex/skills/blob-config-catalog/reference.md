@@ -1,4 +1,4 @@
-# Full configuration table (verified 2026-07-03)
+# Full configuration table (verified 2026-07-07)
 
 Anchors are approximate where the file churns; regenerate with the Provenance
 greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
@@ -45,6 +45,14 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | BLOB_ENCRYPTION_KEY | "" (loud failure if needed) | server/auth/encryption.py:38 | Fernet master key for connector credentials (PBKDF2 + per-credential salt) | production | yes |
 | BLOB_DEV | "" | runtime.py (~:4031) | In-reply brain-failure surfacing | dev | **no** |
 
+## Server — autopilot
+
+| Var | Default | Read at | Purpose | Class | Example? |
+|---|---|---|---|---|---|
+| BLOB_AUTOPILOT_OWNER_USER_ID | "" (`ASSISTANT_OPERATOR_USER_ID` fallback) | runtime.py:5447 | User id allowed to grant/revoke standing autopilot permissions | experimental | yes |
+| BLOB_AUTOPILOT_CODEX_CMD | `codex exec --sandbox workspace-write` | server/autopilot/executor.py:86 | Delegate command for guarded autopilot execution | experimental | yes |
+| BLOB_AUTOPILOT_CHECK_CMD | repo `.venv/bin/python -m unittest discover -s tests`, else `python3 -m unittest discover -s tests` | server/autopilot/executor.py:93 | Validation command that must pass before autopilot commits | experimental | yes |
+
 ## Server — connectors / auth / hosted
 
 | Var | Default | Read at | Purpose | Class | Example? |
@@ -76,7 +84,6 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | Var | Default | Read at | Purpose | Example? |
 |---|---|---|---|---|
 | EXPO_PUBLIC_BLOB_API_URL | http://127.0.0.1:8000 | useBlobLiveSession.ts:34 | Server URL; eas.json preview/production bake https://api.ponchii.com | yes |
-| EXPO_PUBLIC_BLOB_WEB_URL | https://blob.lifbom.com (code default) | useBlobSession.ts | Connect deep-link target | **no** |
 | EXPO_PUBLIC_BLOB_IDLE_NUDGE_MS | 45000 (min 10000) | useBlobSession.ts | Idle nudge timing (0/absent-safe) | yes |
 | EXPO_PUBLIC_BLOB_FACE_RENDERER | rive | BlobFaceSurface/metro.config.js | `none` swaps in a Rive shim | yes |
 | EXPO_PUBLIC_BLOB_RIVE_URL / _ARTBOARD / _STATE_MACHINE | "" / Blob / BlobFace | BlobRiveFace.tsx | Rive asset + contract | yes |

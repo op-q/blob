@@ -22,6 +22,7 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("Ask at most one question", PERSONALITY_PROMPT)
         self.assertIn("do not interview the user", PERSONALITY_PROMPT)
         self.assertIn("Blob should not be just a wrapper", PERSONALITY_PROMPT)
+        self.assertIn("Get to know the user's work", PERSONALITY_PROMPT)
 
     def test_personality_prompt_keeps_blob_canonical(self) -> None:
         self.assertIn("one recognizable core personality", PERSONALITY_PROMPT)
@@ -60,6 +61,8 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("Never claim you searched", RESPONSE_STYLE_PROMPT)
         self.assertIn("connector is missing", RESPONSE_STYLE_PROMPT)
         self.assertIn("cannot interact with external tools", RESPONSE_STYLE_PROMPT)
+        self.assertIn("do not name specific services", RESPONSE_STYLE_PROMPT)
+        self.assertIn("Suggest a service only after that context points to one", RESPONSE_STYLE_PROMPT)
         self.assertIn("hoarding machine-gremlin", RESPONSE_STYLE_PROMPT)
         self.assertIn("the answer cannot", RESPONSE_STYLE_PROMPT)
         self.assertIn("lead with the exact state first", RESPONSE_STYLE_PROMPT)
