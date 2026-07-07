@@ -31,6 +31,7 @@ class LiveServerEvent:
 class LiveConversationSession:
     id: str
     assistant_session: AssistantSession
+    user_id: str | None = None
     turn_manager: TurnManager = field(default_factory=TurnManager)
 
     @property
@@ -397,7 +398,13 @@ class LiveSessionManager:
     sessions: dict[str, LiveConversationSession] = field(default_factory=dict)
     touched_at: dict[str, float] = field(default_factory=dict)
 
-    def create(self, session_id: str | None = None) -> LiveConversationSession:
+    def create(
+        self,
+        session_id: str | None = None,
+        *,
+        runtime_factory: Callable[[], AssistantRuntime] | None = None,
+        user_id: str | None = None,
+    ) -> LiveConversationSession:
         self.prune_expired()
         live_session_id = session_id or str(uuid4())
         if live_session_id in self.sessions:
@@ -412,9 +419,10 @@ class LiveSessionManager:
             id=live_session_id,
             assistant_session=AssistantSession(
                 auth_service=auth_service,
-                runtime=self.runtime_factory(),
+                runtime=(runtime_factory or self.runtime_factory)(),
                 voice_profile=self.voice_profile,
             ),
+            user_id=user_id,
         )
         self.sessions[live_session_id] = session
         self.touched_at[live_session_id] = self.clock()

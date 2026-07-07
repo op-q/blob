@@ -20,6 +20,8 @@ Use it like this:
 - Add new checkpoints under the milestone they unlock.
 - Move work forward only when it fits the product thesis.
 - Keep docs, tests, and server-owned contracts in sync with behavior changes.
+- Full AI-created plans live in `docs/plans/`; keep this checklist as the
+  tactical mirror, not the only copy of a detailed plan.
 
 ## Current Sprint: Next-Week MVP Demo (target ~2026-07-09)
 
@@ -29,33 +31,132 @@ alive conversation that plans, delegates, and reports. Spec:
 account, key, or approval and cannot be finished by an agent alone.
 
 1. Hosted API:
-   - [ ] Fly.io deploy scaffolding: Dockerfile, fly.toml, PORT/host
-     handling, prod CORS.
+   - [x] Fly.io deploy scaffolding: Dockerfile, fly.toml, PORT/host
+     handling, prod CORS (boot-verified `/health` under container env).
    - [ ] Deploy to Fly.io **(owner: `fly auth` + app create + secrets)**.
    - [ ] Route `https://api.ponchii.com` **(owner: DNS + cert)**.
 2. Real Android build:
-   - [ ] EAS production build profile pointed at
-     `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com` **(owner: EAS
-     account/build)**.
+   - [x] EAS `preview` (sideloadable APK) and `production` (Play AAB)
+     profiles pinned to `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com`.
+   - [ ] Run the builds **(owner: EAS account/build)**.
    - [ ] Fix all build blockers.
 3. [ ] Supabase auth/session working in the real app against the hosted API.
-4. [ ] Text turn reliable against the hosted API.
-5. [ ] Voice in/out against the hosted API (ElevenLabs needs credits
-   **(owner)**; expo-speech fallback must stay solid).
-6. [ ] Projects surfaced in conversation: list, enter, plan, current state.
+4. Text turn reliable:
+   - [x] Per-user runtime cache for the HTTP API so conversation history,
+     current project, and pending flows survive across requests (they were
+     rebuilt per request before — mobile Blob had no memory at all).
+   - [ ] Validate against the hosted API once deployed **(owner)**.
+5. Voice in/out (hosted-API validation still open):
+   - [x] Mobile mic re-enabled (`EXPO_PUBLIC_BLOB_MIC=off` kill-switch) with
+     the recorder audio-mode reset so the mic reopens after generated audio.
+   - [x] Local keyless STT fallback: `server.reasoning.local_stt`
+     (faster-whisper, `local-stt` extra) behind connected-key/env OpenAI
+     Whisper, live-verified on wav and mobile m4a audio.
+   - [ ] ElevenLabs voice needs credits **(owner)**; expo-speech fallback is
+     the demo voice and no longer shows a false offline pill.
+6. [x] Projects surfaced in conversation: list, enter, plan, current state.
+   - [x] Give every project a single `Overview` note and include it in
+     project display, model prompt context, plan drafting, and Codex dispatch
+     context.
 7. [ ] GitHub + Codex demo path: repo context read, task delegated, PR-ready
-   work under approval **(owner: PAT + OpenAI key connect)**.
-8. [ ] Claude worker path documented as a task-packet handoff callable from
-   Blob (`/task packet claude` exists; make Blob offer it naturally).
+   work under approval **(owner: PAT + OpenAI key connect for the live run)**.
+   - [x] Route "use Codex for this task" from a current project to a
+     project-scoped task packet or real Codex dispatch (project name,
+     description, plan, and current task travel with the dispatch;
+     integration-tested in `tests/test_codex_github_flow.py`).
+   - [x] Keep Codex user-facing speech on "Codex", not internal
+     `codex_cloud` (policy-gate denials are Blob-voiced too).
+   - [x] Accept a real Codex result/diff into Blob state so GitHub can open a
+     PR from it (`last_codex_answer` + `extract_proposed_files`; capture is
+     announced truthfully; still in-memory only — persistence is open).
+   - [x] Route "open a PR" through GitHub only when a real proposed diff is on
+     hand and approval is satisfied (success/failure honesty both tested).
+   - [ ] Document and demo the no-local-computer path: Codex web/cloud can
+     edit a connected GitHub repo in a hosted container and open a PR
+     **(owner)**.
+8. [x] Claude worker path documented as a task-packet handoff callable from
+   Blob (`/task packet claude` exists; Blob offers it naturally).
+   - [x] Route "ask Claude/review with Claude" to the real Claude task packet
+     in `content` plus a truthful manual-handoff line (no fake Claude calls).
 9. Autopilot foundation:
-   - [ ] Persistent activity log (task, reason, files, checks, review,
+   - [x] Persistent activity log (task, reason, files, checks, review,
      commit, next).
-   - [ ] Task chooser + delegation packet from the backlog docs.
-   - [ ] "Keep improving yourself while I'm away" starts a supervised loop
+   - [x] Task chooser + delegation packet from the backlog docs.
+   - [x] "Keep improving yourself while I'm away" starts a supervised loop
      demo; never-touch list at minimum strongly documented, enforced where
      feasible.
 10. [ ] Mobile polish pass: face presence (Rive if ready, blank reserve if
     not), content rendering, one-screen feel.
+    - [x] Server-informed connector card: `/v1/connectors` rows carry
+      server-owned `label`, corrected `auth_type` (codex_cloud/github/
+      web_search are api_key, calendar oauth), and `key_url` for api_key
+      connectors; mobile `ConnectPrompt` renders the key field only for
+      api_key auth, truthful "not self-serve yet" copy otherwise, plus a
+      "where to get the key" link.
+    - [x] Mobile MCP input card: bare "connect mcp"/"add an MCP server"
+      summons a structured card (`needs_connect="mcp"`); it posts to the new
+      `POST /v1/connectors/mcp/admit` route, which runs the same
+      evaluate/persist admission as `connect mcp ...` text commands.
+      Admission only — execution stays policy-gated with per-call approvals.
+    - [x] Content rendering parity: mobile renders server-formatted `content`
+      as a monospaced, horizontally scrollable pre-formatted block (client
+      never reformats); voice turns show the STT transcript as the user
+      line. Removed the orphaned `AssistantSurface`/`ComposerBar` legacy
+      component cluster so the turn panel is the one rendering path.
+    - [x] Self-hosted TTS adapter code path: `local_tts` internal connector
+      (Piper), `BLOB_TTS_PROVIDER` provider selection, optional `local-tts`
+      extra, service doc, and tests. Live Piper/phone playback still needs
+      owner/device validation.
+    - [ ] Physical-phone LAN rehearsal: keyless local STT, TTS fallback/local
+      TTS if configured, repeated mic reopen, and app-background mic close.
+    - [ ] Rive/static mascot policy: keep Rive canonical, blank fallback by
+      default, and only allow an approved static mascot asset behind an
+      explicit opt-in flag.
+    - [ ] Remove the old web `?connect=` connector setup flow after mobile
+      connector parity is proven; keep web account/status/disconnect-all.
+11. API trust repair from `docs/validation/server-api-shakeout-001-2026-07-04.md`
+   (terminal retest evidence: `docs/validation/terminal-chat-shakeout-002-2026-07-07.md`):
+   - [x] Keep user-connected Codex keys from becoming Blob's reasoning brain
+     (bootstrap stored-key fallback removed).
+   - [ ] Stop auto-backgrounding slash commands unless explicitly requested.
+   - [x] Mark background work failed when the final response or connector
+     result failed (error-face or needs_connect final responses now finish
+     as `failed` with a truthful error, never `succeeded`).
+   - [x] Replace hardcoded capability speech with live connector-derived
+     status (`respond_with_live_capabilities`).
+   - [x] Add deterministic server-owned date/time replies
+     (`respond_to_time_question`).
+   - [x] Expand server-owned project intent routing for common phrases like
+     "create a project called X", "enter it", and "enter X"; never let the
+     model claim project create/enter success without server state.
+   - [x] Strip "called/named" from explicit project-create commands
+     (`create project called X`) and route natural note-list requests
+     (`list notes`, `show my notes`) to the notes connector instead of the
+     model.
+   - [x] Add deterministic Codex/key-health handling for "is my Codex key
+     live?" and "ping my Codex API" (real free probe via the new
+     `codex_cloud.check_key` action, truthful when unconnected).
+   - [x] Route "what connectors do I have?" to real connector catalog/status
+     instead of the model.
+   - [x] Route natural current-task questions to task state.
+   - [x] Make `/v1/audio/message` return clean Blob-shaped errors when upload
+     parsing is unavailable or malformed (form-parse failures and missing
+     audio fields return error/face/speech payloads, not bare 4xx/500).
+   - [x] Let capability/status/tool questions interrupt the pending-name flow.
+   - [ ] Keep autopilot from silently replacing the user's active task.
+   - [x] Move memory/notes/task result rows out of `speech` and into
+     `content` (also fixed repeat-dedup dropping contract fields).
+   - [x] Add an AI manual-test logging checklist so future validation records
+     response source, state fields, persisted state, and exact evidence.
+   - [x] Scripted terminal regression runner + probe lanes
+     (`scripts/terminal_shakeout.py`, `docs/validation/probes/`).
+12. Docs organization:
+   - [x] Create `docs/plans/` for full AI-created plans and move the recovered
+     mobile-first MVP plan there.
+   - [x] Create `docs/users/maintainer/memory.md` for durable owner/developer
+     workflow memory.
+   - [ ] Split this checklist into smaller milestone files per
+     `docs/plans/docs-organization-plan-2026-07-07.md`.
 
 ## Milestone 1: Baseline Stabilization
 
@@ -111,6 +212,8 @@ that proves connector execution without external auth.
 - [x] Keep memory retrieval small by injecting only relevant memory lines.
 - [x] Add manual memory commands: `remember`, `memory`, `memory search`, and `forget memory`.
 - [x] Add first auto-captured memories for repeated wording, project-framing preference, live news, and Ollama cloud.
+- [x] Add one global user profile memory slot and ground model turns in it;
+  `remember profile: ...` updates the profile instead of creating duplicates.
 - [x] Add a real `notes` connector with create, search, list, append, and update actions.
 - [x] Back runtime notes with memory notes so they can flow through the same durable path.
 - [x] Add tests for durable memory, memory correction, and Notes connector actions.
@@ -324,7 +427,8 @@ CI -> staging -> manual prod, with Blob keeping its own local brain.
 - [x] Ask and store the user's name on first meeting; remember it durably and
   ground the model with it afterward.
 - [ ] Roll the speech/content split through notes, calendar, and memory results.
-- [ ] Render server-owned `content` in mobile, desktop, and web, not just terminal.
+- [ ] Render server-owned `content` in mobile, desktop, and web, not just
+  terminal (mobile done 2026-07-07; desktop and web still open).
 - [ ] Add project-scoped vs global connectors with `[global]` / `[project:X]`
   context selection.
 - [x] Add a GitHub connector that turns a Blob/Codex diff into a branch and PR
@@ -365,8 +469,8 @@ Auth and secrets:
   to every stored secret).
 - [ ] Add scoped grants per connector (read-only vs write scopes recorded and
   enforced).
-- [ ] Keep every key/grant entry in safe UI surfaces (web connect form),
-  never chat.
+- [ ] Keep every key/grant entry in safe UI surfaces (mobile connector prompt
+  first), never chat.
 
 Safety rails (required before wide execution):
 
@@ -384,6 +488,9 @@ Scope:
   `[project:X]` context selection.
 - [ ] Add per-project connector autonomy levels (safe by default, tunable by
   talking to Blob).
+- [ ] Add user/context-based connector relevance ranking so a huge catalog stays
+  quiet until current project, task, memory, or repeated choices point to a
+  likely service.
 
 Self-building pipeline (see roadmap Phase 7):
 
@@ -429,6 +536,16 @@ Multi-step work:
 - [ ] Add proactive follow-ups when watched work changes state ("your PR went
   green").
 - [ ] Add budget and rate limits per routine.
+- [ ] Add per-connector token-budget records (window kind, `reset_at`
+  estimate, learned-from) fed by real signals only: 429s, rate-limit
+  headers, user-stated plans (`docs/product/token-aware-delegation.md`).
+- [ ] Add the reset-aware dispatcher: banked work orders × available service
+  budget → existing delegation paths, one activity row per dispatch, no
+  speculative token spending.
+- [ ] Add delegation adapters for owner-machine coding workers (`codex exec`,
+  Claude CLI) behind the same executor guardrails as connectors.
+- [ ] Prove the loop: bank two coding tasks in the evening, Blob spends the
+  overnight Codex reset, truthful morning summary from the activity log.
 
 Trust surface:
 
@@ -477,20 +594,20 @@ Spec and rails:
 
 - [x] Write `docs/product/autopilot.md`: loop, ownership model, hard
   never-touch list, standing permissions, branch rules.
-- [ ] Enforce the never-touch list in code, not just prompts: protected
+- [x] Enforce the never-touch list in code, not just prompts: protected
   paths (`.env*`, `AGENTS.md`, secrets, migrations, deploy/billing/auth
   config) rejected by the autopilot executor before any agent write.
-- [ ] Add a standing-permission registry (server-owned, per owner): push,
+- [x] Add a standing-permission registry (server-owned, per owner): push,
   draft PRs, and future grants stored and checked, never assumed.
 - [ ] Owner-scoping: every autopilot action runs as the owner and only
   touches explicitly connected repos/workspaces.
 
 The loop:
 
-- [ ] Durable backlog: Blob derives and prioritizes candidate tasks from
+- [x] Durable backlog: Blob derives and prioritizes candidate tasks from
   the checklist, roadmap, saves, product docs, user requests, bug reports,
   and its own observations.
-- [ ] Task chooser that records the task and the reason it was chosen.
+- [x] Task chooser that records the task and the reason it was chosen.
 - [ ] Delegation adapter: hand a bounded task packet to a Claude/Codex-style
   coding agent and collect the diff/result (grow from `/task packet`).
 - [ ] Validation gate: unittest, typecheck, build, and repo checks must pass
@@ -499,12 +616,12 @@ The loop:
   low-risk findings fixed automatically, higher-risk ones queued for the
   owner.
 - [ ] Commit step: clear messages, `dev`-only guard, never force/rewrite.
-- [ ] Activity log records per task: task, reason, files changed, checks
+- [x] Activity log records per task: task, reason, files changed, checks
   run, review result, commit hash, push/PR link, next planned task —
   persisted, not in-memory.
-- [ ] "What happened while I was away" conversation summary generated from
+- [x] "What happened while I was away" conversation summary generated from
   the activity log.
-- [ ] Start/stop by conversation: "keep improving yourself" begins the loop,
+- [x] Start/stop by conversation: "keep improving yourself" begins the loop,
   "stop"/"pause" halts it immediately; blocked states report what they are
   waiting on.
 

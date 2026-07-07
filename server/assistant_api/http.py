@@ -19,6 +19,8 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - exercised only without FastAPI
     Request = Any  # type: ignore[assignment, misc]
 
+from server.connectors.policy import mcp_candidate_from_fields, split_csv_field
+
 from .app import ApiApplication, create_app
 from .background_work import WorkRun, WorkRunEvent
 from .chat_logs import ChatSessionLogger
@@ -44,9 +46,6 @@ BACKGROUND_WORK_MARKERS = (
     "review ",
     "write code",
     "write a script",
-    "create project ",
-    "enter project ",
-    "open project ",
     "build ",
     "set up ",
     "setup ",
@@ -66,6 +65,12 @@ class SpeechAudioCacheEntry:
     created_at: float
 
 
+@dataclass(frozen=True)
+class CallerContext:
+    user_id: str | None
+    email: str | None = None
+
+
 def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     try:
         from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
@@ -76,8 +81,11 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
 
     if application is None:
         from .bootstrap import build_runtime_from_environment
+        from .runtime_cache import cached_runtime_provider
 
-        application = create_app(runtime_factory=build_runtime_from_environment)
+        application = create_app(
+            runtime_for_user=cached_runtime_provider(build_runtime_from_environment)
+        )
 
     fastapi_app = FastAPI(title="Blob Assistant API")
     fastapi_app.state.blob_application = application
@@ -101,36 +109,48 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.post("/v1/sessions")
-    def create_live_session() -> dict[str, object]:
-        session = application.live_sessions.create()
+    def create_live_session(request: Request) -> dict[str, object]:
+        caller = _caller_from_request_if_configured(request)
+        runtime_factory = (
+            lambda: application.runtime_for_user(caller.user_id)
+            if caller.user_id is not None
+            else application.runtime
+        )
+        session = application.live_sessions.create(
+            runtime_factory=runtime_factory,
+            user_id=caller.user_id,
+        )
         return {
             "session_id": session.id,
             "events": events_to_dicts(session.opening_events()),
         }
 
     @fastapi_app.get("/v1/connectors")
-    def list_connectors() -> dict[str, object]:
+    def list_connectors(request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
         return {
-            "connectors": application.runtime.connector_statuses(),
+            "connectors": runtime.connector_statuses(),
         }
 
     @fastapi_app.get("/v1/components")
-    def list_components() -> dict[str, object]:
+    def list_components(request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
         return {
             "components": [
                 component_to_dict(component)
-                for component in application.runtime.component_definitions()
+                for component in runtime.component_definitions()
             ],
         }
 
     @fastapi_app.get("/v1/task")
-    def get_current_task() -> dict[str, object]:
-        task = application.runtime.current_task()
-        component = application.runtime.current_task_component()
+    def get_current_task(request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
+        task = runtime.current_task()
+        component = runtime.current_task_component()
         return {
             "task": task_to_dict(
                 task,
-                application.runtime.current_task_run_entries(),
+                runtime.current_task_run_entries(),
             ),
             "component": component_to_dict(component) if component is not None else None,
         }
@@ -139,19 +159,19 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     async def connect_connector(connector_name: str, request: Request) -> dict[str, object]:
         from fastapi import HTTPException
 
-        _require_auth_if_configured(request)
+        runtime = _runtime_for_request(application, request)
 
         try:
             body = await request.json()
         except Exception:
             body = {}
         raw_key = str((body or {}).get("key") or "").strip() or None
-        response = application.runtime.respond_to_connector_connection_change(
+        response = runtime.respond_to_connector_connection_change(
             connector_name,
             status="connected",
             raw_credential=raw_key,
         )
-        final_status = application.runtime.connector_status_for(connector_name)
+        final_status = runtime.connector_status_for(connector_name)
         if final_status != "connected":
             # The runtime declined to connect (not approved, unknown connector,
             # or the key could not be stored). Surface the reason as an HTTP error
@@ -165,20 +185,66 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             "response": assistant_response_to_dict(response),
         }
 
+    @fastapi_app.post("/v1/connectors/mcp/admit")
+    async def admit_mcp_connector(request: Request) -> dict[str, object]:
+        from fastapi import HTTPException
+
+        runtime = _runtime_for_request(application, request)
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        body = body or {}
+        name = str(body.get("name") or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Give the MCP server a name.")
+
+        raw_actions = body.get("actions")
+        if isinstance(raw_actions, list):
+            actions = tuple(str(action).strip() for action in raw_actions if str(action).strip())
+        else:
+            actions = split_csv_field(str(raw_actions or ""))
+
+        candidate = mcp_candidate_from_fields(
+            name,
+            docs_url=str(body.get("docs_url") or "").strip() or None,
+            description=str(body.get("description") or "").strip(),
+            transport=str(body.get("transport") or "").strip(),
+            command=str(body.get("command") or "").strip() or None,
+            endpoint=str(body.get("url") or "").strip() or None,
+            actions=actions,
+        )
+        # Admission only: this records/evaluates the candidate. Tool execution
+        # stays behind the connector policy gate and per-call approvals.
+        decision, response = runtime.admit_mcp_candidate(candidate)
+        return {
+            "name": name,
+            "status": decision.status.value,
+            "response": assistant_response_to_dict(response),
+        }
+
     @fastapi_app.post("/v1/connectors/{connector_name}/disconnect")
-    def disconnect_connector(connector_name: str) -> dict[str, object]:
-        response = application.runtime.respond_to_connector_connection_change(
+    def disconnect_connector(connector_name: str, request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
+        response = runtime.respond_to_connector_connection_change(
             connector_name,
             status="not_connected",
         )
         return {
             "connector": connector_name,
-            "status": application.runtime.connector_status_for(connector_name),
+            "status": runtime.connector_status_for(connector_name),
             "response": assistant_response_to_dict(response),
         }
 
     @fastapi_app.post("/v1/message")
-    async def send_message(body: dict[str, Any]) -> dict[str, object]:
+    async def send_message(request: Request) -> dict[str, object]:
+        caller = _caller_from_request_if_configured(request)
+        runtime = _runtime_for_caller(application, caller)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
         text = str(body.get("text") or "").strip()
         if not text:
             from fastapi import HTTPException
@@ -188,7 +254,8 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         if should_start_background_work(text, body):
             run = application.work_runs.start(
                 text,
-                lambda: application.runtime.respond(message),
+                lambda: runtime.respond(message),
+                user_id=caller.user_id,
             )
             response = background_ack_response(run)
             chat_logger.log_response("http.work.ack", response)
@@ -196,38 +263,41 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             payload["work_run"] = work_run_to_dict(run)
             return attach_speech_audio(
                 payload,
-                application.runtime,
+                runtime,
                 speech_audio_cache,
             )
 
-        response = application.runtime.respond(message)
+        response = runtime.respond(message)
         chat_logger.log_response("http.message.response", response)
         return attach_speech_audio(
             assistant_response_to_dict(response),
-            application.runtime,
+            runtime,
             speech_audio_cache,
         )
 
     @fastapi_app.get("/v1/work/{run_id}")
-    def get_work_run(run_id: str) -> dict[str, object]:
+    def get_work_run(run_id: str, request: Request) -> dict[str, object]:
         from fastapi import HTTPException
 
-        run = application.work_runs.get(run_id)
+        caller = _caller_from_request_if_configured(request)
+        runtime = _runtime_for_caller(application, caller)
+        run = application.work_runs.get(run_id, user_id=caller.user_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Work run not found.")
         return work_run_to_dict(
             run,
-            runtime=application.runtime,
+            runtime=runtime,
             speech_audio_cache=speech_audio_cache,
         )
 
     @fastapi_app.post("/v1/nudge")
-    async def send_idle_nudge() -> dict[str, object]:
-        response = application.runtime.respond_to_idle_nudge()
+    async def send_idle_nudge(request: Request) -> dict[str, object]:
+        runtime = _runtime_for_request(application, request)
+        response = runtime.respond_to_idle_nudge()
         chat_logger.log_response("http.nudge.response", response)
         return attach_speech_audio(
             assistant_response_to_dict(response),
-            application.runtime,
+            runtime,
             speech_audio_cache,
         )
 
@@ -247,19 +317,84 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
 
     @fastapi_app.post("/v1/audio/message")
     async def audio_message(request: Request) -> dict[str, object]:
-        form = await request.form()
+        caller = _caller_from_request_if_configured(request)
+        runtime = _runtime_for_caller(application, caller)
+        # Upload problems must come back Blob-shaped (error + face + speech),
+        # never a bare 4xx/500 the voice loop can't render or speak.
+        try:
+            form = await request.form()
+        except Exception as exc:
+            result = {
+                "error": f"Audio upload parsing failed: {exc}",
+                "transcript": "",
+                "face_state": "error",
+                "caption": "Upload failed",
+                "speech": "That audio never made it to me in one piece. Try once more?",
+            }
+            chat_logger.log_http_payload("http.audio.error", result)
+            return attach_speech_audio(result, runtime, speech_audio_cache)
+
         audio_file = form.get("audio")
-        if audio_file is None:
-            from fastapi import HTTPException
-            raise HTTPException(status_code=400, detail="audio field required")
+        if audio_file is None or not hasattr(audio_file, "read"):
+            result = {
+                "error": "audio field required",
+                "transcript": "",
+                "face_state": "confused",
+                "caption": "No audio",
+                "speech": "The message arrived, but no audio came with it.",
+            }
+            chat_logger.log_http_payload("http.audio.error", result)
+            return attach_speech_audio(result, runtime, speech_audio_cache)
+
+        audio_bytes = await audio_file.read()
+        filename = getattr(audio_file, "filename", None) or "audio.webm"
 
         # Use the user's Codex Cloud API key for transcription (Whisper).
         # Falls back to server env var only if set (useful for self-hosted setups).
-        creds = application.runtime.connector_credentials("codex_cloud")
-        import os
+        creds = runtime.connector_credentials("codex_cloud")
         api_key = creds.get("key", "") or os.environ.get("OPENAI_API_KEY", "").strip()
 
-        if not api_key:
+        transcript = ""
+        transcription_completed = False
+        openai_error: Exception | None = None
+        if api_key:
+            try:
+                from server.connectors.codex_cloud import transcribe_audio_bytes
+                transcript = transcribe_audio_bytes(audio_bytes, filename, api_key)
+                transcription_completed = True
+            except Exception as exc:
+                openai_error = exc
+
+        if (not api_key or openai_error is not None) and not transcription_completed:
+            try:
+                from server.reasoning import local_stt
+                local_available = local_stt.local_stt_available()
+            except Exception:
+                local_available = False
+
+            if local_available:
+                try:
+                    transcript = local_stt.transcribe_audio_bytes_local(
+                        audio_bytes,
+                        filename,
+                    )
+                    transcription_completed = True
+                except Exception as exc:
+                    result = {
+                        "error": f"Transcription failed: {exc}",
+                        "transcript": "",
+                        "face_state": "error",
+                        "caption": "Transcription failed",
+                        "speech": "I couldn't hear that clearly. Try again.",
+                    }
+                    chat_logger.log_http_payload("http.audio.error", result)
+                    return attach_speech_audio(
+                        result,
+                        runtime,
+                        speech_audio_cache,
+                    )
+
+        if not api_key and not transcription_completed:
             result = {
                 "error": "No OpenAI key available for transcription",
                 "transcript": "",
@@ -267,25 +402,20 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
                 "caption": "Not connected",
                 "speech": (
                     "Connect your OpenAI account first. Tap connect and paste "
-                    "the key in the web form; I do not take keys in chat."
+                    "the key in the connector prompt; I do not take keys in chat. Or "
+                    "install faster-whisper on the server for local transcription."
                 ),
             }
             chat_logger.log_http_payload("http.audio.error", result)
             return attach_speech_audio(
                 result,
-                application.runtime,
+                runtime,
                 speech_audio_cache,
             )
 
-        audio_bytes = await audio_file.read()
-        filename = getattr(audio_file, "filename", None) or "audio.webm"
-
-        try:
-            from server.connectors.codex_cloud import transcribe_audio_bytes
-            transcript = transcribe_audio_bytes(audio_bytes, filename, api_key)
-        except Exception as exc:
+        if openai_error is not None and not transcription_completed:
             result = {
-                "error": f"Transcription failed: {exc}",
+                "error": f"Transcription failed: {openai_error}",
                 "transcript": "",
                 "face_state": "error",
                 "caption": "Transcription failed",
@@ -294,7 +424,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             chat_logger.log_http_payload("http.audio.error", result)
             return attach_speech_audio(
                 result,
-                application.runtime,
+                runtime,
                 speech_audio_cache,
             )
 
@@ -308,7 +438,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             chat_logger.log_http_payload("http.audio.empty", result)
             return attach_speech_audio(
                 result,
-                application.runtime,
+                runtime,
                 speech_audio_cache,
             )
 
@@ -317,24 +447,30 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         if should_start_background_work(transcript, {}):
             run = application.work_runs.start(
                 transcript,
-                lambda: application.runtime.respond(message),
+                lambda: runtime.respond(message),
+                user_id=caller.user_id,
             )
             response = background_ack_response(run)
             chat_logger.log_response("http.audio.work.ack", response)
             result = assistant_response_to_dict(response)
             result["transcript"] = transcript
             result["work_run"] = work_run_to_dict(run)
-            return attach_speech_audio(result, application.runtime, speech_audio_cache)
+            return attach_speech_audio(result, runtime, speech_audio_cache)
 
-        response = application.runtime.respond(message)
+        response = runtime.respond(message)
         chat_logger.log_response("http.audio.response", response)
         result = assistant_response_to_dict(response)
         result["transcript"] = transcript
-        return attach_speech_audio(result, application.runtime, speech_audio_cache)
+        return attach_speech_audio(result, runtime, speech_audio_cache)
 
     @fastapi_app.websocket("/v1/sessions/{session_id}/stream")
     async def live_session_stream(websocket: WebSocket, session_id: str) -> None:
         session = application.live_sessions.get(session_id)
+        try:
+            caller = _caller_from_request_if_configured(websocket)
+        except Exception:
+            await websocket.close(code=1008)
+            return
         origin = websocket.headers.get("origin")
         if not websocket_origin_allowed(
             origin,
@@ -357,6 +493,19 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
                     {
                         "code": "session_not_found",
                         "message": f'No live session exists for "{session_id}".',
+                        "session_id": session_id,
+                    },
+                ).to_dict()
+            )
+            await websocket.close(code=1008)
+            return
+        if session.user_id is not None and caller.user_id != session.user_id:
+            await websocket.send_json(
+                LiveServerEvent(
+                    "error",
+                    {
+                        "code": "session_user_mismatch",
+                        "message": "Live stream session belongs to a different user.",
                         "session_id": session_id,
                     },
                 ).to_dict()
@@ -510,6 +659,31 @@ def attach_speech_audio(
     return payload
 
 
+def speech_audio_provider() -> str | None:
+    """Resolve which TTS connector should voice Blob, server-owned.
+
+    `BLOB_TTS_PROVIDER` wins when set (`local`/`local_tts`, `elevenlabs`, or
+    `off`/`none`). Otherwise keyless-local-first: piper when installed and
+    configured, else elevenlabs; clients keep their device-voice fallback.
+    """
+    configured = os.environ.get("BLOB_TTS_PROVIDER", "").strip().lower()
+    if configured in {"off", "none", "disabled"}:
+        return None
+    if configured in {"local", "local_tts", "piper"}:
+        return "local_tts"
+    if configured:
+        return configured
+
+    try:
+        from server.reasoning import local_tts
+
+        if local_tts.local_tts_available():
+            return "local_tts"
+    except Exception:
+        pass
+    return "elevenlabs"
+
+
 def synthesize_speech_audio(
     runtime: Any,
     speech: str,
@@ -517,9 +691,17 @@ def synthesize_speech_audio(
 ) -> dict[str, object]:
     from server.connectors.services import ServiceRequest
 
+    provider = speech_audio_provider()
+    if provider is None:
+        return {
+            "status": "disabled",
+            "provider": "none",
+            "summary": "Server speech audio is turned off (BLOB_TTS_PROVIDER).",
+        }
+
     execution = runtime.execute_connector(
         ServiceRequest(
-            service_name="elevenlabs",
+            service_name=provider,
             action_name="synthesize_speech",
             parameters={"text": speech},
         )
@@ -528,11 +710,11 @@ def synthesize_speech_audio(
         status = execution.decision.status.value
         data: dict[str, object] = {
             "status": status,
-            "provider": "elevenlabs",
+            "provider": provider,
             "summary": execution.decision.reason,
         }
         print(
-            f"ElevenLabs speech audio unavailable: {status} "
+            f"{provider} speech audio unavailable: {status} "
             f"({execution.decision.reason})",
             file=sys.stderr,
         )
@@ -541,13 +723,13 @@ def synthesize_speech_audio(
     result = execution.result
     if result is None:
         print(
-            "ElevenLabs speech audio unavailable: no result",
+            f"{provider} speech audio unavailable: no result",
             file=sys.stderr,
         )
         return {
             "status": "failed",
-            "provider": "elevenlabs",
-            "summary": "elevenlabs did not return a result.",
+            "provider": provider,
+            "summary": f"{provider} did not return a result.",
         }
 
     audio_bytes = result.data.get("audio_bytes")
@@ -555,7 +737,7 @@ def synthesize_speech_audio(
         mime_type = str(result.data.get("mime_type") or "audio/mpeg")
         audio_id = cache_speech_audio(speech_audio_cache, audio_bytes, mime_type)
         print(
-            "ElevenLabs speech audio ready: "
+            f"{provider} speech audio ready: "
             f"key={result.data.get('api_key_fingerprint', '')} "
             f"voice={result.data.get('voice_fingerprint', '')} "
             f"model={result.data.get('model_id', '')} "
@@ -564,7 +746,7 @@ def synthesize_speech_audio(
         )
         return {
             "status": "ready",
-            "provider": "elevenlabs",
+            "provider": provider,
             "url": f"/v1/audio/replies/{audio_id}",
             "mime_type": mime_type,
             "expires_in_seconds": SPEECH_AUDIO_TTL_SECONDS,
@@ -574,7 +756,7 @@ def synthesize_speech_audio(
     detail = str(result.data.get("detail") or "").strip()
     detail_suffix = f" detail={detail}" if detail else ""
     print(
-        f"ElevenLabs speech audio unavailable: {result.status.value} "
+        f"{provider} speech audio unavailable: {result.status.value} "
         f"({result.summary}) "
         f"key={result.data.get('api_key_fingerprint', '')} "
         f"voice={result.data.get('voice_fingerprint', '')}"
@@ -583,7 +765,7 @@ def synthesize_speech_audio(
     )
     return {
         "status": result.status.value,
-        "provider": "elevenlabs",
+        "provider": provider,
         "summary": result.summary,
     }
 
@@ -673,15 +855,28 @@ def task_to_dict(task: Any, run_entries: list[Any]) -> dict[str, object] | None:
     }
 
 
-def _require_auth_if_configured(request: Any) -> None:
-    """Raise HTTP 401 if Supabase is configured and the request lacks a valid session token."""
+def _runtime_for_request(application: ApiApplication, request: Any) -> Any:
+    return _runtime_for_caller(
+        application,
+        _caller_from_request_if_configured(request),
+    )
+
+
+def _runtime_for_caller(application: ApiApplication, caller: CallerContext) -> Any:
+    if caller.user_id is None:
+        return application.runtime
+    return application.runtime_for_user(caller.user_id)
+
+
+def _caller_from_request_if_configured(request: Any) -> CallerContext:
+    """Return the verified Supabase caller, or a local anonymous caller when auth is off."""
     supabase_url = os.environ.get("SUPABASE_URL", "").strip()
     supabase_key = (
         os.environ.get("SUPABASE_PUBLISHABLE_KEY")
         or os.environ.get("SUPABASE_ANON_KEY", "")
     ).strip()
     if not supabase_url or not supabase_key:
-        return  # local dev — no auth configured, allow through
+        return CallerContext(user_id=None)
 
     from fastapi import HTTPException
     from server.auth.supabase import SupabaseAuthClient
@@ -692,9 +887,10 @@ def _require_auth_if_configured(request: Any) -> None:
         raise HTTPException(status_code=401, detail="Sign in to connect a connector.")
     token = auth_header[len("Bearer "):].strip()
     try:
-        SupabaseAuthClient(supabase_url, supabase_key).verify_token(token)
+        user = SupabaseAuthClient(supabase_url, supabase_key).verify_token(token)
     except (AuthProviderError, Exception):
         raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    return CallerContext(user_id=user.id, email=user.email)
 
 
 def main() -> None:

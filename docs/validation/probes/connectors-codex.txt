@@ -1,0 +1,10 @@
+# Connectors & Codex lane — shakeout-001 P0.2/P1.1 retest (unconnected state).
+# Inventory and key-health questions must come from server state, never model.
+blob
+what connectors do i have ;; source=server content~=github
+is Codex connected? ;; source=server
+is my codex key live still? ;; source=server speech~=connect
+ping my codex api for me ;; source=server speech~=connect
+check my codex key ;; source=server speech~=connect
+/connector codex ;; source=server
+/codex say hello ;; source=server needs_connect=codex_cloud

@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Linking } from "react-native";
+import { AppState } from "react-native";
 
 import {
+  admitMcpConnector,
+  connectConnector,
+  fetchConnectorInfo,
   fetchWorkRun,
   sendAudioTurn,
   sendIdleNudge,
   sendTextTurn,
+  type BlobMcpAdmitFields,
   type BlobSpeechAudioStatus,
   type BlobTurnResult,
   type BlobWorkRun
@@ -35,7 +39,8 @@ export type BlobSessionState = {
   pressBlob: () => Promise<void>;
   sendTextMessage: (text: string) => Promise<void>;
   sleepBlob: () => Promise<void>;
-  triggerConnect: () => void;
+  triggerConnect: (connector: string, key: string) => Promise<void>;
+  triggerMcpAdmit: (fields: BlobMcpAdmitFields) => Promise<void>;
   wakeBlob: () => Promise<void>;
 };
 
@@ -50,8 +55,7 @@ export type BlobLastTurn = {
 };
 
 const BACKGROUND_SLEEP_MS = 15 * 60 * 1000;
-const DEFAULT_WEB_URL = "https://blob.lifbom.com";
-const MIC_ENABLED = false;
+const MIC_ENABLED = process.env.EXPO_PUBLIC_BLOB_MIC !== "off";
 const DEFAULT_IDLE_NUDGE_MS = 45 * 1000;
 const MAX_IDLE_NUDGES = 2;
 const IDLE_NUDGE_MS = configuredIdleNudgeMs();
@@ -295,14 +299,23 @@ export function useBlobSession({
     hasGeneratedAudio: boolean,
     status: BlobSpeechAudioStatus | null
   ) => {
-    if (hasGeneratedAudio) {
+    // needs_config (provider not set up) and disabled (turned off on the
+    // server) are intentional device-voice fallbacks, not outages — no pill.
+    if (
+      hasGeneratedAudio ||
+      status?.status === "needs_config" ||
+      status?.status === "disabled"
+    ) {
       setPrompt((current) =>
-        current?.label.startsWith("elevenlabs ") ? null : current
+        current?.kind === "offline" && current.label.startsWith("voice ")
+          ? null
+          : current
       );
       return;
     }
 
-    const statusLabel = status?.status ? `elevenlabs ${status.status}` : "elevenlabs missing";
+    const provider = status?.provider ?? "server";
+    const statusLabel = `voice ${status?.status ?? "missing"} (${provider})`;
     setPrompt({
       kind: "offline",
       label: status?.summary ?? statusLabel
@@ -311,15 +324,47 @@ export function useBlobSession({
 
   const applyResultPrompt = useCallback((result: BlobTurnResult) => {
     if (result.needsConnect) {
+      const connector = result.needsConnect;
+      // "mcp" is a server sentinel for the MCP input card, not a catalog row.
+      if (connector === "mcp") {
+        setPrompt({
+          authType: "mcp",
+          connector,
+          kind: "connect",
+          label: "MCP server"
+        });
+        return;
+      }
       setPrompt({
-        connector: result.needsConnect,
+        connector,
         kind: "connect",
-        label: "connect"
+        label: connector.replace(/_/g, " ")
+      });
+      if (!apiUrl) {
+        return;
+      }
+      // Enrich the card with server-owned label/auth metadata; keep the plain
+      // key card if the lookup fails or the prompt moved on meanwhile.
+      fetchConnectorInfo(apiUrl, accessToken, connector).then((info) => {
+        if (!info) {
+          return;
+        }
+        setPrompt((current) =>
+          current?.kind === "connect" && current.connector === connector
+            ? {
+                authType: info.authType,
+                connector,
+                keyUrl: info.keyUrl,
+                kind: "connect",
+                label: info.label ?? current.label
+              }
+            : current
+        );
       });
     } else if (!result.error) {
       setPrompt((current) => (current?.kind === "connect" ? null : current));
     }
-  }, []);
+  }, [accessToken, apiUrl]);
 
   const showTurnResult = useCallback((
     result: BlobTurnResult,
@@ -727,21 +772,59 @@ export function useBlobSession({
     sleep
   ]);
 
-  const triggerConnect = useCallback(() => {
-    if (prompt?.kind !== "connect") {
+  const triggerConnect = useCallback(async (connector: string, key: string) => {
+    if (!isSignedIn || !apiUrl) {
+      setPrompt({ kind: "offline", label: "set EXPO_PUBLIC_BLOB_API_URL" });
       return;
     }
 
-    const base = (process.env.EXPO_PUBLIC_BLOB_WEB_URL || DEFAULT_WEB_URL).replace(
-      /\/$/,
-      ""
-    );
-    // The key is entered on the web form and posted straight to the user's own
-    // server; it never passes through the app or blob.lifbom.com.
-    Linking.openURL(
-      `${base}/?connect=${encodeURIComponent(prompt.connector)}`
-    ).catch(() => undefined);
-  }, [prompt]);
+    clearIdleTimer();
+    applyFaceState("thinking");
+
+    const result = await connectConnector(apiUrl, accessToken, connector, key);
+    setPrompt(null);
+    applyResultPrompt(result);
+    showTurnResult(result, null);
+    speakTurnResult(result, () => resumeListening());
+  }, [
+    accessToken,
+    apiUrl,
+    applyFaceState,
+    applyResultPrompt,
+    clearIdleTimer,
+    isSignedIn,
+    resumeListening,
+    showTurnResult,
+    speakTurnResult
+  ]);
+
+  const triggerMcpAdmit = useCallback(async (fields: BlobMcpAdmitFields) => {
+    if (!isSignedIn || !apiUrl) {
+      setPrompt({ kind: "offline", label: "set EXPO_PUBLIC_BLOB_API_URL" });
+      return;
+    }
+
+    clearIdleTimer();
+    applyFaceState("thinking");
+
+    const { status, turn } = await admitMcpConnector(apiUrl, accessToken, fields);
+    // Keep the card up while the verdict still needs more detail; the turn
+    // panel shows the server's honest requirements either way.
+    if (status === "greenlit") {
+      setPrompt(null);
+    }
+    showTurnResult(turn, null);
+    speakTurnResult(turn, () => resumeListening());
+  }, [
+    accessToken,
+    apiUrl,
+    applyFaceState,
+    clearIdleTimer,
+    isSignedIn,
+    resumeListening,
+    showTurnResult,
+    speakTurnResult
+  ]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
@@ -778,6 +861,7 @@ export function useBlobSession({
     sendTextMessage,
     sleepBlob,
     triggerConnect,
+    triggerMcpAdmit,
     wakeBlob
   };
 }

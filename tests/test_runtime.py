@@ -1,4 +1,5 @@
 import unittest
+import os
 import sqlite3
 import sys
 import tempfile
@@ -13,7 +14,11 @@ from server.reasoning.models import (
 )
 from server.assistant_api.runtime import (
     AssistantRuntime,
+    auth_type_for_runtime_connector,
+    connector_key_url,
+    connector_label,
     freshen_repeated_speech,
+    parse_project_command,
     time_context_lines,
 )
 from server.assistant_api.session import FaceState, TerminalMessage
@@ -24,8 +29,11 @@ from server.connectors.services import (
     ServiceResult,
 )
 from server.storage import (
+    AutopilotActivityRepository,
+    AutopilotPermissionRepository,
     ConnectorRepository,
     MemoryRepository,
+    ProjectNoteRepository,
     ProjectRepository,
     TaskRepository,
     UserRecord,
@@ -144,7 +152,102 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertIn("Stored preference", stored.speech)
         self.assertNotIn("wording..", stored.speech)
-        self.assertIn("fresh wording", listed.speech)
+        self.assertIn("fresh wording", listed.content or "")
+
+    def test_runtime_temporal_memory_is_explicitly_not_a_reminder(self) -> None:
+        runtime = AssistantRuntime()
+
+        stored = runtime.respond(
+            TerminalMessage(text="remember my meeting at 2 tomorrow")
+        )
+
+        self.assertIn("Stored note", stored.speech)
+        self.assertIn("No reminder will fire yet", stored.speech)
+
+    def test_runtime_list_notes_routes_to_notes_connector(self) -> None:
+        runtime = AssistantRuntime()
+        runtime.respond(TerminalMessage(text="remember my meeting at 2 tomorrow"))
+
+        listed = runtime.respond(TerminalMessage(text="list notes"))
+
+        self.assertEqual(listed.caption, "Notes")
+        self.assertEqual(listed.response_source, "server")
+        self.assertIn("meeting at 2 tomorrow", listed.content or listed.speech)
+
+        repeated = runtime.respond(TerminalMessage(text="i told you to list my notes"))
+        self.assertEqual(repeated.caption, "Notes")
+        self.assertEqual(repeated.response_source, "server")
+        self.assertIn("meeting at 2 tomorrow", repeated.content or repeated.speech)
+
+    def test_activity_command_reads_persistent_autopilot_log(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = AutopilotActivityRepository(connection)
+        repository.create(
+            user_id="user-1",
+            task="Persist activity.",
+            reason="Needed for away summary.",
+            files_changed="server/storage/database.py",
+            checks_run="unittest: OK",
+            review_result="No findings.",
+            commit_hash="abc1234",
+            next_planned_task="Choose backlog task.",
+        )
+        runtime = AssistantRuntime(
+            autopilot_activity_repository=repository,
+            autopilot_activity_user_id="user-1",
+        )
+
+        response = runtime.respond(TerminalMessage(text="/activity"))
+
+        self.assertIn("Autopilot activity", response.speech)
+        self.assertIn("Persist activity.", response.speech)
+        self.assertIn("server/storage/database.py", response.speech)
+        self.assertIn("abc1234", response.speech)
+        connection.close()
+
+    def test_autopilot_permissions_are_stored_checked_and_revoked(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        UserRepository(connection).upsert(UserRecord(id="owner-1", display_name="O"))
+        repository = AutopilotPermissionRepository(connection)
+        runtime = AssistantRuntime(
+            autopilot_permission_repository=repository,
+            autopilot_permission_user_id="owner-1",
+        )
+
+        denied = runtime.respond(TerminalMessage(text="/autopilot can push"))
+        non_owner_grant = runtime.respond(TerminalMessage(text="/autopilot grant push"))
+
+        previous_owner = os.environ.get("BLOB_AUTOPILOT_OWNER_USER_ID")
+        os.environ["BLOB_AUTOPILOT_OWNER_USER_ID"] = "owner-1"
+        try:
+            granted = runtime.respond(TerminalMessage(text="/autopilot grant push"))
+            allowed = runtime.respond(TerminalMessage(text="/autopilot can push"))
+            other_action = runtime.respond(
+                TerminalMessage(text="/autopilot can open_draft_pr")
+            )
+            revoked = runtime.respond(TerminalMessage(text="/autopilot revoke push"))
+            denied_again = runtime.respond(TerminalMessage(text="/autopilot can push"))
+        finally:
+            if previous_owner is None:
+                os.environ.pop("BLOB_AUTOPILOT_OWNER_USER_ID", None)
+            else:
+                os.environ["BLOB_AUTOPILOT_OWNER_USER_ID"] = previous_owner
+
+        self.assertIn("may not push", denied.speech)
+        self.assertIn("Only the configured owner", non_owner_grant.speech)
+        self.assertIn("Standing permission recorded: push", granted.speech)
+        self.assertIn("may push", allowed.speech)
+        self.assertIn("may not open_draft_pr", other_action.speech)
+        self.assertIn("Standing permission revoked: push", revoked.speech)
+        self.assertIn("may not push", denied_again.speech)
+        connection.close()
 
     def test_runtime_captures_repeat_wording_preference_as_memory(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="Understood."))
@@ -181,6 +284,38 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("Server memory brief:", system_prompt)
         self.assertIn("User dislikes repeated wording", system_prompt)
 
+    def test_runtime_keeps_single_global_user_profile_memory(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Ready."))
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        initial_profiles = [
+            item
+            for item in runtime.memory_book.items
+            if item.kind.value == "profile"
+        ]
+        self.assertEqual(len(initial_profiles), 1)
+
+        runtime.respond(
+            TerminalMessage(text="remember profile: User is building Blob.")
+        )
+        runtime.respond(
+            TerminalMessage(text="remember profile: User prefers mobile-first demos.")
+        )
+        runtime.respond(TerminalMessage(text="why is this hard?"))
+
+        profiles = [
+            item
+            for item in runtime.memory_book.items
+            if item.kind.value == "profile"
+        ]
+        self.assertEqual(len(profiles), 1)
+        self.assertIn("mobile-first demos", profiles[0].content)
+        self.assertNotIn("building Blob", profiles[0].content)
+        self.assertIsNotNone(provider.last_request)
+        system_prompt = provider.last_request.messages[0].content
+        self.assertIn("Server global user profile memory:", system_prompt)
+        self.assertIn("User prefers mobile-first demos", system_prompt)
+
     def test_runtime_searches_and_forgets_memory(self) -> None:
         runtime = AssistantRuntime()
         runtime.respond(
@@ -191,8 +326,9 @@ class RuntimeTests(unittest.TestCase):
         forgotten = runtime.respond(TerminalMessage(text="forget memory wording"))
         listed = runtime.respond(TerminalMessage(text="memory"))
 
-        self.assertIn("fresh wording", searched.speech)
+        self.assertIn("fresh wording", searched.content or "")
         self.assertIn("Archived 1 memory item", forgotten.speech)
+        self.assertNotIn("fresh wording", listed.content or "")
         self.assertNotIn("fresh wording", listed.speech)
 
     def test_runtime_persists_memory_when_repository_is_bound(self) -> None:
@@ -217,7 +353,7 @@ class RuntimeTests(unittest.TestCase):
         )
         listed = second_runtime.respond(TerminalMessage(text="memory"))
 
-        self.assertIn("fresh wording", listed.speech)
+        self.assertIn("fresh wording", listed.content or "")
 
         connection.close()
 
@@ -246,16 +382,22 @@ class RuntimeTests(unittest.TestCase):
             codex_packet = runtime.respond(TerminalMessage(text="/task packet codex"))
             claude_packet = runtime.respond(TerminalMessage(text="/task handoff claude"))
 
-            self.assertIn("Current task: Build the operator loop.", started.speech)
+            self.assertIn(
+                "Current task: Build the operator loop.", started.content or ""
+            )
             self.assertIn("Logged: Created storage.", logged.speech)
-            self.assertIn("server task capsule", status.speech)
-            self.assertIn("add tests", status.speech)
-            self.assertIn("Created storage.", status.speech)
-            self.assertIn("Objective:\nBuild the operator loop.", packet.speech)
-            self.assertIn("Approval required:", packet.speech)
-            self.assertIn("docs/saves/blob-version-history.md", packet.speech)
-            self.assertIn("Agent target: Codex", codex_packet.speech)
-            self.assertIn("Agent target: Claude", claude_packet.speech)
+            self.assertIn("server task capsule", status.content or "")
+            self.assertIn("add tests", status.content or "")
+            self.assertIn("Created storage.", status.content or "")
+            self.assertIn(
+                "Objective:\nBuild the operator loop.", packet.content or ""
+            )
+            self.assertIn("Approval required:", packet.content or "")
+            self.assertIn(
+                "docs/saves/blob-version-history.md", packet.content or ""
+            )
+            self.assertIn("Agent target: Codex", codex_packet.content or "")
+            self.assertIn("Agent target: Claude", claude_packet.content or "")
         finally:
             connection.close()
 
@@ -351,6 +493,36 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertIsNotNone(provider.last_request)
         self.assertEqual(provider.last_request.likely_services, ["github"])
+
+    def test_runtime_suppresses_connector_name_drop_in_casual_conversation(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(
+                speech="I can help with GitHub, Codex, Calendar, and connectors."
+            )
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="hey how are you"))
+
+        lowered = response.speech.lower()
+        self.assertNotIn("github", lowered)
+        self.assertNotIn("codex", lowered)
+        self.assertNotIn("calendar", lowered)
+        self.assertNotIn("connector", lowered)
+        self.assertIn("right part", response.speech)
+
+    def test_runtime_allows_connector_names_for_coding_tool_advice(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="For coding, GitHub and Codex fit this.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(
+            TerminalMessage(text="which connector should I use for coding?")
+        )
+
+        self.assertIn("GitHub", response.speech)
+        self.assertIn("Codex", response.speech)
 
     def test_runtime_passes_project_work_scope_to_reasoning_provider(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="Ready."))
@@ -469,7 +641,8 @@ class RuntimeTests(unittest.TestCase):
         )
 
         self.assertIn("collection", response.speech)
-        self.assertIn("connectors", response.speech)
+        self.assertIn("wired in", response.speech)
+        self.assertIn("codex", (response.content or "").lower())
         self.assertNotIn("assistant of sorts", response.speech)
         self.assertIsNone(provider.last_request)
 
@@ -483,7 +656,8 @@ class RuntimeTests(unittest.TestCase):
             TerminalMessage(text="i heard you could help with work related things")
         )
 
-        self.assertIn("/codex", response.speech)
+        self.assertIn("projects and tasks", response.speech)
+        self.assertIn("codex", (response.content or "").lower())
         self.assertNotIn("What kind of work", response.speech)
         self.assertIsNone(provider.last_request)
 
@@ -578,11 +752,11 @@ class RuntimeTests(unittest.TestCase):
 
         response = runtime.respond(TerminalMessage(text="what can you do"))
 
-        self.assertEqual(response.caption, "Capability")
+        self.assertEqual(response.caption, "Capabilities")
         self.assertIn("memory", response.speech)
         self.assertIn("notes", response.speech)
-        self.assertIn("connector", response.speech.lower())
-        self.assertIn("/codex", response.speech)
+        self.assertIn("wired in", response.speech)
+        self.assertIn("codex", (response.content or "").lower())
         self.assertIsNone(provider.last_request)
 
     def test_conversational_input_is_model_first_not_canned_reflex(self) -> None:
@@ -1080,7 +1254,9 @@ class RuntimeTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="search Blob docs"))
 
         self.assertEqual(response.face_state, FaceState.CONCERNED)
-        self.assertIn("web_search is not connected", response.speech)
+        self.assertIn("web search is not connected yet", response.speech)
+        self.assertNotIn("web_search", response.speech)
+        self.assertEqual(response.needs_connect, "web_search")
         self.assertIsNone(connector.last_request)
 
     def test_runtime_connects_and_disconnects_connector_with_stored_status(self) -> None:
@@ -1146,8 +1322,10 @@ class RuntimeTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="search Blob docs"))
 
         self.assertEqual(response.face_state, FaceState.CONCERNED)
-        self.assertIn("web_search is not connected", response.speech)
-        self.assertIn("click Connect", response.speech)
+        self.assertIn("web search is not connected yet", response.speech)
+        self.assertNotIn("web_search", response.speech)
+        self.assertIn("connector prompt", response.speech)
+        self.assertEqual(response.needs_connect, "web_search")
         self.assertIsNone(connector.last_request)
 
     def test_runtime_runs_notes_commands_through_connector(self) -> None:
@@ -1164,9 +1342,9 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(created.face_state, FaceState.FOCUSED)
         self.assertIn('Created note "roadmap"', created.speech)
-        self.assertIn("memory first", searched.speech)
+        self.assertIn("memory first", searched.content or "")
         self.assertIn('Appended to note "roadmap"', appended.speech)
-        self.assertIn("calendar after notes", listed.speech)
+        self.assertIn("calendar after notes", listed.content or "")
 
     def test_runtime_notes_command_reports_missing_input(self) -> None:
         runtime = AssistantRuntime()
@@ -1217,10 +1395,10 @@ class RuntimeTests(unittest.TestCase):
 
         definitions = connector_repository.list_definitions()
         self.assertEqual(response.face_state, FaceState.DONE)
-        self.assertIn("Saved connector: google_calendar (accepted)", response.speech)
+        self.assertIn("Saved connector: google_calendar (pending_review)", response.speech)
         self.assertEqual(len(definitions), 1)
         self.assertEqual(definitions[0].name, "google_calendar")
-        self.assertEqual(definitions[0].status, "accepted")
+        self.assertEqual(definitions[0].status, "pending_review")
         self.assertIn("connection documentation", definitions[0].status_message)
         self.assertEqual(
             [action.name for action in connector_repository.actions_for("google_calendar")],
@@ -1264,13 +1442,13 @@ class RuntimeTests(unittest.TestCase):
 
         definitions = connector_repository.list_definitions()
         self.assertEqual(response.face_state, FaceState.DONE)
-        self.assertIn("Saved connector: playwright (accepted)", response.speech)
+        self.assertIn("Saved connector: playwright (pending_review)", response.speech)
         self.assertEqual(len(definitions), 1)
         self.assertEqual(definitions[0].name, "playwright")
         self.assertEqual(definitions[0].source_type, "mcp")
         self.assertEqual(definitions[0].source_locator, "npx")
-        self.assertEqual(definitions[0].status, "accepted")
-        self.assertIn("playwright: accepted; source=mcp", catalog.content)
+        self.assertEqual(definitions[0].status, "pending_review")
+        self.assertIn("playwright: pending_review; source=mcp", catalog.content)
         self.assertIn("browser_snapshot", catalog.content)
         self.assertIn("browser_click", catalog.content)
         connection.close()
@@ -1283,6 +1461,16 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(response.face_state, FaceState.FOCUSED)
         self.assertIn("needs_more_info", response.speech)
         self.assertIn("docs_url", response.speech)
+
+    def test_bare_connect_mcp_summons_client_card(self) -> None:
+        runtime = AssistantRuntime()
+
+        for phrase in ("connect mcp", "add an MCP server", "add mcp server"):
+            response = runtime.respond(TerminalMessage(text=phrase))
+            self.assertEqual(response.needs_connect, "mcp", phrase)
+            self.assertEqual(response.face_state, FaceState.FOCUSED, phrase)
+            self.assertEqual(response.response_source, "server", phrase)
+            self.assertNotIn("needs_more_info", response.speech, phrase)
 
     def test_runtime_discovers_stdio_mcp_tools_into_catalog(self) -> None:
         connection = sqlite3.connect(":memory:")
@@ -1366,7 +1554,8 @@ for line in sys.stdin:
 
             self.assertEqual(response.face_state, FaceState.DONE)
             self.assertIn("fake-mcp 1.0.0", response.speech)
-            self.assertIn("Saved connector: localnotes (accepted)", response.speech)
+            self.assertIn("Saved connector: localnotes (pending_review)", response.speech)
+            self.assertEqual(definitions[0].status, "pending_review")
             self.assertEqual(definitions[0].source_type, "mcp")
             self.assertEqual(definitions[0].source_locator, command)
             self.assertEqual(create_action.risk_level, "write")
@@ -1484,6 +1673,33 @@ for line in sys.stdin:
                     )
                 )
                 self.assertEqual(discovery_response.face_state, FaceState.DONE)
+                self.assertIn("pending_review", discovery_response.speech)
+
+                blocked_connect = runtime.respond(
+                    TerminalMessage(text="/connect connector localnotes")
+                )
+                self.assertEqual(blocked_connect.face_state, FaceState.CONFUSED)
+                self.assertIn("No connector named", blocked_connect.speech)
+
+                non_operator_review = runtime.respond(
+                    TerminalMessage(text="/connector approve localnotes")
+                )
+                self.assertEqual(non_operator_review.face_state, FaceState.CONCERNED)
+                self.assertIn("operator-only", non_operator_review.speech)
+
+                previous_operator = os.environ.get("BLOB_CONNECTOR_OPERATOR_USER_ID")
+                os.environ["BLOB_CONNECTOR_OPERATOR_USER_ID"] = "user-1"
+                try:
+                    review_response = runtime.respond(
+                        TerminalMessage(text="/connector approve localnotes")
+                    )
+                finally:
+                    if previous_operator is None:
+                        os.environ.pop("BLOB_CONNECTOR_OPERATOR_USER_ID", None)
+                    else:
+                        os.environ["BLOB_CONNECTOR_OPERATOR_USER_ID"] = previous_operator
+                self.assertEqual(review_response.face_state, FaceState.DONE)
+                self.assertIn("localnotes is accepted", review_response.speech)
 
                 connect_response = runtime.respond(
                     TerminalMessage(text="/connect connector localnotes")
@@ -1558,7 +1774,7 @@ for line in sys.stdin:
         self.assertIn("Saved connector:", second.speech)
         self.assertEqual(len(definitions), 1)
         self.assertEqual(definitions[0].name, "github")
-        self.assertEqual(definitions[0].status, "accepted")
+        self.assertEqual(definitions[0].status, "pending_review")
         connection.close()
 
     def test_runtime_blocks_money_connector_candidate(self) -> None:
@@ -1787,6 +2003,49 @@ class TimeGroundingTests(unittest.TestCase):
         self.assertIsNone(provider.last_request)
 
 
+class ConnectorStatusMetadataTests(unittest.TestCase):
+    def test_auth_types_match_real_connect_paths(self) -> None:
+        self.assertEqual(auth_type_for_runtime_connector("codex_cloud"), "api_key")
+        self.assertEqual(auth_type_for_runtime_connector("github"), "api_key")
+        self.assertEqual(auth_type_for_runtime_connector("web_search"), "api_key")
+        self.assertEqual(auth_type_for_runtime_connector("calendar"), "oauth")
+        self.assertEqual(auth_type_for_runtime_connector("notes"), "manual")
+        self.assertEqual(auth_type_for_runtime_connector("elevenlabs"), "manual")
+        self.assertEqual(auth_type_for_runtime_connector("unknown_thing"), "manual")
+
+    def test_connector_labels_are_card_titles(self) -> None:
+        self.assertEqual(connector_label("codex_cloud"), "Codex")
+        self.assertEqual(connector_label("github"), "GitHub")
+        self.assertEqual(connector_label("web_search"), "Web Search")
+        self.assertEqual(connector_label("calendar"), "Calendar")
+        self.assertEqual(connector_label("some_new_service"), "Some New Service")
+
+    def test_key_urls_only_for_api_key_connectors(self) -> None:
+        self.assertTrue(connector_key_url("codex_cloud").startswith("https://"))
+        self.assertTrue(connector_key_url("github").startswith("https://"))
+        self.assertIsNone(connector_key_url("calendar"))
+        self.assertIsNone(connector_key_url("notes"))
+        self.assertIsNone(connector_key_url("unknown_thing"))
+
+    def test_connector_statuses_rows_carry_label_and_auth_metadata(self) -> None:
+        runtime = AssistantRuntime()
+
+        rows = {str(row["name"]): row for row in runtime.connector_statuses()}
+
+        for row in rows.values():
+            self.assertIn("label", row)
+            self.assertIn("auth_type", row)
+        self.assertEqual(rows["codex_cloud"]["label"], "Codex")
+        self.assertEqual(rows["codex_cloud"]["auth_type"], "api_key")
+        self.assertEqual(rows["codex_cloud"]["key_url"], "https://platform.openai.com/api-keys")
+        self.assertEqual(rows["github"]["label"], "GitHub")
+        self.assertEqual(rows["github"]["auth_type"], "api_key")
+        self.assertEqual(rows["github"]["key_url"], "https://github.com/settings/tokens")
+        self.assertEqual(rows["calendar"]["auth_type"], "oauth")
+        self.assertNotIn("key_url", rows["calendar"])
+        self.assertNotIn("key_url", rows["notes"])
+
+
 class ConnectorGroundingTests(unittest.TestCase):
     def test_grounding_lines_list_real_connectors_and_rules(self) -> None:
         runtime = AssistantRuntime()
@@ -1798,6 +2057,8 @@ class ConnectorGroundingTests(unittest.TestCase):
             self.assertIn(name, joined)
         self.assertNotIn("codex_cloud", joined)
         self.assertIn("ONLY these exist", joined)
+        self.assertIn("quiet inventory", joined)
+        self.assertIn("Do not volunteer connector names", joined)
         self.assertIn("never collect usernames, passwords, or API keys", joined)
 
     def test_grounding_lines_injected_into_model_system_prompt(self) -> None:
@@ -1807,7 +2068,7 @@ class ConnectorGroundingTests(unittest.TestCase):
         runtime.respond(TerminalMessage(text="tell me about your tools"))
 
         system_prompt = provider.last_request.messages[0].content
-        self.assertIn("Real connectors (ONLY these exist", system_prompt)
+        self.assertIn("Real connectors are quiet inventory", system_prompt)
         self.assertIn("Codex", system_prompt)
         self.assertNotIn("codex_cloud", system_prompt)
 
@@ -1912,7 +2173,7 @@ class ConnectorGroundingTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="okay connect it"))
 
         self.assertIn("github", response.speech)
-        self.assertIn("connect=github", response.speech)
+        self.assertIn("approved connector UI", response.speech)
 
     def test_internal_connector_is_not_presented_as_connectable(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
@@ -1948,20 +2209,70 @@ class ConnectorGroundingTests(unittest.TestCase):
 
 
 class ProjectRuntimeTests(unittest.TestCase):
-    def _runtime(self) -> tuple[AssistantRuntime, sqlite3.Connection]:
+    def _runtime(
+        self,
+        reasoning_provider=None,
+    ) -> tuple[AssistantRuntime, sqlite3.Connection]:
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         initialize_database(connection)
         self.addCleanup(connection.close)
 
-        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        user_repository = UserRepository(connection)
+        user_repository.upsert(UserRecord(id="user-1", display_name="O"))
         project_repository = ProjectRepository(connection)
-        runtime = AssistantRuntime(
-            project_repository=project_repository,
-            project_user_id="user-1",
-        )
+        kwargs = {
+            "project_repository": project_repository,
+            "project_note_repository": ProjectNoteRepository(connection),
+            "project_user_id": "user-1",
+            "user_repository": user_repository,
+        }
+        if reasoning_provider is not None:
+            kwargs["reasoning_provider"] = reasoning_provider
+        runtime = AssistantRuntime(**kwargs)
         return runtime, connection
+
+    def test_parse_project_command_accepts_natural_language_phrases(self) -> None:
+        cases = [
+            ("what project are we in?", ("current", "")),
+            ("which project are we in", ("current", "")),
+            ("what project am i in.", ("current", "")),
+            ("what project is this!", ("current", "")),
+            ("what's the current project", ("current", "")),
+            ("whats the current project", ("current", "")),
+            ("what is the current project", ("current", "")),
+            ("list my projects", ("list", "")),
+            ("show my projects", ("list", "")),
+            ("show projects", ("list", "")),
+            ("my projects", ("list", "")),
+            ("what projects do i have", ("list", "")),
+            ("what projects are there", ("list", "")),
+            ("plan work for Blob.", ("plan", "Blob")),
+            ("plan work on demo!", ("plan", "demo")),
+            ("make a plan for alpha?", ("plan", "alpha")),
+            ("draft a plan for beta", ("plan", "beta")),
+            ("what's the plan?", ("plan_show", "")),
+            ("whats the plan", ("plan_show", "")),
+            ("what is the plan", ("plan_show", "")),
+            ("show the plan", ("plan_show", "")),
+            ("show me the plan", ("plan_show", "")),
+            ("what's next", ("plan_show", "")),
+            ("whats next", ("plan_show", "")),
+            ("what is next", ("plan_show", "")),
+        ]
+
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(parse_project_command(text, text.lower()), expected)
+
+        for text in (
+            "what's the planet",
+            "planning my day",
+            "explain the plan of the movie",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(parse_project_command(text, text.lower()))
 
     def test_create_project_enters_it_and_reports_current_project(self) -> None:
         runtime, _connection = self._runtime()
@@ -2003,6 +2314,165 @@ class ProjectRuntimeTests(unittest.TestCase):
 
         self.assertIn("Current project: ponchii", response.speech)
         self.assertEqual(response.current_project, "ponchii")
+
+    def test_open_conversation_prompt_includes_current_project(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Model saw it."))
+        runtime, _connection = self._runtime(reasoning_provider=provider)
+        runtime.respond(TerminalMessage(text="create project demo"))
+        runtime.respond(TerminalMessage(text="enter project demo"))
+
+        runtime.respond(TerminalMessage(text="why is this hard?"))
+
+        self.assertIsNotNone(provider.last_request)
+        system_prompt = provider.last_request.messages[0].content
+        self.assertIn("Server current project:", system_prompt)
+        self.assertIn("- name: demo", system_prompt)
+
+    def test_project_create_adds_overview_note_and_prompt_context(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Model saw it."))
+        runtime, _connection = self._runtime(reasoning_provider=provider)
+
+        runtime.respond(TerminalMessage(text="create project demo: Ship the MVP"))
+        project = runtime.current_project()
+        self.assertIsNotNone(project)
+        notes = runtime.project_note_repository.list_for_project(project.id)
+        overview_notes = [note for note in notes if note.title == "Overview"]
+
+        self.assertEqual(len(overview_notes), 1)
+        self.assertIn("Purpose: Ship the MVP", overview_notes[0].body)
+
+        shown = runtime.respond(TerminalMessage(text="project"))
+        runtime.respond(TerminalMessage(text="why is this hard?"))
+
+        self.assertIn("Overview:", shown.content or "")
+        self.assertIn("Purpose: Ship the MVP", shown.content or "")
+        self.assertIsNotNone(provider.last_request)
+        system_prompt = provider.last_request.messages[0].content
+        self.assertIn("Server project overview note:", system_prompt)
+        self.assertIn("Purpose: Ship the MVP", system_prompt)
+
+    def test_project_overview_note_updates_instead_of_duplication(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project demo"))
+
+        runtime.respond(
+            TerminalMessage(
+                text="project note demo: Overview: Focus on the mobile app first."
+            )
+        )
+
+        notes = runtime.project_note_repository.list_for_project(
+            runtime.current_project().id
+        )
+        overview_notes = [note for note in notes if note.title == "Overview"]
+        self.assertEqual(len(overview_notes), 1)
+        self.assertIn("mobile app first", overview_notes[0].body)
+
+    def test_plan_work_creates_and_updates_single_plan_note_offline(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project demo"))
+
+        response = runtime.respond(TerminalMessage(text="plan work for demo"))
+
+        self.assertEqual(response.current_project, "demo")
+        self.assertTrue(response.content)
+        self.assertNotIn(response.content, response.speech)
+        self.assertEqual(runtime.current_project().name, "demo")
+        notes = runtime.project_note_repository.list_for_project(
+            runtime.current_project().id
+        )
+        plan_notes = [note for note in notes if note.title == "Plan"]
+        self.assertEqual(len(plan_notes), 1)
+
+        second = runtime.respond(TerminalMessage(text="plan work for demo"))
+
+        self.assertTrue(second.content)
+        notes = runtime.project_note_repository.list_for_project(
+            runtime.current_project().id
+        )
+        plan_notes = [note for note in notes if note.title == "Plan"]
+        self.assertEqual(len(plan_notes), 1)
+
+    def test_plan_work_provider_revises_existing_plan_context(self) -> None:
+        provider = SequenceReasoningProvider(
+            (
+                "Goal: Ship demo.\n\nNext steps:\n- [ ] First provider step\n\nBlockers: none.",
+                "Goal: Revise demo.\n\nNext steps:\n- [ ] Second provider step\n\nBlockers: none.",
+            )
+        )
+        runtime, _connection = self._runtime(reasoning_provider=provider)
+        runtime.respond(TerminalMessage(text="create project demo: Ship the demo"))
+
+        runtime.respond(TerminalMessage(text="plan work for demo"))
+        runtime.respond(TerminalMessage(text="plan work for demo"))
+
+        self.assertEqual(len(provider.requests), 2)
+        second_prompt = provider.requests[1].messages[0].content
+        self.assertIn("Project name: demo", second_prompt)
+        self.assertIn("Ship the demo", second_prompt)
+        self.assertIn("Existing Plan body:", second_prompt)
+        self.assertIn("First provider step", second_prompt)
+        notes = runtime.project_note_repository.list_for_project(
+            runtime.current_project().id
+        )
+        self.assertEqual(len([note for note in notes if note.title == "Plan"]), 1)
+
+    def test_show_plan_returns_current_project_plan_body(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project demo"))
+        planned = runtime.respond(TerminalMessage(text="plan work for demo"))
+
+        shown = runtime.respond(TerminalMessage(text="what's the plan"))
+
+        self.assertEqual(shown.current_project, "demo")
+        self.assertEqual(shown.content, planned.content)
+        self.assertNotIn(planned.content, shown.speech)
+
+    def test_show_plan_without_current_project_falls_through(self) -> None:
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Ordinary next."))
+        runtime, _connection = self._runtime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="what's next"))
+
+        self.assertEqual(response.speech, "Ordinary next.")
+        self.assertIsNotNone(provider.last_request)
+
+    def test_show_plan_without_plan_note_nudges_to_plan_project(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project demo"))
+
+        response = runtime.respond(TerminalMessage(text="what's the plan"))
+
+        self.assertIn('Say "plan work for demo"', response.speech)
+        self.assertFalse(response.content)
+        self.assertEqual(response.current_project, "demo")
+
+    def test_current_project_persists_through_user_repository(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+
+        user_repository = UserRepository(connection)
+        user_repository.upsert(UserRecord(id="user-1", display_name="O"))
+        project_repository = ProjectRepository(connection)
+        first_runtime = AssistantRuntime(
+            project_repository=project_repository,
+            project_note_repository=ProjectNoteRepository(connection),
+            project_user_id="user-1",
+            user_repository=user_repository,
+        )
+        first_runtime.respond(TerminalMessage(text="create project demo"))
+
+        second_runtime = AssistantRuntime(
+            project_repository=ProjectRepository(connection),
+            project_note_repository=ProjectNoteRepository(connection),
+            project_user_id="user-1",
+            user_repository=UserRepository(connection),
+        )
+
+        self.assertEqual(second_runtime.current_project().name, "demo")
 
 
 class CodexDoLoopTests(unittest.TestCase):

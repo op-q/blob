@@ -12,8 +12,8 @@ Last checked: 2026-07-02
 
 ## Env Vars
 
-- None. The user's personal access token is entered through the web connect
-  form (`?connect=github`), stored encrypted per user, and injected into
+- None. The user's personal access token is entered through Blob's approved
+  connector UI (mobile first), stored encrypted per user, and injected into
   requests by the runtime. GitHub is optional for the zero-key local path.
 
 ## Boundaries

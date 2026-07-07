@@ -18,7 +18,10 @@ class BootstrapTests(unittest.TestCase):
             ),
             patch(
                 "server.assistant_api.bootstrap.build_local_repositories_from_environment",
-                return_value=(None, None, None, None, None, None, None, None, None),
+                return_value=(
+                    None, None, None, None, None, None,
+                    None, None, None, None, None, None, None,
+                ),
             ),
         ):
             runtime = build_runtime_from_environment()
@@ -34,7 +37,10 @@ class BootstrapTests(unittest.TestCase):
             ),
             patch(
                 "server.assistant_api.bootstrap.build_local_repositories_from_environment",
-                return_value=(None, None, None, None, None, None, None, None, None),
+                return_value=(
+                    None, None, None, None, None, None,
+                    None, None, None, None, None, None, None,
+                ),
             ),
         ):
             runtime = build_runtime_from_environment()

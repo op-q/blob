@@ -26,10 +26,13 @@ docs/
   architecture/   system boundaries and durable architecture rules
   product/        product behavior, interaction model, and UX decisions
   personality/    Blob's character source of truth and voice rules
+  plans/          full AI-created plans with checkbox progress
   services/       per-service connector/provider reference docs
   rules/          reusable engineering rules for future work
+  validation/     dated exploratory API and product-readiness test reports
   dev/            local development setup notes for specific tools
   saves/          cross-agent handoff/save files for continuity
+  users/          durable user/developer workflow memory
   checklist.md    living milestone roadmap (tactical)
   CODEX_COMMANDS.md  short commands humans/agents can run
 ```
@@ -64,6 +67,8 @@ docs/
   rules.
 - `projects-and-tasks.md` — projects, queued tasks, scheduled tasks, and
   standalone routines.
+- `token-aware-delegation.md` — banked work orders, per-connector token
+  budgets, and the reset-aware dispatch loop (planned).
 - `mobile-app.md` — one-view mobile app rules and Blob presence.
 - `onboarding-billing.md` — authentication, onboarding, and billing behavior.
 - `blob-face-language.md` — source of truth for the full-body slime form and the
@@ -77,11 +82,24 @@ docs/
   signature voice direction.
 - `workshop.md` — open questions for evolving the personality thoroughly.
 
+## Plans (`plans/`)
+
+Full AI-created plans. These files preserve the entire plan context, phases,
+risks, validation steps, and prompts so work can resume across token limits and
+machines. Keep progress updated with `[ ]` and `[x]`.
+
+- `mobile-first-mvp-plan-2026-07-07.md` — recovered full mobile-first MVP plan.
+- `docs-organization-plan-2026-07-07.md` — proposed docs split and cleanup plan.
+
 ## Services (`services/`)
 
 External service and connector reference docs. New real connectors must follow
 `rules/SERVICE_DOCS.md` and add a doc here before being enabled.
 
+- `codex.md` — Codex web/cloud, local CLI/app boundaries, GitHub PR path, and
+  Blob connector status.
+- `elevenlabs.md` — ElevenLabs text-to-speech configuration, boundaries, and failure modes.
+- `github.md` — GitHub scopes, read/write actions, and approval rules for the doer loop.
 - `google-calendar.md` — Calendar scopes, actions, approvals, failure modes.
 - `mcp.md` — Model Context Protocol connector reference.
 - `stripe.md` — Stripe billing reference.
@@ -91,6 +109,26 @@ External service and connector reference docs. New real connectors must follow
 ## Rules (`rules/`)
 
 - `SERVICE_DOCS.md` — required shape for every external service doc.
+
+## Validation (`validation/`)
+
+Exploratory test reports and repeatable test recipes.
+
+- `server-api-shakeout-001-2026-07-04.md` — first deep HTTP API shakeout
+  report, focused on phone-readiness, persistence, connectors, and background
+  work.
+- `server-api-shakeout-template.md` — repeatable checklist and invocation
+  prompt for future numbered API shakeouts.
+- `ai-test-logging-manual.md` — required evidence checklist for AI-run manual
+  tests, chat-log triage, and validation reports.
+- `terminal-chat-shakeout-001-2026-07-06.md` — 10 terminal conversation
+  shakeout covering projects, Codex/GitHub/Claude workflow readiness, memory,
+  notes, connectors, weather, and capability/status routing.
+- `terminal-chat-shakeout-002-2026-07-07.md` — retest report for the
+  trust-repair campaign: per-finding evidence, offline and live-provider
+  passes, and the re-run recipe.
+- `probes/` — assertable probe lanes for `scripts/terminal_shakeout.py`
+  (one file per conversation; expectations ride on each line).
 
 ## Dev (`dev/`)
 
@@ -114,10 +152,19 @@ Lightweight cross-agent handoff files:
 - `saves/rive-character-handoff.md` — designer handoff for authoring the
   actual `.riv` art.
 
+## Users (`users/`)
+
+Durable user/developer workflow memory. Keep this folder free of secrets.
+
+- `users/l-lifbom/memory.md` — owner/developer collaboration, planning, and
+  validation preferences.
+- `users/templates/memory.md` — template for future dev-user memory files.
+
 ## Conventions
 
 - Keep docs in sync with code and tests in the same change.
 - Add a service doc before enabling a real external connector.
+- Save full AI-created plans in `plans/`, not in chat-only context.
 - Use `reasoning_provider`/`ReasoningProvider` naming in docs, not model-provider
   names, when describing the brain boundary.
 

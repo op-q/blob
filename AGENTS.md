@@ -93,8 +93,10 @@ docs/
   architecture/    Server-first architecture notes
   dev/             Local development setup notes
   personality/     Blob personality design source of truth
+  plans/           Full AI-created plans with checkbox progress
   product/         Product behavior and UX notes
   saves/           Cross-agent handoff/save files for continuity across work
+  users/           Durable user/developer workflow memory
 infra/             Future deployment and observability
 native/            Future Rust/native modules only when justified
 tests/             Unit tests for current behavior
@@ -135,6 +137,10 @@ home.
 - `docs/saves/blob-version-history.md`: cross-agent handoff save for Codex, Claude,
   and future agents; includes current save, message-level work history, small
   goals, and V1 continuity notes.
+- `docs/plans/`: full AI-created plans; save the entire plan text there, then
+  update `[ ]` / `[x]` progress as work lands.
+- `docs/users/maintainer/memory.md`: owner/developer workflow memory for how to
+  collaborate, validate, and hand off work across machines and token limits.
 - `docs/dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
 - `apps/desktop/README.md`: desktop shell direction; one Electron/Vite app with
   OS-specific adapters instead of separate Linux/Windows/macOS apps.
@@ -316,6 +322,15 @@ Keep personality grounded:
 - Update `docs/saves/blob-version-history.md` after meaningful work sessions so
   Codex, Claude, or future agents can recover the current save, message-level
   work history, small goals, and V1 direction when tokens run out.
+- When Codex, Claude, or another agent creates a multi-step plan in plan mode,
+  save the full plan in `docs/plans/<topic>-plan-YYYY-MM-DD.md` before or as
+  implementation starts. Do not compress it down to a chat summary: preserve
+  the context, phases, file lists, risks, validation steps, prompts, and open
+  questions needed to resume on another machine. Keep the saved plan updated
+  as work progresses by changing finished items from `[ ]` to `[x]`, adding
+  brief notes for blockers or changed scope, mirroring roadmap-level progress
+  into `docs/checklist.md`, and linking the plan from
+  `docs/saves/blob-version-history.md` when it becomes the active handoff path.
 - Keep Supabase migrations and local storage schema conceptually aligned until
   SQLite is removed.
 - Add or update a service doc before enabling a real external connector.

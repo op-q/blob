@@ -289,6 +289,7 @@ class ConversationReflexState:
     awaiting_weather_location: bool = False
     asked_name: bool = False
     awaiting_name: bool = False
+    last_project_name: str = ""
     directive_counts: dict[str, int] = field(default_factory=dict)
 
     def next_directive_fallback(
@@ -351,12 +352,8 @@ def respond_to_conversation_reflex(
             ),
         )
 
-    if asks_about_capability(command):
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Capability",
-            speech=capability_response(),
-        )
+    # Capability questions are answered by the runtime from live connector
+    # state (respond_with_live_capabilities) before this ladder runs.
 
     # --- Cheap presence reflexes (greetings/ping kept per the model-first flip) ---
     if command in GREETING_COMMANDS:
@@ -924,16 +921,6 @@ def where_to_start_response(state: ConversationReflexState) -> str:
         )
 
     return onboarding_response()
-
-
-def capability_response() -> str:
-    return (
-        "Wanna see the collection? I can chat, keep and dig through memory, "
-        "scribble local notes, show which connectors are plugged in and "
-        "connect or unplug them, run a web search if Brave's set up, and hand "
-        "coding jobs to my buddy Codex with /codex. Still saving up for a "
-        "GitHub connector so Codex can make branches. Small pile, but it's mine."
-    )
 
 
 def help_response(command: str) -> str:

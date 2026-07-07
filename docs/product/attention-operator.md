@@ -7,8 +7,13 @@ holds the intent, turns it into safe concrete steps, talks to tools or AI
 workers when useful, and comes back only when the user's judgment is actually
 needed.
 
-Blob is not only for coding. Coding is the first high-value proving ground
-because it has the same shape as many other work problems:
+Blob is not only for coding. Coding is the first high-value proving ground for
+the owner because it is immediate, valuable, and easy to validate, not because
+Blob is a developer-only product. The same operator pattern should adapt to the
+user's work: spreadsheets for one person, research and investment planning for
+another, documents or operations for another.
+
+Coding has the same shape as many other work problems:
 
 - the goal is bigger than one message
 - progress depends on many small follow-up steps
@@ -104,6 +109,8 @@ The same pattern should later apply to everyday work:
 - "Every weekday morning, give me a short agenda and weather brief."
 - "Find the files from that client project and summarize what changed."
 - "Remind me to follow up if they have not answered by Friday."
+- "Clean this spreadsheet and tell me what changed."
+- "Read the news, track the market context, and prepare an investment brief."
 
 In all cases Blob should know the current state, what it is allowed to touch,
 what it has already done, and what needs approval.

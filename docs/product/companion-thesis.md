@@ -6,6 +6,13 @@ The product should feel like a normal-person way to work with an assistant that
 can eventually help across almost any job: scheduling, email, projects, code,
 documents, reminders, research, and recurring background work.
 
+Blob is not a vertical tool. It should adapt to the work-shape of the person
+using it. For one user that may mean coordinating coding agents from a phone.
+For another it may mean sorting spreadsheet data, reading news and market
+signals, planning investments, handling documents, or running an operations
+workflow. The product boundary is the one conversation and the server-owned
+operator behind it, not any single domain.
+
 Blob is not the model. Blob is the operator.
 
 Hosted models, local models, Codex-like coding agents, and future specialized

@@ -285,6 +285,18 @@ export function useBlobVoice({
       return false;
     }
 
+    try {
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true
+      });
+    } catch {
+      wantsAwakeRef.current = false;
+      setMode("sleeping");
+      onSleeping?.();
+      return false;
+    }
+
     stopAssistantSpeech();
 
     if (isRecorderRecording()) {

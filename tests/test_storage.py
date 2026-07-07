@@ -1,10 +1,16 @@
 import sqlite3
+import tempfile
+import threading
 import unittest
+from pathlib import Path
 
 from server.connectors.builtin import default_connectors
 from server.connectors.services import ServiceAction, ServiceRegistry
 from server.storage import (
     AssistantSessionRepository,
+    AutopilotActivityRecord,
+    AutopilotActivityRepository,
+    AutopilotPermissionRepository,
     ConnectorConnectionRecord,
     ConnectorDefinitionRecord,
     ConnectorRepository,
@@ -15,6 +21,7 @@ from server.storage import (
     UserRepository,
     WorkerDefinitionRecord,
     WorkerRepository,
+    connect,
     initialize_database,
 )
 
@@ -54,6 +61,7 @@ class StorageTests(unittest.TestCase):
                 "elevenlabs",
                 "files",
                 "github",
+                "local_tts",
                 "notes",
                 "weather",
                 "web_search",
@@ -233,6 +241,108 @@ class StorageTests(unittest.TestCase):
 
         self.assertEqual(repository.get_current("user-1"), second)
         self.assertEqual(repository.get(first.id).status, "stopped")
+
+    def test_autopilot_activity_repository_round_trips_records(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = AutopilotActivityRepository(self.connection)
+
+        record = repository.create(
+            user_id="user-1",
+            task="Tighten the checklist.",
+            reason="First unchecked sprint item.",
+            files_changed="docs/checklist.md",
+            checks_run="python3 -m unittest discover -s tests: OK",
+            review_result="No findings.",
+            commit_hash="abc1234",
+            next_planned_task="Pick the next backlog item.",
+        )
+
+        self.assertEqual(
+            repository.list_for_user("user-1"),
+            [
+                AutopilotActivityRecord(
+                    id=record.id,
+                    user_id="user-1",
+                    task="Tighten the checklist.",
+                    reason="First unchecked sprint item.",
+                    files_changed="docs/checklist.md",
+                    checks_run="python3 -m unittest discover -s tests: OK",
+                    review_result="No findings.",
+                    commit_hash="abc1234",
+                    next_planned_task="Pick the next backlog item.",
+                )
+            ],
+        )
+
+    def test_autopilot_activity_survives_database_reopen(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "assistant.sqlite3"
+            first_connection = connect(database_path)
+            initialize_database(first_connection)
+            UserRepository(first_connection).upsert(
+                UserRecord(id="user-1", display_name="O")
+            )
+            AutopilotActivityRepository(first_connection).create(
+                user_id="user-1",
+                task="Persist the activity log.",
+                reason="Autopilot must report from storage.",
+            )
+            first_connection.close()
+
+            second_connection = connect(database_path)
+            initialize_database(second_connection)
+            self.addCleanup(second_connection.close)
+
+            records = AutopilotActivityRepository(second_connection).list_for_user(
+                "user-1"
+            )
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].task, "Persist the activity log.")
+
+    def test_connect_connection_can_be_used_from_worker_thread(self) -> None:
+        connection = connect(":memory:")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+        errors: list[BaseException] = []
+
+        def write_user() -> None:
+            try:
+                UserRepository(connection).upsert(
+                    UserRecord(id="thread-user", display_name="Thread User")
+                )
+            except BaseException as error:
+                errors.append(error)
+
+        thread = threading.Thread(target=write_user)
+        thread.start()
+        thread.join()
+
+        if errors:
+            raise errors[0]
+        self.assertEqual(
+            UserRepository(connection).get("thread-user").display_name,
+            "Thread User",
+        )
+
+    def test_autopilot_permission_grants_default_deny_and_revoke(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = AutopilotPermissionRepository(self.connection)
+
+        self.assertFalse(repository.is_allowed(user_id="user-1", action="push"))
+
+        grant = repository.grant(user_id="user-1", action="push")
+
+        self.assertEqual(grant.status, "active")
+        self.assertTrue(repository.is_allowed(user_id="user-1", action="push"))
+        self.assertFalse(
+            repository.is_allowed(user_id="user-1", action="open_draft_pr")
+        )
+
+        revoked = repository.revoke(user_id="user-1", action="push")
+
+        assert revoked is not None
+        self.assertEqual(revoked.status, "revoked")
+        self.assertFalse(repository.is_allowed(user_id="user-1", action="push"))
 
     def test_worker_repository_upserts_worker_definition(self) -> None:
         repository = WorkerRepository(self.connection)

@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 from .services import ServiceAction, ServiceRequest, ServiceResult
 
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
 # `codex-mini-latest` is a restricted model most keys cannot access (it 404s),
 # which made every Codex call fail. Default to a broadly available chat model and
 # let it be overridden via env or per-request/credential model.
@@ -28,6 +29,13 @@ CODEX_ACTIONS: tuple[ServiceAction, ...] = (
         description="Submit a coding task to Codex for full implementation.",
         requires_approval=True,
         risk_level="write",
+        policy_status="allowed",
+    ),
+    ServiceAction(
+        name="check_key",
+        description="Check whether the stored OpenAI key is live (free API probe).",
+        requires_approval=False,
+        risk_level="read",
         policy_status="allowed",
     ),
 )
@@ -55,6 +63,9 @@ class CodexCloudConnector:
         if request.action_name == "submit_task":
             return _submit_task(request, api_key)
 
+        if request.action_name == "check_key":
+            return _check_key(api_key)
+
         return ServiceResult(
             summary=f"Unknown Codex action: {request.action_name}.",
             data={"error": True},
@@ -70,6 +81,49 @@ def _resolve_api_key(request: ServiceRequest) -> str:
 def _model(request: ServiceRequest) -> str:
     model = str(request.parameters.get("model") or request.credentials.get("model", "")).strip()
     return model or DEFAULT_CODEX_MODEL
+
+
+def _check_key(api_key: str) -> ServiceResult:
+    try:
+        request = Request(
+            OPENAI_MODELS_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            method="GET",
+        )
+        with urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+
+        model_data = payload.get("data", []) if isinstance(payload, dict) else []
+        models = len(model_data) if isinstance(model_data, list) else 0
+
+        return ServiceResult(
+            summary="Codex key is live.",
+            data={"ok": True, "status": 200, "models": models},
+        )
+    except HTTPError as exc:
+        if exc.code in (401, 403):
+            return ServiceResult(
+                summary=(
+                    f"Codex key check failed: HTTP {exc.code}. "
+                    "The stored key was rejected."
+                ),
+                data={"ok": False, "status": exc.code},
+            )
+
+        return ServiceResult(
+            summary=f"Codex key check failed: HTTP {exc.code}.",
+            data={"ok": False, "status": exc.code},
+        )
+    except URLError as exc:
+        return ServiceResult(
+            summary="Codex key check failed: network error. Could not reach OpenAI.",
+            data={"ok": False, "status": None, "detail": str(exc.reason)},
+        )
+    except Exception as exc:
+        return ServiceResult(
+            summary=f"Codex key check failed: {exc}",
+            data={"ok": False, "status": None},
+        )
 
 
 def _ask_code(request: ServiceRequest, api_key: str) -> ServiceResult:

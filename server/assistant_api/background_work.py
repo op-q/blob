@@ -23,6 +23,7 @@ class WorkRun:
     status: str
     created_at: str
     updated_at: str
+    user_id: str | None = None
     events: list[WorkRunEvent] = field(default_factory=list)
     response: AssistantResponse | None = None
     error: str | None = None
@@ -41,6 +42,8 @@ class BackgroundWorkManager:
         self,
         prompt: str,
         worker: Callable[[], AssistantResponse],
+        *,
+        user_id: str | None = None,
     ) -> WorkRun:
         now = timestamp()
         run = WorkRun(
@@ -49,6 +52,7 @@ class BackgroundWorkManager:
             status="queued",
             created_at=now,
             updated_at=now,
+            user_id=user_id,
             events=[
                 WorkRunEvent(
                     type="queued",
@@ -69,9 +73,14 @@ class BackgroundWorkManager:
         thread.start()
         return run
 
-    def get(self, run_id: str) -> WorkRun | None:
+    def get(self, run_id: str, *, user_id: str | None = None) -> WorkRun | None:
         with self._lock:
-            return self._runs.get(run_id)
+            run = self._runs.get(run_id)
+            if run is None:
+                return None
+            if user_id is not None and run.user_id != user_id:
+                return None
+            return run
 
     def _run_worker(
         self,
@@ -90,6 +99,14 @@ class BackgroundWorkManager:
                 content=str(exc),
             )
             self._finish(run_id, "failed", response, str(exc))
+            return
+
+        # A run that ends in an error response, or that could not execute
+        # because a connector is not connected, did not do the work — never
+        # report it as succeeded.
+        failure_reason = response_failure_reason(response)
+        if failure_reason is not None:
+            self._finish(run_id, "failed", response, failure_reason)
             return
 
         self._finish(run_id, "succeeded", response, None)
@@ -122,6 +139,16 @@ class BackgroundWorkManager:
             run.status = event_type
             run.updated_at = event.created_at
             run.events.append(event)
+
+
+def response_failure_reason(response: AssistantResponse) -> str | None:
+    if response.face_state == FaceState.ERROR:
+        return response.speech or "The final response reported an error."
+    if response.needs_connect:
+        return (
+            f"Blocked: the {response.needs_connect} connector is not connected."
+        )
+    return None
 
 
 def timestamp() -> str:

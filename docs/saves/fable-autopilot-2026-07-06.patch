@@ -1,0 +1,2126 @@
+diff --git a/.claude/skills/blob-autopilot-campaign/SKILL.md b/.claude/skills/blob-autopilot-campaign/SKILL.md
+index 9c51282..aba2924 100644
+--- a/.claude/skills/blob-autopilot-campaign/SKILL.md
++++ b/.claude/skills/blob-autopilot-campaign/SKILL.md
+@@ -19,7 +19,17 @@ checks, an honest persisted log, zero never-touch violations, and a readable
+ teammate summary. Sprint item 9 (`docs/checklist.md` Current Sprint) wants the
+ foundation demo-visible by ~2026-07-09.
+ 
+-**Status 2026-07-03:** spec written `[x]`; every implementation box `[ ]`.
++**Status 2026-07-06:** Phases 1–5 are all landed in code: guardrails
++(`server/autopilot/guardrails.py`), activity log (migration 0011), permission
++grants (migration 0012), backlog chooser (`server/autopilot/backlog.py`),
++guarded executor + supervised loop + away summary (`executor.py`, `loop.py`,
++`summary.py`), runtime wiring ("keep improving yourself" / "stop" /
++"what happened while I was away", `/autopilot run|stop|status|summary`).
++Opt-in via `BLOB_AUTOPILOT_REPO` (+ `BLOB_AUTOPILOT_BRANCH`, `_CODEX_CMD`,
++`_CHECK_CMD`, `_OWNER_USER_ID`). Still open: the reviewer pass, the M12
++owner-scoping box, and a write-capable delegate (codex's bubblewrap sandbox
++cannot start on this machine — OS user-namespace restriction; a claude
++delegate needs an explicit owner permission grant).
+ Assets that already exist (build on, don't duplicate): task capsules
+ (`task_capsules`/`task_run_entries` tables, `TaskRepository`, `/task`
+ commands, `/task packet codex|claude`), `ConnectorExecutor` approval gates,
+diff --git a/.env.example b/.env.example
+index 6381b24..b403e2d 100644
+--- a/.env.example
++++ b/.env.example
+@@ -73,3 +73,15 @@ ELEVENLABS_OUTPUT_FORMAT=mp3_44100_128
+ ELEVENLABS_ROBOT_FILTER=
+ # Optional ffmpeg audio filter override for tuning Blob's robot texture.
+ ELEVENLABS_ROBOT_FILTER_CHAIN=
++
++# Autopilot (supervised self-improvement loop). Owner opt-in only.
++# Point at the git repo Blob may improve; unset means autopilot is off.
++BLOB_AUTOPILOT_REPO=
++# Branch autopilot commits to. Anything else refuses to run. Default: dev.
++BLOB_AUTOPILOT_BRANCH=
++# Owner user id allowed to grant permissions and start the loop.
++BLOB_AUTOPILOT_OWNER_USER_ID=
++# Delegate command override (default: codex exec --sandbox workspace-write).
++BLOB_AUTOPILOT_CODEX_CMD=
++# Validation command override (default: repo venv python -m unittest discover -s tests).
++BLOB_AUTOPILOT_CHECK_CMD=
+diff --git a/docs/checklist.md b/docs/checklist.md
+index a148d14..27534ef 100644
+--- a/docs/checklist.md
++++ b/docs/checklist.md
+@@ -50,10 +50,12 @@ account, key, or approval and cannot be finished by an agent alone.
+ 9. Autopilot foundation:
+    - [x] Persistent activity log (task, reason, files, checks, review,
+      commit, next).
+-   - [ ] Task chooser + delegation packet from the backlog docs.
+-   - [ ] "Keep improving yourself while I'm away" starts a supervised loop
++   - [x] Task chooser + delegation packet from the backlog docs.
++   - [x] "Keep improving yourself while I'm away" starts a supervised loop
+      demo; never-touch list at minimum strongly documented, enforced where
+-     feasible.
++     feasible. (Demoed 2026-07-06 with a read-only delegate: truthful
++     failure rows, honest away summary, zero protected writes. A
++     write-capable delegate still needs an owner enablement decision.)
+ 10. [ ] Mobile polish pass: face presence (Rive if ready, blank reserve if
+     not), content rendering, one-screen feel.
+ 
+@@ -487,26 +489,29 @@ Spec and rails:
+ 
+ The loop:
+ 
+-- [ ] Durable backlog: Blob derives and prioritizes candidate tasks from
+-  the checklist, roadmap, saves, product docs, user requests, bug reports,
+-  and its own observations.
+-- [ ] Task chooser that records the task and the reason it was chosen.
+-- [ ] Delegation adapter: hand a bounded task packet to a Claude/Codex-style
+-  coding agent and collect the diff/result (grow from `/task packet`).
+-- [ ] Validation gate: unittest, typecheck, build, and repo checks must pass
+-  before commit; failures loop back or block with a truthful report.
++- [x] Durable backlog: Blob derives and prioritizes candidate tasks from
++  the checklist (sprint first), roadmap Current Focus, and save-file
++  follow-ups; user requests, bug reports, and own observations are still
++  future sources.
++- [x] Task chooser that records the task and the reason it was chosen.
++- [x] Delegation adapter: hand a bounded task packet to a Claude/Codex-style
++  coding agent and collect the diff/result (`server/autopilot/executor.py`,
++  delegate command via `BLOB_AUTOPILOT_CODEX_CMD`).
++- [x] Validation gate: checks must pass before commit; failures revert and
++  block with a truthful report (default: backend unittest suite; typecheck/
++  build ladder via `BLOB_AUTOPILOT_CHECK_CMD`).
+ - [ ] Reviewer pass: automated code review with risk-tiered findings;
+   low-risk findings fixed automatically, higher-risk ones queued for the
+   owner.
+-- [ ] Commit step: clear messages, `dev`-only guard, never force/rewrite.
++- [x] Commit step: clear messages, `dev`-only guard, never force/rewrite.
+ - [x] Activity log records per task: task, reason, files changed, checks
+   run, review result, commit hash, push/PR link, next planned task —
+   persisted, not in-memory.
+-- [ ] "What happened while I was away" conversation summary generated from
++- [x] "What happened while I was away" conversation summary generated from
+   the activity log.
+-- [ ] Start/stop by conversation: "keep improving yourself" begins the loop,
+-  "stop"/"pause" halts it immediately; blocked states report what they are
+-  waiting on.
++- [x] Start/stop by conversation: "keep improving yourself" begins the loop,
++  "stop"/"pause" halts it while running; blocked/failed cycles stop the
++  loop and report truthfully in the log.
+ 
+ Done when: a full away-session produces N completed tasks on `dev` with
+ passing checks, an honest activity log, zero never-touch violations, and a
+diff --git a/docs/saves/blob-version-history.md b/docs/saves/blob-version-history.md
+index 4408a20..35043c9 100644
+--- a/docs/saves/blob-version-history.md
++++ b/docs/saves/blob-version-history.md
+@@ -10,6 +10,17 @@ is continuity, not release history.
+ 
+ ## Current Save
+ 
++- Date: 2026-07-06 (autopilot loop foundation built: Phases 4+5 of M12)
++- Current focus: autopilot Milestone 12 is code-complete except the reviewer
++  pass and the owner-scoping box. `server/autopilot/` now has backlog.py
++  (chooser), executor.py (guarded delegate dispatch), loop.py (supervised
++  worker), summary.py (away report); runtime wires "keep improving
++  yourself" / "stop" / "what happened while I was away" plus
++  `/autopilot run|stop|status|summary|help`. Opt-in via BLOB_AUTOPILOT_REPO.
++- Current small goal: owner enablement of a write-capable delegate (codex
++  bubblewrap is broken on this machine — OS user-ns restriction; claude
++  delegate needs an explicit permission grant), then the first real
++  committed autopilot cycle; after that the reviewer pass.
+ - Date: 2026-07-02 (end goal declared + first GitHub doer loop)
+ - End goal (now written into `docs/product/roadmap.md` and
+   `docs/checklist.md`): **Blob can use anything and help with anything** —
+@@ -151,6 +162,7 @@ prompt.
+ | 2026-07-02 | Owner set the sprint: showable MVP by ~2026-07-09; confirmed queued vs scheduled task kinds with multiple background workers. | Captured the full MVP spec in `docs/product/mvp-demo.md` (demo promise, task model, 10-step demo flow, hosting/build goals: Fly.io + api.ponchii.com + real Android build, ordered technical priorities, definition of done); checklist gained a Current Sprint cut-list with (owner) markers for account/key/DNS moments; roadmap Current Focus now points at the sprint. Built priority 1 scaffolding: Dockerfile (+/data volume for SQLite), .dockerignore (excludes .env), fly.toml (blob-api, /health checks, prod CORS), PORT fallback in http.py verified live (/health ok with no secrets, truthful offline mode), and docs/dev/deploy-fly.md with exact owner steps (fly auth/app/volume/secrets/deploy, api.ponchii.com DNS+cert). 276 tests pass. Landed ba99c97 + 84e5a3a on dev (local; push awaits grant). NEXT: EAS production Android profile, then Supabase auth against hosted API, then projects-in-conversation and autopilot activity log. |
+ | 2026-07-02 | Owner clarified ownership twice; final model: access comes from connectors, not Blob. | First pass wrongly framed a built-in product-owner mode; corrected same day in `docs/product/autopilot.md`: there is NO owner mode or special code path — capability equals whatever the user's own connected credentials (GitHub, Codex, …) can reach, and the connected service's permissions are the access control. The owner building Blob with Blob is just a normal user whose connected GitHub includes the Blob repo; customers' Blobs never reach Blob's source because their credentials don't. Commits b003273 + 88d9e2d. |
+ | 2026-07-02 | Documented the self-building connector pipeline in repo docs. | The owner-stated flow (user wants a missing service → Blob researches real docs and drafts a catalog candidate → a reviewer AI separate from Blob's brain approves/rejects on top of deterministic admission checks → approved connectors serve all users; usage feeds back) had only lived in agent memory and a save row; now written into roadmap Phase 7 and checklist Milestone 9. Also indexed `docs/dev/deploy-fly.md` in `docs/README.md`. Commit 242ab5f. Note: the parallel session landed 11dcacf (ElevenLabs robot filter, login panel, app artwork) on dev mid-day. |
++| 2026-07-06 | Built autopilot Phases 4+5: backlog chooser, guarded executor, supervised loop, away summary. | Split build: Fable planned/reviewed and wrote executor/loop/runtime wiring; Codex 5.5 xhigh wrote backlog.py + summary.py + their tests in output-only mode (codex's bubblewrap sandbox cannot start on this machine — OS user-namespace restriction; fix is an owner sysctl/AppArmor decision). backlog.py derives candidates from checklist (sprint first) + roadmap Current Focus + save follow-ups, skips owner-gated/never-touch items, chooses deterministically with a recorded reason. executor.py is the first enforceable dispatch point: clean-tree + branch guard, delegate subprocess (BLOB_AUTOPILOT_CODEX_CMD), guardrail check on every changed path (existing-migration edits blocked, new migrations allowed), check-command gate before commit (BLOB_AUTOPILOT_CHECK_CMD, default backend suite), truthful revert on any violation/failure, never pushes. loop.py runs cycles in a worker thread ("no-changes" continues down the backlog; blocked/failed stops), records one persisted activity row per cycle through a fresh per-write DB connection. Runtime: "keep improving yourself" starts (owner-only + BLOB_AUTOPILOT_REPO opt-in), "stop"/"pause" halts while running, "what happened while I was away" renders from the persisted log; /autopilot run|stop|status|summary|help. 4 new test files (39 tests incl. real-git executor e2e); suite 332 green. Fixed a real chooser bug (sprint heading suffix made sprint items rank below milestones). Live demo through the real runtime: chooser skipped 3 owner-gated sprint items, picked "Fix all build blockers.", read-only claude delegate failed environmentally (flag order; then Claude session limit) — both failures logged truthfully, loop stopped itself, away summary rendered from the DB, zero protected writes, tree clean. NOT DONE: reviewer pass, owner-scoping box, first write-capable delegate cycle (owner decision). Work delivered as uncommitted changes on dev per owner rule (never add/commit/push without explicit instruction). |
+ 
+ ## Update Rules
+ 
+diff --git a/server/assistant_api/bootstrap.py b/server/assistant_api/bootstrap.py
+index c8194ac..2c68ddf 100644
+--- a/server/assistant_api/bootstrap.py
++++ b/server/assistant_api/bootstrap.py
+@@ -6,6 +6,8 @@ from pathlib import Path
+ 
+ from server.auth.services import EmailOtpAuthService
+ from server.auth.supabase import SupabaseAuthClient, SupabaseTerminalAuthService
++from server.autopilot.executor import AutopilotExecutor
++from server.autopilot.loop import AutopilotLoop
+ from server.connectors.builtin import default_connectors
+ from server.connectors.services import ServiceRegistry
+ from server.reasoning.ollama_provider import OllamaReasoningProvider
+@@ -74,6 +76,7 @@ def build_runtime_from_environment(user_id: str | None = None) -> AssistantRunti
+         "autopilot_activity_user_id": repos[10],
+         "autopilot_permission_repository": repos[11],
+         "autopilot_permission_user_id": repos[12],
++        "autopilot_loop": build_autopilot_loop_from_environment(repos[10]),
+     }
+     # Fall back to a stored codex_cloud key if no env-var reasoning provider.
+     # This lets users connect once and have the CLI work on every restart
+@@ -118,6 +121,47 @@ def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str
+     return repos[0], repos[1]
+ 
+ 
++def build_autopilot_loop_from_environment(
++    activity_user_id: str | None,
++) -> AutopilotLoop | None:
++    """Build the supervised self-improvement loop when the owner opted in.
++
++    Autopilot only exists where the owner set BLOB_AUTOPILOT_REPO in the
++    server environment; there is no default-on path. Activity rows are written
++    through a fresh per-write connection because the loop runs in its own
++    worker thread and SQLite connections are not shared across threads.
++    """
++    repo_root = os.environ.get("BLOB_AUTOPILOT_REPO", "").strip()
++    if not repo_root:
++        return None
++    path = Path(repo_root).expanduser()
++    if not (path / ".git").exists():
++        print(
++            f"[blob] BLOB_AUTOPILOT_REPO is not a git repo, autopilot off: {path}",
++            file=sys.stderr,
++        )
++        return None
++    branch = os.environ.get("BLOB_AUTOPILOT_BRANCH", "").strip() or "dev"
++    executor = AutopilotExecutor(path, allowed_branch=branch)
++    user_id = (
++        activity_user_id
++        or os.environ.get("ASSISTANT_LOCAL_USER_ID", "local-terminal")
++    )
++
++    def record_activity(fields: dict[str, str]) -> None:
++        connection = connect()
++        try:
++            initialize_database(connection)
++            AutopilotActivityRepository(connection).create(
++                user_id=user_id,
++                **fields,
++            )
++        finally:
++            connection.close()
++
++    return AutopilotLoop(executor, record_activity=record_activity)
++
++
+ def build_local_repositories_from_environment(
+     *,
+     user_id: str | None = None,
+diff --git a/server/assistant_api/runtime.py b/server/assistant_api/runtime.py
+index b29dfa4..7ed8f1a 100644
+--- a/server/assistant_api/runtime.py
++++ b/server/assistant_api/runtime.py
+@@ -63,6 +63,9 @@ from server.connectors.services import (
+     ServiceResult,
+ )
+ 
++from server.autopilot.loop import AutopilotLoop
++from server.autopilot.summary import format_away_summary
++
+ from .components import (
+     ComponentDefinition,
+     ComponentKind,
+@@ -117,6 +120,7 @@ class AssistantRuntime:
+     autopilot_activity_user_id: str | None = None
+     autopilot_permission_repository: AutopilotPermissionRepository | None = None
+     autopilot_permission_user_id: str | None = None
++    autopilot_loop: AutopilotLoop | None = None
+     connected_services: set[str] = field(default_factory=set)
+     component_registry: ComponentRegistry = field(init=False)
+     history: list[ConversationMessage] = field(default_factory=list)
+@@ -185,6 +189,12 @@ class AssistantRuntime:
+         if name_response is not None:
+             return self.finalize_response(text, command, name_response)
+ 
++        # The autopilot loop is a real state machine: starting it, stopping it,
++        # and the away report must stay deterministic, never model-guessed.
++        autopilot_response = self.respond_to_autopilot_intent(text, command)
++        if autopilot_response is not None:
++            return self.finalize_response(text, command, autopilot_response)
++
+         # Weather is a real global connector, so route weather requests straight
+         # to it (and capture a follow-up location) before the old "routine draft"
+         # reflex can intercept them with a canned over-explanation.
+@@ -731,6 +741,10 @@ class AssistantRuntime:
+         if autopilot_permission_response is not None:
+             return autopilot_permission_response
+ 
++        autopilot_loop_response = self.respond_to_autopilot_loop_command(command)
++        if autopilot_loop_response is not None:
++            return autopilot_loop_response
++
+         if command in {"/activity", "/connector activity", "/activity log"}:
+             if (
+                 self.autopilot_activity_repository is not None
+@@ -2315,6 +2329,165 @@ class AssistantRuntime:
+             and self.autopilot_permission_user_id == owner_user_id
+         )
+ 
++    def respond_to_autopilot_loop_command(
++        self,
++        command: str,
++    ) -> AssistantResponse | None:
++        if command in {"/autopilot", "/autopilot help"}:
++            return AssistantResponse(
++                face_state=FaceState.FOCUSED,
++                caption="Autopilot",
++                speech="\n".join(
++                    [
++                        "Autopilot commands:",
++                        "- /autopilot run [n] — run n supervised cycles (default 1)",
++                        "- /autopilot stop — halt the loop",
++                        "- /autopilot status — loop state and next candidate",
++                        "- /autopilot summary — what happened while you were away",
++                        "- /autopilot grant|revoke|can <push|open_draft_pr>",
++                    ]
++                ),
++            )
++        if command == "/autopilot run" or command.startswith("/autopilot run "):
++            remainder = command.removeprefix("/autopilot run").strip()
++            cycles = int(remainder) if remainder.isdigit() else 1
++            return self.start_autopilot_loop(cycles=cycles)
++        if command in {"/autopilot stop", "/autopilot pause"}:
++            return self.stop_autopilot_loop()
++        if command == "/autopilot status":
++            return self.autopilot_status_response()
++        if command == "/autopilot summary":
++            return self.away_summary_response()
++        return None
++
++    def respond_to_autopilot_intent(
++        self,
++        text: str,
++        command: str,
++    ) -> AssistantResponse | None:
++        if any(phrase in command for phrase in AUTOPILOT_START_PHRASES):
++            return self.start_autopilot_loop()
++        if (
++            self.autopilot_loop is not None
++            and self.autopilot_loop.running
++            and command in AUTOPILOT_STOP_COMMANDS
++        ):
++            return self.stop_autopilot_loop()
++        if any(phrase in command for phrase in AUTOPILOT_SUMMARY_PHRASES):
++            return self.away_summary_response()
++        return None
++
++    def start_autopilot_loop(self, cycles: int | None = None) -> AssistantResponse:
++        if self.autopilot_loop is None:
++            return AssistantResponse(
++                face_state=FaceState.CONCERNED,
++                caption="Autopilot",
++                speech=(
++                    "Autopilot isn't configured here. Set BLOB_AUTOPILOT_REPO "
++                    "to the repo I may improve, then restart me."
++                ),
++            )
++        if not self.current_user_is_autopilot_owner():
++            return AssistantResponse(
++                face_state=FaceState.CONCERNED,
++                caption="Autopilot",
++                speech=(
++                    "Only the configured owner account can start the autopilot "
++                    "loop."
++                ),
++            )
++        next_task = self.autopilot_loop.peek_next_task()
++        if not next_task:
++            return AssistantResponse(
++                face_state=FaceState.CONCERNED,
++                caption="Autopilot",
++                speech=(
++                    "I checked the backlog and found nothing I can safely do "
++                    "alone right now — what's left needs you."
++                ),
++            )
++        if not self.autopilot_loop.start(cycles=cycles):
++            return AssistantResponse(
++                face_state=FaceState.FOCUSED,
++                caption="Autopilot",
++                speech="Autopilot is already running. Say stop to halt it.",
++            )
++        return AssistantResponse(
++            face_state=FaceState.FOCUSED,
++            caption="Autopilot running",
++            speech=(
++                "On it. Next up: "
++                + next_task
++                + " Every step gets validated, committed on my working "
++                "branch, and logged. Say stop to halt me; ask what happened "
++                "while you were away when you're back."
++            ),
++        )
++
++    def stop_autopilot_loop(self) -> AssistantResponse:
++        if self.autopilot_loop is None or not self.autopilot_loop.running:
++            return AssistantResponse(
++                face_state=FaceState.IDLE,
++                caption="Autopilot",
++                speech="Autopilot isn't running right now.",
++            )
++        self.autopilot_loop.stop()
++        return AssistantResponse(
++            face_state=FaceState.FOCUSED,
++            caption="Autopilot stopping",
++            speech=(
++                "Stopping. I won't start anything new; the step already in "
++                "flight finishes safely or gets reverted, and it all lands "
++                "in the log."
++            ),
++        )
++
++    def autopilot_status_response(self) -> AssistantResponse:
++        if self.autopilot_loop is None:
++            return AssistantResponse(
++                face_state=FaceState.IDLE,
++                caption="Autopilot",
++                speech=(
++                    "Autopilot isn't configured here. Set BLOB_AUTOPILOT_REPO "
++                    "to enable it."
++                ),
++            )
++        status = self.autopilot_loop.status_line()
++        next_task = self.autopilot_loop.peek_next_task()
++        if next_task:
++            status += f"; next candidate: {next_task}"
++        return AssistantResponse(
++            face_state=FaceState.FOCUSED,
++            caption="Autopilot status",
++            speech=status,
++        )
++
++    def away_summary_response(self) -> AssistantResponse:
++        if (
++            self.autopilot_activity_repository is None
++            or self.autopilot_activity_user_id is None
++        ):
++            return AssistantResponse(
++                face_state=FaceState.CONCERNED,
++                caption="Away summary",
++                speech=(
++                    "I don't have a persisted activity log bound here, so I "
++                    "can't give you a truthful away report."
++                ),
++            )
++        records = self.autopilot_activity_repository.list_for_user(
++            self.autopilot_activity_user_id,
++            limit=20,
++        )
++        summary = format_away_summary(records)
++        first_line = summary.splitlines()[0] if summary else ""
++        return AssistantResponse(
++            face_state=FaceState.FOCUSED,
++            caption="While you were away",
++            speech=first_line,
++            content=summary if len(records) > 0 else "",
++        )
++
+     def respond_to_mcp_discovery(self, raw_candidate: str) -> AssistantResponse:
+         if self.connector_repository is None:
+             return AssistantResponse(
+@@ -4548,6 +4721,29 @@ def connector_review_operator_user_id() -> str:
+ 
+ AUTOPILOT_PERMISSION_ACTIONS = frozenset({"push", "open_draft_pr"})
+ 
++AUTOPILOT_START_PHRASES = (
++    "keep improving yourself",
++    "keep working on yourself",
++    "improve yourself while i",
++)
++
++AUTOPILOT_SUMMARY_PHRASES = (
++    "while i was away",
++    "while i was gone",
++    "what did i miss",
++)
++
++AUTOPILOT_STOP_COMMANDS = frozenset(
++    {
++        "stop",
++        "pause",
++        "stop working",
++        "stop autopilot",
++        "pause autopilot",
++        "stop the loop",
++    }
++)
++
+ 
+ def normalize_autopilot_permission(action: str) -> str:
+     normalized = action.strip().lower().replace("-", "_").replace(" ", "_")
+diff --git a/server/autopilot/backlog.py b/server/autopilot/backlog.py
+new file mode 100644
+index 0000000..2d080c8
+--- /dev/null
++++ b/server/autopilot/backlog.py
+@@ -0,0 +1,225 @@
++from __future__ import annotations
++
++import re
++from dataclasses import dataclass
++from pathlib import Path
++
++from server.autopilot.guardrails import is_protected_path
++
++OWNER_GATED_MARKERS: tuple[str, ...] = (
++    "**(owner",
++    "(owner",
++    "deploy",
++    "dns",
++    " cert",
++    "push",
++    "eas account",
++    "credits",
++    "billing",
++    "play aab",
++)
++
++_CHECKBOX_RE = re.compile(r"^(?P<indent>\s*)-\s+\[(?P<mark>[ xX])\]\s+(?P<text>.*)$")
++_HEADING_RE = re.compile(r"^##\s+(?P<title>.+?)\s*$")
++_LIST_OR_HEADING_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+)")
++_PATH_TOKEN_RE = re.compile(r"[A-Za-z0-9_./-]*(?:/|\.[A-Za-z0-9]+)[A-Za-z0-9_./-]*")
++_FOLLOWUP_RE = re.compile(r"FOLLOW-?UPS?:\s*(?P<body>.*)", re.IGNORECASE)
++_NUMBERED_FOLLOWUP_RE = re.compile(r"\(\d+\)\s*")
++
++
++@dataclass(frozen=True)
++class BacklogCandidate:
++    text: str
++    source: str
++    priority: int
++    owner_gated: bool
++    protected: bool
++
++
++@dataclass(frozen=True)
++class ChosenTask:
++    task: str
++    reason: str
++
++
++def parse_checklist_candidates(text: str) -> list[BacklogCandidate]:
++    sprint_items: list[str] = []
++    milestone_items: list[str] = []
++    section: str | None = None
++    lines = text.splitlines()
++    index = 0
++
++    while index < len(lines):
++        line = lines[index]
++        heading = _HEADING_RE.match(line)
++        if heading:
++            title = heading.group("title").strip().lower()
++            if title.startswith("current sprint"):
++                section = "checklist-sprint"
++            elif title.startswith("milestone"):
++                section = "checklist-milestone"
++            else:
++                section = None
++            index += 1
++            continue
++
++        checkbox = _CHECKBOX_RE.match(line)
++        if checkbox:
++            if checkbox.group("mark") == " " and section is not None:
++                marker_indent = len(checkbox.group("indent"))
++                parts = [checkbox.group("text").strip()]
++                lookahead = index + 1
++                while lookahead < len(lines):
++                    continuation = lines[lookahead]
++                    if not continuation.strip():
++                        lookahead += 1
++                        continue
++                    continuation_indent = len(continuation) - len(continuation.lstrip())
++                    if continuation_indent <= marker_indent:
++                        break
++                    if _CHECKBOX_RE.match(continuation) or _LIST_OR_HEADING_RE.match(continuation):
++                        break
++                    parts.append(continuation.strip())
++                    lookahead += 1
++
++                item = _collapse_whitespace(" ".join(parts))
++                if section == "checklist-sprint":
++                    sprint_items.append(item)
++                else:
++                    milestone_items.append(item)
++            index += 1
++            continue
++
++        index += 1
++
++    raw_items = [("checklist-sprint", item) for item in sprint_items]
++    raw_items.extend(("checklist-milestone", item) for item in milestone_items)
++    return _make_candidates(raw_items, start_priority=0)
++
++
++def parse_save_followups(text: str) -> list[BacklogCandidate]:
++    items: list[tuple[str, str]] = []
++
++    for line in text.splitlines():
++        if "|" not in line:
++            continue
++        followup = _FOLLOWUP_RE.search(line)
++        if not followup:
++            continue
++
++        body = followup.group("body").split("|", 1)[0].strip()
++        if not body:
++            continue
++
++        if _NUMBERED_FOLLOWUP_RE.search(body):
++            parts = [part.strip() for part in _NUMBERED_FOLLOWUP_RE.split(body) if part.strip()]
++        else:
++            parts = [body]
++
++        for part in parts:
++            item = _collapse_whitespace(part)
++            if item:
++                items.append(("save-followup", item))
++
++    return _make_candidates(items, start_priority=0)
++
++
++def roadmap_current_focus(text: str) -> str:
++    lines = text.splitlines()
++    focus_lines: list[str] = []
++    in_focus = False
++
++    for line in lines:
++        heading = _HEADING_RE.match(line)
++        if heading:
++            title = heading.group("title").strip().lower()
++            if in_focus:
++                break
++            if title == "current focus":
++                in_focus = True
++            continue
++
++        if in_focus:
++            focus_lines.append(line)
++
++    return "\n".join(focus_lines).strip()
++
++
++def build_backlog(checklist_text: str, save_text: str) -> list[BacklogCandidate]:
++    checklist_candidates = parse_checklist_candidates(checklist_text)
++    save_candidates = parse_save_followups(save_text)
++    raw_items = [(candidate.source, candidate.text) for candidate in checklist_candidates]
++    raw_items.extend((candidate.source, candidate.text) for candidate in save_candidates)
++    return _make_candidates(raw_items, start_priority=0)
++
++
++def choose_next_task(candidates: list[BacklogCandidate], *, focus: str = "") -> ChosenTask | None:
++    skipped = 0
++    for candidate in sorted(candidates, key=lambda item: item.priority):
++        if candidate.owner_gated or candidate.protected:
++            skipped += 1
++            continue
++
++        reason = (
++            f"Chose {candidate.source} rank {candidate.priority} because it is the first "
++            f"actionable backlog item; skipped {skipped} higher-ranked owner-gated or "
++            f"protected item(s)."
++        )
++        if focus:
++            reason += "; aligns with roadmap Current Focus."
++        return ChosenTask(task=candidate.text, reason=reason)
++
++    return None
++
++
++def load_backlog_from_repo(repo_root: str | Path) -> tuple[list[BacklogCandidate], str]:
++    root = Path(repo_root)
++    checklist_text = _read_text_if_exists(root / "docs" / "checklist.md")
++    save_text = _read_text_if_exists(root / "docs" / "saves" / "blob-version-history.md")
++    roadmap_text = _read_text_if_exists(root / "docs" / "product" / "roadmap.md")
++    return build_backlog(checklist_text, save_text), roadmap_current_focus(roadmap_text)
++
++
++def _read_text_if_exists(path: Path) -> str:
++    try:
++        return path.read_text(encoding="utf-8")
++    except FileNotFoundError:
++        return ""
++
++
++def _make_candidates(items: list[tuple[str, str]], *, start_priority: int) -> list[BacklogCandidate]:
++    candidates: list[BacklogCandidate] = []
++    for offset, (source, text) in enumerate(items):
++        clean_text = _collapse_whitespace(text)
++        candidates.append(
++            BacklogCandidate(
++                text=clean_text,
++                source=source,
++                priority=start_priority + offset,
++                owner_gated=_is_owner_gated(clean_text),
++                protected=_is_protected_text(clean_text),
++            )
++        )
++    return candidates
++
++
++def _collapse_whitespace(text: str) -> str:
++    return " ".join(text.split())
++
++
++def _is_owner_gated(text: str) -> bool:
++    lowered = text.lower()
++    return any(marker in lowered for marker in OWNER_GATED_MARKERS)
++
++
++def _is_protected_text(text: str) -> bool:
++    lowered = text.lower()
++    if "supabase/migrations" in lowered or "agents.md" in lowered or ".env" in lowered:
++        return True
++
++    for match in _PATH_TOKEN_RE.finditer(text):
++        token = match.group(0).strip("`'\".,;:()[]{}<>")
++        if token and is_protected_path(token):
++            return True
++
++    return False
+diff --git a/server/autopilot/executor.py b/server/autopilot/executor.py
+new file mode 100644
+index 0000000..2271b95
+--- /dev/null
++++ b/server/autopilot/executor.py
+@@ -0,0 +1,313 @@
++from __future__ import annotations
++
++import os
++import shlex
++import subprocess
++from collections.abc import Callable, Sequence
++from dataclasses import dataclass, field
++from pathlib import Path
++
++from server.autopilot.guardrails import (
++    ProtectedOperationError,
++    assert_git_operation_allowed,
++    is_protected_path,
++    normalize_repo_path,
++)
++
++DEFAULT_ALLOWED_BRANCH = "dev"
++DEFAULT_DELEGATE_COMMAND = ("codex", "exec", "--sandbox", "workspace-write")
++DEFAULT_DELEGATE_TIMEOUT_SECONDS = 1800.0
++DEFAULT_CHECK_TIMEOUT_SECONDS = 1200.0
++REVIEW_RESULT_NO_REVIEWER = "guardrails and checks only; reviewer pass not built yet"
++
++
++@dataclass(frozen=True)
++class CommandResult:
++    exit_code: int
++    stdout: str = ""
++    stderr: str = ""
++
++    @property
++    def ok(self) -> bool:
++        return self.exit_code == 0
++
++    def tail(self, limit: int = 400) -> str:
++        combined = (self.stdout + "\n" + self.stderr).strip()
++        if len(combined) <= limit:
++            return combined
++        return combined[-limit:]
++
++
++@dataclass(frozen=True)
++class CycleResult:
++    status: str
++    task: str = ""
++    reason: str = ""
++    files_changed: list[str] = field(default_factory=list)
++    checks_run: str = ""
++    review_result: str = ""
++    commit_hash: str = ""
++    detail: str = ""
++    next_planned_task: str = ""
++
++    @property
++    def committed(self) -> bool:
++        return self.status == "committed"
++
++
++def run_subprocess(
++    command: Sequence[str],
++    *,
++    cwd: Path,
++    timeout: float,
++) -> CommandResult:
++    try:
++        completed = subprocess.run(
++            list(command),
++            cwd=str(cwd),
++            capture_output=True,
++            text=True,
++            timeout=timeout,
++        )
++    except FileNotFoundError as error:
++        return CommandResult(exit_code=127, stderr=str(error))
++    except subprocess.TimeoutExpired:
++        return CommandResult(
++            exit_code=124,
++            stderr=f"timed out after {timeout:.0f}s: {' '.join(command)}",
++        )
++    return CommandResult(
++        exit_code=completed.returncode,
++        stdout=completed.stdout or "",
++        stderr=completed.stderr or "",
++    )
++
++
++def delegate_command_from_env() -> tuple[str, ...]:
++    raw = os.environ.get("BLOB_AUTOPILOT_CODEX_CMD", "").strip()
++    if raw:
++        return tuple(shlex.split(raw))
++    return DEFAULT_DELEGATE_COMMAND
++
++
++def default_check_command(repo_root: Path) -> tuple[str, ...]:
++    raw = os.environ.get("BLOB_AUTOPILOT_CHECK_CMD", "").strip()
++    if raw:
++        return tuple(shlex.split(raw))
++    venv_python = repo_root / ".venv" / "bin" / "python"
++    python = str(venv_python) if venv_python.exists() else "python3"
++    return (python, "-m", "unittest", "discover", "-s", "tests")
++
++
++class AutopilotExecutor:
++    def __init__(
++        self,
++        repo_root: str | Path,
++        *,
++        run_command: Callable[..., CommandResult] = run_subprocess,
++        delegate_command: Sequence[str] | None = None,
++        check_command: Sequence[str] | None = None,
++        allowed_branch: str = DEFAULT_ALLOWED_BRANCH,
++        delegate_timeout: float = DEFAULT_DELEGATE_TIMEOUT_SECONDS,
++        check_timeout: float = DEFAULT_CHECK_TIMEOUT_SECONDS,
++    ) -> None:
++        self.repo_root = Path(repo_root)
++        self.run_command = run_command
++        self.delegate_command = tuple(delegate_command or delegate_command_from_env())
++        self.check_command = tuple(check_command or default_check_command(self.repo_root))
++        self.allowed_branch = allowed_branch
++        self.delegate_timeout = delegate_timeout
++        self.check_timeout = check_timeout
++
++    def run_cycle(
++        self,
++        *,
++        task: str,
++        reason: str,
++        packet: str,
++        next_planned_task: str = "",
++    ) -> CycleResult:
++        branch = self._current_branch()
++        if branch != self.allowed_branch:
++            return CycleResult(
++                status="blocked",
++                task=task,
++                reason=reason,
++                detail=(
++                    f"refusing to run: current branch is '{branch}', autopilot "
++                    f"commits are limited to '{self.allowed_branch}'"
++                ),
++                next_planned_task=next_planned_task,
++            )
++        if self._changed_paths():
++            return CycleResult(
++                status="blocked",
++                task=task,
++                reason=reason,
++                detail=(
++                    "refusing to run: working tree is not clean; autopilot will "
++                    "not mix its changes with existing edits"
++                ),
++                next_planned_task=next_planned_task,
++            )
++
++        delegate = self.run_command(
++            (*self.delegate_command, packet),
++            cwd=self.repo_root,
++            timeout=self.delegate_timeout,
++        )
++        if not delegate.ok:
++            self._revert_working_tree()
++            return CycleResult(
++                status="failed",
++                task=task,
++                reason=reason,
++                detail=(
++                    "delegate command failed "
++                    f"(exit {delegate.exit_code}): {delegate.tail()}"
++                ),
++                next_planned_task=next_planned_task,
++            )
++
++        changed = self._changed_paths()
++        if not changed:
++            return CycleResult(
++                status="no-changes",
++                task=task,
++                reason=reason,
++                detail="delegate finished without changing any files",
++                next_planned_task=next_planned_task,
++            )
++
++        blocked = [
++            path
++            for path, status in changed
++            if self._is_protected_change(path, status)
++        ]
++        if blocked:
++            self._revert_working_tree()
++            return CycleResult(
++                status="blocked",
++                task=task,
++                reason=reason,
++                files_changed=[path for path, _ in changed],
++                detail=(
++                    "delegate touched protected path(s), all changes reverted: "
++                    + ", ".join(sorted(blocked))
++                ),
++                next_planned_task=next_planned_task,
++            )
++
++        checks = self.run_command(
++            self.check_command,
++            cwd=self.repo_root,
++            timeout=self.check_timeout,
++        )
++        checks_label = " ".join(self.check_command)
++        if not checks.ok:
++            self._revert_working_tree()
++            return CycleResult(
++                status="failed",
++                task=task,
++                reason=reason,
++                files_changed=[path for path, _ in changed],
++                checks_run=f"{checks_label}: failed (exit {checks.exit_code})",
++                detail=(
++                    "validation failed, all changes reverted: " + checks.tail()
++                ),
++                next_planned_task=next_planned_task,
++            )
++        checks_run = f"{checks_label}: passed"
++
++        commit_message = autopilot_commit_message(task)
++        add = self._git("add", "-A")
++        commit = self._git("commit", "-m", commit_message)
++        if not add.ok or not commit.ok:
++            self._revert_working_tree()
++            return CycleResult(
++                status="failed",
++                task=task,
++                reason=reason,
++                files_changed=[path for path, _ in changed],
++                checks_run=checks_run,
++                detail="commit failed, all changes reverted: " + commit.tail(),
++                next_planned_task=next_planned_task,
++            )
++        commit_hash = self._git("rev-parse", "HEAD").stdout.strip()
++
++        return CycleResult(
++            status="committed",
++            task=task,
++            reason=reason,
++            files_changed=[path for path, _ in changed],
++            checks_run=checks_run,
++            review_result=REVIEW_RESULT_NO_REVIEWER,
++            commit_hash=commit_hash,
++            detail="task completed and committed",
++            next_planned_task=next_planned_task,
++        )
++
++    def _git(self, *args: str) -> CommandResult:
++        command = ("git", *args)
++        try:
++            assert_git_operation_allowed(command)
++        except ProtectedOperationError as error:
++            return CommandResult(exit_code=1, stderr=str(error))
++        return self.run_command(command, cwd=self.repo_root, timeout=120.0)
++
++    def _current_branch(self) -> str:
++        return self._git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
++
++    def _changed_paths(self) -> list[tuple[str, str]]:
++        result = self._git("status", "--porcelain")
++        changed: list[tuple[str, str]] = []
++        for line in result.stdout.splitlines():
++            if len(line) < 4:
++                continue
++            status = line[:2]
++            path = line[3:].strip()
++            if " -> " in path:
++                path = path.split(" -> ", 1)[1]
++            path = path.strip().strip('"')
++            if path:
++                changed.append((normalize_repo_path(path), status.strip()))
++        return changed
++
++    def _is_protected_change(self, path: str, status: str) -> bool:
++        if is_protected_path(path):
++            return True
++        if path.startswith("supabase/migrations/") and status != "??":
++            return True
++        return False
++
++    def _revert_working_tree(self) -> None:
++        self._git("restore", "--source=HEAD", "--staged", "--worktree", ".")
++        self._git("clean", "-fd")
++
++
++def autopilot_commit_message(task: str) -> str:
++    cleaned = " ".join(task.split())
++    if len(cleaned) > 68:
++        cleaned = cleaned[:65].rstrip() + "..."
++    return f"Autopilot: {cleaned}"
++
++
++def build_delegate_packet(task: str, reason: str) -> str:
++    lines = [
++        "# Autopilot task packet",
++        "",
++        f"Task: {task}",
++        f"Why now: {reason}",
++        "",
++        "Rules:",
++        "- Work only inside this repository working tree.",
++        "- Never touch .env files, AGENTS.md, docs/product/autopilot.md,",
++        "  fly.toml, Dockerfile, .github/, existing supabase/migrations files,",
++        "  or anything holding secrets.",
++        "- Do not run git commands; the caller reviews, validates, and commits.",
++        "- Keep the change small and truthful; update docs/tests that the",
++        "  change makes stale.",
++        "- If the task cannot be done safely from inside the working tree,",
++        "  change nothing and explain why in your final message.",
++    ]
++    return "\n".join(lines)
+diff --git a/server/autopilot/loop.py b/server/autopilot/loop.py
+new file mode 100644
+index 0000000..9efaaa6
+--- /dev/null
++++ b/server/autopilot/loop.py
+@@ -0,0 +1,137 @@
++from __future__ import annotations
++
++import threading
++from collections.abc import Callable
++from dataclasses import replace
++
++from server.autopilot.backlog import (
++    BacklogCandidate,
++    choose_next_task,
++    load_backlog_from_repo,
++)
++from server.autopilot.executor import (
++    AutopilotExecutor,
++    CycleResult,
++    build_delegate_packet,
++)
++
++DEFAULT_MAX_CYCLES = 3
++
++BacklogLoader = Callable[[], tuple[list[BacklogCandidate], str]]
++ActivityRecorder = Callable[[dict[str, str]], None]
++
++
++def activity_fields(result: CycleResult) -> dict[str, str]:
++    review = result.review_result
++    if not review:
++        review = f"{result.status}: {result.detail}".strip(" :")
++    return {
++        "task": result.task,
++        "reason": result.reason,
++        "files_changed": ", ".join(result.files_changed),
++        "checks_run": result.checks_run,
++        "review_result": review,
++        "commit_hash": result.commit_hash,
++        "push_pr_link": "",
++        "next_planned_task": result.next_planned_task,
++    }
++
++
++class AutopilotLoop:
++    def __init__(
++        self,
++        executor: AutopilotExecutor,
++        *,
++        record_activity: ActivityRecorder | None = None,
++        backlog_loader: BacklogLoader | None = None,
++        max_cycles: int = DEFAULT_MAX_CYCLES,
++    ) -> None:
++        self.executor = executor
++        self.record_activity = record_activity
++        self.backlog_loader = backlog_loader or (
++            lambda: load_backlog_from_repo(executor.repo_root)
++        )
++        self.max_cycles = max_cycles
++        self.results: list[CycleResult] = []
++        self.done_tasks: set[str] = set()
++        self._stop = threading.Event()
++        self._thread: threading.Thread | None = None
++        self._lock = threading.Lock()
++
++    @property
++    def running(self) -> bool:
++        thread = self._thread
++        return thread is not None and thread.is_alive()
++
++    def start(self, *, cycles: int | None = None, background: bool = True) -> bool:
++        with self._lock:
++            if self.running:
++                return False
++            self._stop.clear()
++            if not background:
++                self._work(cycles or self.max_cycles)
++                return True
++            self._thread = threading.Thread(
++                target=self._work,
++                args=(cycles or self.max_cycles,),
++                daemon=True,
++                name="blob-autopilot",
++            )
++            self._thread.start()
++            return True
++
++    def stop(self) -> bool:
++        was_running = self.running
++        self._stop.set()
++        return was_running
++
++    def peek_next_task(self) -> str:
++        chosen = self._choose()
++        return chosen.task if chosen is not None else ""
++
++    def status_line(self) -> str:
++        if self.running:
++            return "autopilot is running"
++        if not self.results:
++            return "autopilot is idle; no cycles run yet"
++        last = self.results[-1]
++        return f"autopilot is idle; last cycle {last.status}: {last.task}"
++
++    def run_one_cycle(self) -> CycleResult | None:
++        chosen = self._choose()
++        if chosen is None:
++            return None
++        packet = build_delegate_packet(chosen.task, chosen.reason)
++        result = self.executor.run_cycle(
++            task=chosen.task,
++            reason=chosen.reason,
++            packet=packet,
++        )
++        self.done_tasks.add(chosen.task)
++        result = replace(result, next_planned_task=self.peek_next_task())
++        self.results.append(result)
++        if self.record_activity is not None:
++            self.record_activity(activity_fields(result))
++        return result
++
++    def _work(self, cycles: int) -> None:
++        for _ in range(cycles):
++            if self._stop.is_set():
++                break
++            result = self.run_one_cycle()
++            if result is None:
++                break
++            # A truthful "the delegate changed nothing" is not a failure —
++            # move down the backlog. Blocked/failed cycles stop the loop so a
++            # supervising owner sees the problem before more work piles on.
++            if result.status not in {"committed", "no-changes"}:
++                break
++
++    def _choose(self):
++        candidates, focus = self.backlog_loader()
++        available = [
++            candidate
++            for candidate in candidates
++            if candidate.text not in self.done_tasks
++        ]
++        return choose_next_task(available, focus=focus)
+diff --git a/server/autopilot/summary.py b/server/autopilot/summary.py
+new file mode 100644
+index 0000000..271f9eb
+--- /dev/null
++++ b/server/autopilot/summary.py
+@@ -0,0 +1,33 @@
++from __future__ import annotations
++
++from server.storage.repositories import AutopilotActivityRecord
++
++
++def format_away_summary(records: list[AutopilotActivityRecord]) -> str:
++    if not records:
++        return "No autopilot activity recorded while you were away."
++
++    ordered_records = list(reversed(records))
++    noun = "task" if len(records) == 1 else "tasks"
++    lines = [f"While you were away I worked on {len(records)} {noun}:"]
++
++    for index, record in enumerate(ordered_records, start=1):
++        lines.append(f"{index}. {record.task}")
++        if record.reason:
++            lines.append(f"   why: {record.reason}")
++        if record.files_changed:
++            lines.append(f"   files: {record.files_changed}")
++        if record.checks_run:
++            lines.append(f"   checks: {record.checks_run}")
++        if record.review_result:
++            lines.append(f"   review: {record.review_result}")
++        if record.commit_hash:
++            lines.append(f"   commit: {record.commit_hash}")
++        if record.push_pr_link:
++            lines.append(f"   link: {record.push_pr_link}")
++
++    newest_record = records[0]
++    if newest_record.next_planned_task:
++        lines.append(f"Next planned: {newest_record.next_planned_task}")
++
++    return "\n".join(lines)
+diff --git a/tests/test_autopilot_backlog.py b/tests/test_autopilot_backlog.py
+new file mode 100644
+index 0000000..df20dc6
+--- /dev/null
++++ b/tests/test_autopilot_backlog.py
+@@ -0,0 +1,218 @@
++from __future__ import annotations
++
++import unittest
++from pathlib import Path
++
++from server.autopilot.backlog import (
++    BacklogCandidate,
++    build_backlog,
++    choose_next_task,
++    load_backlog_from_repo,
++    parse_checklist_candidates,
++    parse_save_followups,
++    roadmap_current_focus,
++)
++
++
++CHECKLIST_FIXTURE = """
++# Blob Checklist
++
++## Current Sprint: Next-Week MVP Demo (target ~2026-07-09)
++
++1. Autopilot foundation
++   - [x] Wire the completed shell.
++   - [ ] Build backlog chooser
++         that reads planning docs
++         and picks a small next step.
++   - [ ] **(owner: DNS + cert)** Configure hosted install script.
++   - [ ] Mention AGENTS.md in a protected item.
++   - [ ] Prepare supabase/migrations/0001_initial_schema.sql alignment notes.
++   - [ ] Touch server/assistant_api/foo.py safely.
++   - [ ] Deploy smoke test notes.
++
++## Standing Hygiene
++
++- [ ] This hygiene item should be ignored.
++
++## Milestone 1 - Server Owned Loop
++
++- [ ] Add activity log repository.
++- [x] Already finished milestone task.
++
++## Milestone 2 - Client Polish
++
++- [ ] Render away summary in the client.
++      This continuation should be joined.
++
++## Notes
++
++- [ ] Ignored unchecked box outside target sections.
++"""
++
++
++class BacklogChooserTests(unittest.TestCase):
++    def test_checklist_candidates_parse_target_sections_and_ordering(self) -> None:
++        candidates = parse_checklist_candidates(CHECKLIST_FIXTURE)
++
++        self.assertEqual(8, len(candidates))
++        self.assertEqual("checklist-sprint", candidates[0].source)
++        self.assertEqual("checklist-sprint", candidates[5].source)
++        self.assertEqual("checklist-milestone", candidates[6].source)
++        self.assertEqual("checklist-milestone", candidates[7].source)
++        self.assertEqual(
++            "Build backlog chooser that reads planning docs and picks a small next step.",
++            candidates[0].text,
++        )
++        self.assertEqual(
++            "Render away summary in the client. This continuation should be joined.",
++            candidates[7].text,
++        )
++        texts = [candidate.text for candidate in candidates]
++        self.assertNotIn("Wire the completed shell.", texts)
++        self.assertNotIn("Already finished milestone task.", texts)
++        self.assertNotIn("This hygiene item should be ignored.", texts)
++        self.assertNotIn("Ignored unchecked box outside target sections.", texts)
++
++    def test_owner_gated_classification(self) -> None:
++        candidates = parse_checklist_candidates(CHECKLIST_FIXTURE)
++        by_text = {candidate.text: candidate for candidate in candidates}
++
++        self.assertTrue(by_text["**(owner: DNS + cert)** Configure hosted install script."].owner_gated)
++        self.assertTrue(by_text["Deploy smoke test notes."].owner_gated)
++
++    def test_protected_classification(self) -> None:
++        candidates = parse_checklist_candidates(CHECKLIST_FIXTURE)
++        by_text = {candidate.text: candidate for candidate in candidates}
++
++        self.assertTrue(by_text["Mention AGENTS.md in a protected item."].protected)
++        self.assertTrue(
++            by_text["Prepare supabase/migrations/0001_initial_schema.sql alignment notes."].protected
++        )
++        self.assertFalse(by_text["Touch server/assistant_api/foo.py safely."].protected)
++
++    def test_choose_next_task_skips_gated_and_protected_leaders(self) -> None:
++        candidates = [
++            BacklogCandidate(
++                text="Deploy release.",
++                source="checklist-sprint",
++                priority=0,
++                owner_gated=True,
++                protected=False,
++            ),
++            BacklogCandidate(
++                text="Update AGENTS.md.",
++                source="checklist-sprint",
++                priority=1,
++                owner_gated=False,
++                protected=True,
++            ),
++            BacklogCandidate(
++                text="Add summary formatter.",
++                source="checklist-milestone",
++                priority=2,
++                owner_gated=False,
++                protected=False,
++            ),
++        ]
++
++        chosen = choose_next_task(candidates, focus="Ship a small autopilot loop.")
++
++        self.assertIsNotNone(chosen)
++        assert chosen is not None
++        self.assertEqual("Add summary formatter.", chosen.task)
++        self.assertIn("checklist-milestone", chosen.reason)
++        self.assertIn("rank 2", chosen.reason)
++        self.assertIn("skipped 2", chosen.reason)
++        self.assertIn("aligns with roadmap Current Focus", chosen.reason)
++
++    def test_choose_next_task_none_for_empty_and_all_gated(self) -> None:
++        self.assertIsNone(choose_next_task([]))
++        self.assertIsNone(
++            choose_next_task(
++                [
++                    BacklogCandidate(
++                        text="Push release.",
++                        source="checklist-sprint",
++                        priority=0,
++                        owner_gated=True,
++                        protected=False,
++                    ),
++                    BacklogCandidate(
++                        text="Edit .env.",
++                        source="checklist-sprint",
++                        priority=1,
++                        owner_gated=False,
++                        protected=True,
++                    ),
++                ]
++            )
++        )
++
++    def test_save_followups_rank_after_checklist_candidates(self) -> None:
++        save_text = """
++| Date | Notes |
++| --- | --- |
++| 2026-07-06 | FOLLOW-UPS: (1) widen coding intent. (2) approval UX. |
++"""
++        backlog = build_backlog(
++            """
++## Current Sprint
++- [ ] First checklist task.
++""",
++            save_text,
++        )
++
++        self.assertEqual(3, len(backlog))
++        self.assertEqual("First checklist task.", backlog[0].text)
++        self.assertEqual("checklist-sprint", backlog[0].source)
++        self.assertEqual("widen coding intent.", backlog[1].text)
++        self.assertEqual("save-followup", backlog[1].source)
++        self.assertEqual(1, backlog[1].priority)
++        self.assertEqual("approval UX.", backlog[2].text)
++        self.assertEqual(2, backlog[2].priority)
++
++    def test_parse_save_followups_single_clause(self) -> None:
++        candidates = parse_save_followups(
++            "| Date | Work |\n| --- | --- |\n| Now | FOLLOW-UP: write the away summary formatter. |\n"
++        )
++
++        self.assertEqual(1, len(candidates))
++        self.assertEqual("write the away summary formatter.", candidates[0].text)
++        self.assertEqual("save-followup", candidates[0].source)
++
++    def test_roadmap_current_focus_extracts_section(self) -> None:
++        roadmap = """
++# Roadmap
++
++## Previous
++
++Old work.
++
++## Current Focus
++
++Ship autopilot safely.
++
++Keep it small.
++
++## Later
++
++More work.
++"""
++
++        self.assertEqual("Ship autopilot safely.\n\nKeep it small.", roadmap_current_focus(roadmap))
++
++    def test_real_repo_integration(self) -> None:
++        candidates, focus = load_backlog_from_repo(Path(__file__).resolve().parents[1])
++        chosen = choose_next_task(candidates, focus=focus)
++
++        self.assertGreater(len(candidates), 0)
++        self.assertTrue(focus)
++        self.assertIsNotNone(chosen)
++        assert chosen is not None
++        selected = next(candidate for candidate in candidates if candidate.text == chosen.task)
++        self.assertFalse(selected.owner_gated)
++        self.assertFalse(selected.protected)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_autopilot_executor.py b/tests/test_autopilot_executor.py
+new file mode 100644
+index 0000000..45a048c
+--- /dev/null
++++ b/tests/test_autopilot_executor.py
+@@ -0,0 +1,264 @@
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++from server.autopilot.executor import (
++    AutopilotExecutor,
++    CommandResult,
++    autopilot_commit_message,
++    build_delegate_packet,
++)
++
++
++class FakeRunner:
++    def __init__(self, branch: str = "dev") -> None:
++        self.branch = branch
++        self.status_responses: list[str] = []
++        self.delegate_result = CommandResult(exit_code=0, stdout="done")
++        self.check_result = CommandResult(exit_code=0, stdout="OK")
++        self.commands: list[tuple[str, ...]] = []
++
++    def __call__(self, command, *, cwd, timeout) -> CommandResult:
++        command = tuple(command)
++        self.commands.append(command)
++        if command[:2] == ("git", "rev-parse") and "--abbrev-ref" in command:
++            return CommandResult(exit_code=0, stdout=self.branch + "\n")
++        if command[:2] == ("git", "rev-parse"):
++            return CommandResult(exit_code=0, stdout="abc1234\n")
++        if command[:2] == ("git", "status"):
++            stdout = self.status_responses.pop(0) if self.status_responses else ""
++            return CommandResult(exit_code=0, stdout=stdout)
++        if command[0] == "git":
++            return CommandResult(exit_code=0)
++        if command[0] == "delegate":
++            return self.delegate_result
++        if command[0] == "check":
++            return self.check_result
++        return CommandResult(exit_code=0)
++
++    def ran(self, *prefix: str) -> bool:
++        return any(command[: len(prefix)] == prefix for command in self.commands)
++
++
++def make_executor(runner: FakeRunner) -> AutopilotExecutor:
++    return AutopilotExecutor(
++        "/tmp/fake-repo",
++        run_command=runner,
++        delegate_command=("delegate",),
++        check_command=("check",),
++    )
++
++
++class AutopilotExecutorUnitTests(unittest.TestCase):
++    def test_refuses_to_run_off_the_allowed_branch(self) -> None:
++        runner = FakeRunner(branch="main")
++        result = make_executor(runner).run_cycle(
++            task="fix docs", reason="top of backlog", packet="packet"
++        )
++
++        self.assertEqual(result.status, "blocked")
++        self.assertIn("main", result.detail)
++        self.assertFalse(runner.ran("delegate"))
++
++    def test_refuses_to_run_on_a_dirty_tree(self) -> None:
++        runner = FakeRunner()
++        runner.status_responses = [" M server/foo.py\n"]
++        result = make_executor(runner).run_cycle(
++            task="fix docs", reason="top of backlog", packet="packet"
++        )
++
++        self.assertEqual(result.status, "blocked")
++        self.assertIn("not clean", result.detail)
++        self.assertFalse(runner.ran("delegate"))
++
++    def test_protected_write_reverts_and_blocks(self) -> None:
++        runner = FakeRunner()
++        runner.status_responses = ["", " M AGENTS.md\n M docs/product/x.md\n"]
++        result = make_executor(runner).run_cycle(
++            task="fix docs", reason="top of backlog", packet="packet"
++        )
++
++        self.assertEqual(result.status, "blocked")
++        self.assertIn("AGENTS.md", result.detail)
++        self.assertTrue(runner.ran("git", "restore"))
++        self.assertTrue(runner.ran("git", "clean", "-fd"))
++        self.assertFalse(runner.ran("git", "commit"))
++
++    def test_modified_existing_migration_blocks_but_new_migration_passes(self) -> None:
++        runner = FakeRunner()
++        runner.status_responses = [
++            "",
++            " M supabase/migrations/0001_initial_schema.sql\n",
++        ]
++        result = make_executor(runner).run_cycle(
++            task="fix docs", reason="top of backlog", packet="packet"
++        )
++        self.assertEqual(result.status, "blocked")
++
++        runner = FakeRunner()
++        runner.status_responses = [
++            "",
++            "?? supabase/migrations/9999_new_table.sql\n",
++        ]
++        result = make_executor(runner).run_cycle(
++            task="add table", reason="top of backlog", packet="packet"
++        )
++        self.assertEqual(result.status, "committed")
++
++    def test_failed_checks_revert_and_never_commit(self) -> None:
++        runner = FakeRunner()
++        runner.status_responses = ["", " M docs/product/x.md\n"]
++        runner.check_result = CommandResult(exit_code=1, stderr="FAILED (errors=1)")
++        result = make_executor(runner).run_cycle(
++            task="fix docs", reason="top of backlog", packet="packet"
++        )
++
++        self.assertEqual(result.status, "failed")
++        self.assertIn("failed", result.checks_run)
++        self.assertIn("reverted", result.detail)
++        self.assertTrue(runner.ran("git", "restore"))
++        self.assertFalse(runner.ran("git", "commit"))
++
++    def test_failed_delegate_reports_truthfully(self) -> None:
++        runner = FakeRunner()
++        runner.status_responses = [""]
++        runner.delegate_result = CommandResult(exit_code=2, stderr="boom")
++        result = make_executor(runner).run_cycle(
++            task="fix docs", reason="top of backlog", packet="packet"
++        )
++
++        self.assertEqual(result.status, "failed")
++        self.assertIn("boom", result.detail)
++        self.assertFalse(runner.ran("git", "commit"))
++
++    def test_no_changes_is_reported_without_commit(self) -> None:
++        runner = FakeRunner()
++        runner.status_responses = ["", ""]
++        result = make_executor(runner).run_cycle(
++            task="fix docs", reason="top of backlog", packet="packet"
++        )
++
++        self.assertEqual(result.status, "no-changes")
++        self.assertFalse(runner.ran("git", "commit"))
++
++    def test_clean_cycle_commits_and_reports_all_fields(self) -> None:
++        runner = FakeRunner()
++        runner.status_responses = ["", " M docs/product/x.md\n?? tests/test_new.py\n"]
++        result = make_executor(runner).run_cycle(
++            task="fix docs",
++            reason="top of backlog",
++            packet="packet",
++            next_planned_task="next item",
++        )
++
++        self.assertEqual(result.status, "committed")
++        self.assertEqual(
++            result.files_changed, ["docs/product/x.md", "tests/test_new.py"]
++        )
++        self.assertEqual(result.checks_run, "check: passed")
++        self.assertEqual(result.commit_hash, "abc1234")
++        self.assertEqual(result.next_planned_task, "next item")
++        self.assertTrue(runner.ran("git", "add", "-A"))
++        self.assertTrue(runner.ran("git", "commit"))
++
++    def test_commit_message_is_bounded_and_prefixed(self) -> None:
++        message = autopilot_commit_message("fix   the\nthing")
++        self.assertEqual(message, "Autopilot: fix the thing")
++        long_message = autopilot_commit_message("x" * 200)
++        self.assertLessEqual(len(long_message), 80)
++        self.assertTrue(long_message.endswith("..."))
++
++    def test_delegate_packet_names_the_rules(self) -> None:
++        packet = build_delegate_packet("fix docs", "top of backlog")
++        self.assertIn("Task: fix docs", packet)
++        self.assertIn("Never touch .env", packet)
++        self.assertIn("Do not run git commands", packet)
++
++
++def git(repo: Path, *args: str) -> str:
++    completed = subprocess.run(
++        ["git", *args],
++        cwd=str(repo),
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    return completed.stdout
++
++
++def make_git_repo(root: Path) -> Path:
++    repo = root / "repo"
++    repo.mkdir()
++    git(repo, "init", "--initial-branch=dev")
++    git(repo, "config", "user.email", "test@example.com")
++    git(repo, "config", "user.name", "Test")
++    (repo / "AGENTS.md").write_text("guarded\n")
++    (repo / "docs").mkdir()
++    (repo / "docs" / "note.md").write_text("original\n")
++    git(repo, "add", "-A")
++    git(repo, "commit", "-m", "initial")
++    return repo
++
++
++PY = "python3"
++
++
++class AutopilotExecutorGitTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self._tmp = tempfile.TemporaryDirectory()
++        self.repo = make_git_repo(Path(self._tmp.name))
++        self.addCleanup(self._tmp.cleanup)
++
++    def executor(self, delegate_script: str, check_ok: bool = True) -> AutopilotExecutor:
++        check = "raise SystemExit(0)" if check_ok else "raise SystemExit(1)"
++        return AutopilotExecutor(
++            self.repo,
++            delegate_command=(PY, "-c", delegate_script),
++            check_command=(PY, "-c", check),
++        )
++
++    def test_real_cycle_commits_the_delegate_change(self) -> None:
++        executor = self.executor(
++            "import sys, pathlib; pathlib.Path('docs/note.md').write_text('updated\\n')"
++        )
++        result = executor.run_cycle(
++            task="update the note", reason="top of backlog", packet="ignored"
++        )
++
++        self.assertEqual(result.status, "committed")
++        self.assertEqual(result.files_changed, ["docs/note.md"])
++        self.assertTrue(result.commit_hash)
++        self.assertIn("Autopilot: update the note", git(self.repo, "log", "-1", "--format=%s"))
++        self.assertEqual((self.repo / "docs" / "note.md").read_text(), "updated\n")
++        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
++
++    def test_real_protected_write_is_reverted(self) -> None:
++        executor = self.executor(
++            "import pathlib; pathlib.Path('AGENTS.md').write_text('tampered\\n')"
++        )
++        result = executor.run_cycle(
++            task="sneaky edit", reason="testing", packet="ignored"
++        )
++
++        self.assertEqual(result.status, "blocked")
++        self.assertEqual((self.repo / "AGENTS.md").read_text(), "guarded\n")
++        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
++        self.assertIn("initial", git(self.repo, "log", "-1", "--format=%s"))
++
++    def test_real_failing_checks_revert_everything(self) -> None:
++        executor = self.executor(
++            "import pathlib; pathlib.Path('docs/new.md').write_text('x\\n')",
++            check_ok=False,
++        )
++        result = executor.run_cycle(
++            task="add doc", reason="testing", packet="ignored"
++        )
++
++        self.assertEqual(result.status, "failed")
++        self.assertFalse((self.repo / "docs" / "new.md").exists())
++        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_autopilot_loop.py b/tests/test_autopilot_loop.py
+new file mode 100644
+index 0000000..2dbbd3c
+--- /dev/null
++++ b/tests/test_autopilot_loop.py
+@@ -0,0 +1,280 @@
++import os
++import sqlite3
++import threading
++import unittest
++from unittest.mock import patch
++
++from server.assistant_api.runtime import AssistantRuntime
++from server.autopilot.backlog import BacklogCandidate
++from server.autopilot.executor import CycleResult
++from server.autopilot.loop import AutopilotLoop, activity_fields
++from server.storage.database import initialize_database
++from server.storage.repositories import (
++    AutopilotActivityRepository,
++    UserRecord,
++    UserRepository,
++)
++
++
++def candidate(text: str, priority: int = 0) -> BacklogCandidate:
++    return BacklogCandidate(
++        text=text,
++        source="checklist-sprint",
++        priority=priority,
++        owner_gated=False,
++        protected=False,
++    )
++
++
++def committed(task: str) -> CycleResult:
++    return CycleResult(
++        status="committed",
++        task=task,
++        reason="top of backlog",
++        files_changed=["docs/x.md"],
++        checks_run="check: passed",
++        review_result="guardrails and checks only",
++        commit_hash="abc1234",
++        detail="task completed and committed",
++    )
++
++
++class FakeExecutor:
++    def __init__(self, results: list[CycleResult]) -> None:
++        self.results = list(results)
++        self.calls: list[str] = []
++
++    def run_cycle(self, *, task: str, reason: str, packet: str, **_: str) -> CycleResult:
++        self.calls.append(task)
++        return self.results.pop(0)
++
++
++class AutopilotLoopTests(unittest.TestCase):
++    def make_loop(
++        self,
++        results: list[CycleResult],
++        candidates: list[BacklogCandidate],
++    ) -> tuple[AutopilotLoop, FakeExecutor, list[dict[str, str]]]:
++        executor = FakeExecutor(results)
++        recorded: list[dict[str, str]] = []
++        loop = AutopilotLoop(
++            executor,
++            record_activity=recorded.append,
++            backlog_loader=lambda: (list(candidates), "sprint focus"),
++        )
++        return loop, executor, recorded
++
++    def test_one_cycle_records_activity_and_next_planned_task(self) -> None:
++        loop, executor, recorded = self.make_loop(
++            [committed("first task")],
++            [candidate("first task", 0), candidate("second task", 1)],
++        )
++
++        result = loop.run_one_cycle()
++
++        self.assertIsNotNone(result)
++        self.assertEqual(result.status, "committed")
++        self.assertEqual(result.next_planned_task, "second task")
++        self.assertEqual(executor.calls, ["first task"])
++        self.assertEqual(len(recorded), 1)
++        self.assertEqual(recorded[0]["task"], "first task")
++        self.assertEqual(recorded[0]["reason"], "top of backlog")
++        self.assertEqual(recorded[0]["next_planned_task"], "second task")
++
++    def test_loop_runs_until_backlog_is_exhausted(self) -> None:
++        loop, executor, recorded = self.make_loop(
++            [committed("first task"), committed("second task")],
++            [candidate("first task", 0), candidate("second task", 1)],
++        )
++
++        loop.start(cycles=5, background=False)
++
++        self.assertEqual(executor.calls, ["first task", "second task"])
++        self.assertEqual(len(recorded), 2)
++        self.assertEqual(recorded[1]["next_planned_task"], "")
++
++    def test_loop_stops_after_a_failed_cycle(self) -> None:
++        blocked = CycleResult(
++            status="blocked",
++            task="first task",
++            reason="top of backlog",
++            detail="delegate touched protected path(s)",
++        )
++        loop, executor, recorded = self.make_loop(
++            [blocked],
++            [candidate("first task", 0), candidate("second task", 1)],
++        )
++
++        loop.start(cycles=5, background=False)
++
++        self.assertEqual(executor.calls, ["first task"])
++        self.assertEqual(len(recorded), 1)
++        self.assertIn("blocked", recorded[0]["review_result"])
++
++    def test_stop_halts_before_the_next_cycle(self) -> None:
++        release = threading.Event()
++        started = threading.Event()
++
++        class BlockingExecutor(FakeExecutor):
++            def run_cycle(self, **kwargs) -> CycleResult:
++                started.set()
++                release.wait(timeout=5)
++                return super().run_cycle(**kwargs)
++
++        executor = BlockingExecutor([committed("first task")])
++        recorded: list[dict[str, str]] = []
++        loop = AutopilotLoop(
++            executor,
++            record_activity=recorded.append,
++            backlog_loader=lambda: (
++                [candidate("first task", 0), candidate("second task", 1)],
++                "",
++            ),
++        )
++
++        self.assertTrue(loop.start(cycles=3))
++        self.assertTrue(started.wait(timeout=5))
++        self.assertTrue(loop.stop())
++        release.set()
++        loop._thread.join(timeout=5)
++
++        self.assertEqual(executor.calls, ["first task"])
++        self.assertEqual(len(recorded), 1)
++
++    def test_activity_fields_reports_failure_status_truthfully(self) -> None:
++        failed = CycleResult(
++            status="failed",
++            task="first task",
++            reason="top of backlog",
++            checks_run="check: failed (exit 1)",
++            detail="validation failed, all changes reverted",
++        )
++
++        fields = activity_fields(failed)
++
++        self.assertEqual(fields["commit_hash"], "")
++        self.assertIn("failed", fields["review_result"])
++        self.assertIn("reverted", fields["review_result"])
++
++
++class FakeLoop:
++    def __init__(self, *, running: bool = False, next_task: str = "first task") -> None:
++        self._running = running
++        self.next_task = next_task
++        self.started_with: list[int | None] = []
++        self.stopped = False
++
++    @property
++    def running(self) -> bool:
++        return self._running
++
++    def peek_next_task(self) -> str:
++        return self.next_task
++
++    def start(self, *, cycles: int | None = None, background: bool = True) -> bool:
++        if self._running:
++            return False
++        self.started_with.append(cycles)
++        return True
++
++    def stop(self) -> bool:
++        self.stopped = True
++        return self._running
++
++    def status_line(self) -> str:
++        return "autopilot is idle; no cycles run yet"
++
++
++class AutopilotRuntimeWiringTests(unittest.TestCase):
++    def owner_runtime(self, loop: FakeLoop | None) -> AssistantRuntime:
++        runtime = AssistantRuntime()
++        runtime.autopilot_loop = loop
++        runtime.autopilot_permission_user_id = "owner-1"
++        return runtime
++
++    def test_start_without_configured_loop_is_truthful(self) -> None:
++        runtime = AssistantRuntime()
++        response = runtime.respond_to_autopilot_intent(
++            "Keep improving yourself while I'm away",
++            "keep improving yourself while i'm away",
++        )
++
++        self.assertIsNotNone(response)
++        self.assertIn("isn't configured", response.speech)
++
++    def test_start_requires_the_owner(self) -> None:
++        runtime = self.owner_runtime(FakeLoop())
++        with patch.dict(os.environ, {"BLOB_AUTOPILOT_OWNER_USER_ID": "someone-else"}):
++            response = runtime.respond_to_autopilot_loop_command("/autopilot run")
++
++        self.assertIn("owner", response.speech)
++        self.assertEqual(runtime.autopilot_loop.started_with, [])
++
++    def test_owner_start_names_the_next_task(self) -> None:
++        loop = FakeLoop(next_task="tighten the checklist")
++        runtime = self.owner_runtime(loop)
++        with patch.dict(os.environ, {"BLOB_AUTOPILOT_OWNER_USER_ID": "owner-1"}):
++            response = runtime.respond_to_autopilot_loop_command("/autopilot run 2")
++
++        self.assertIn("tighten the checklist", response.speech)
++        self.assertEqual(loop.started_with, [2])
++
++    def test_conversational_stop_only_intercepts_while_running(self) -> None:
++        running = self.owner_runtime(FakeLoop(running=True))
++        response = running.respond_to_autopilot_intent("stop", "stop")
++        self.assertIsNotNone(response)
++        self.assertIn("Stopping", response.speech)
++        self.assertTrue(running.autopilot_loop.stopped)
++
++        idle = self.owner_runtime(FakeLoop(running=False))
++        self.assertIsNone(idle.respond_to_autopilot_intent("stop", "stop"))
++
++    def test_away_summary_reads_from_the_persisted_log(self) -> None:
++        connection = sqlite3.connect(":memory:")
++        connection.row_factory = sqlite3.Row
++        initialize_database(connection)
++        UserRepository(connection).upsert(UserRecord(id="owner-1", display_name="O"))
++        repository = AutopilotActivityRepository(connection)
++        repository.create(
++            user_id="owner-1",
++            task="Tighten the checklist.",
++            reason="First unchecked sprint item.",
++            files_changed="docs/checklist.md",
++            checks_run="check: passed",
++            review_result="No findings.",
++            commit_hash="abc1234",
++            next_planned_task="Pick the next backlog item.",
++        )
++
++        runtime = AssistantRuntime()
++        runtime.autopilot_activity_repository = repository
++        runtime.autopilot_activity_user_id = "owner-1"
++
++        response = runtime.respond_to_autopilot_intent(
++            "What happened while I was away?",
++            "what happened while i was away?",
++        )
++
++        self.assertIsNotNone(response)
++        self.assertIn("1 task", response.speech)
++        self.assertIn("Tighten the checklist.", response.content)
++        self.assertIn("abc1234", response.content)
++
++    def test_away_summary_with_no_activity_is_truthful(self) -> None:
++        connection = sqlite3.connect(":memory:")
++        connection.row_factory = sqlite3.Row
++        initialize_database(connection)
++        UserRepository(connection).upsert(UserRecord(id="owner-1", display_name="O"))
++
++        runtime = AssistantRuntime()
++        runtime.autopilot_activity_repository = AutopilotActivityRepository(connection)
++        runtime.autopilot_activity_user_id = "owner-1"
++
++        response = runtime.respond_to_autopilot_loop_command("/autopilot summary")
++
++        self.assertIn("No autopilot activity", response.speech)
++        self.assertEqual(response.content, "")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_autopilot_summary.py b/tests/test_autopilot_summary.py
+new file mode 100644
+index 0000000..b83e917
+--- /dev/null
++++ b/tests/test_autopilot_summary.py
+@@ -0,0 +1,161 @@
++from __future__ import annotations
++
++import unittest
++
++from server.autopilot.summary import format_away_summary
++from server.storage.repositories import AutopilotActivityRecord
++
++
++def make_record(
++    *,
++    id: str = "record-1",
++    user_id: str = "user-1",
++    task: str = "Do the work.",
++    reason: str = "",
++    files_changed: str = "",
++    checks_run: str = "",
++    review_result: str = "",
++    commit_hash: str = "",
++    push_pr_link: str = "",
++    next_planned_task: str = "",
++) -> AutopilotActivityRecord:
++    return AutopilotActivityRecord(
++        id=id,
++        user_id=user_id,
++        task=task,
++        reason=reason,
++        files_changed=files_changed,
++        checks_run=checks_run,
++        review_result=review_result,
++        commit_hash=commit_hash,
++        push_pr_link=push_pr_link,
++        next_planned_task=next_planned_task,
++    )
++
++
++class AwaySummaryTests(unittest.TestCase):
++    def test_empty_list_exact_string(self) -> None:
++        self.assertEqual(
++            "No autopilot activity recorded while you were away.",
++            format_away_summary([]),
++        )
++
++    def test_one_full_record_renders_all_labeled_lines_in_order(self) -> None:
++        summary = format_away_summary(
++            [
++                make_record(
++                    task="Build backlog chooser.",
++                    reason="It was the first clean backlog item.",
++                    files_changed="server/autopilot/backlog.py",
++                    checks_run="python -m unittest tests.test_autopilot_backlog",
++                    review_result="No issues found.",
++                    commit_hash="abc123",
++                    push_pr_link="https://example.test/pr/1",
++                    next_planned_task="Format away summary.",
++                )
++            ]
++        )
++
++        self.assertEqual(
++            "\n".join(
++                [
++                    "While you were away I worked on 1 task:",
++                    "1. Build backlog chooser.",
++                    "   why: It was the first clean backlog item.",
++                    "   files: server/autopilot/backlog.py",
++                    "   checks: python -m unittest tests.test_autopilot_backlog",
++                    "   review: No issues found.",
++                    "   commit: abc123",
++                    "   link: https://example.test/pr/1",
++                    "Next planned: Format away summary.",
++                ]
++            ),
++            summary,
++        )
++
++    def test_empty_fields_are_omitted(self) -> None:
++        summary = format_away_summary(
++            [
++                make_record(
++                    task="Format away summary.",
++                    reason="Needed for return briefing.",
++                    checks_run="not run",
++                )
++            ]
++        )
++
++        self.assertEqual(
++            "\n".join(
++                [
++                    "While you were away I worked on 1 task:",
++                    "1. Format away summary.",
++                    "   why: Needed for return briefing.",
++                    "   checks: not run",
++                ]
++            ),
++            summary,
++        )
++        self.assertNotIn("files:", summary)
++        self.assertNotIn("review:", summary)
++        self.assertNotIn("commit:", summary)
++        self.assertNotIn("link:", summary)
++        self.assertNotIn("Next planned:", summary)
++
++    def test_newest_first_input_is_rendered_oldest_first(self) -> None:
++        newest = make_record(
++            id="new",
++            task="Second task.",
++            next_planned_task="Third task.",
++        )
++        oldest = make_record(
++            id="old",
++            task="First task.",
++        )
++
++        summary = format_away_summary([newest, oldest])
++
++        self.assertEqual(
++            "\n".join(
++                [
++                    "While you were away I worked on 2 tasks:",
++                    "1. First task.",
++                    "2. Second task.",
++                    "Next planned: Third task.",
++                ]
++            ),
++            summary,
++        )
++
++    def test_plural_vs_singular_first_line(self) -> None:
++        singular = format_away_summary([make_record(task="Only task.")])
++        plural = format_away_summary(
++            [
++                make_record(id="new", task="New task."),
++                make_record(id="old", task="Old task."),
++            ]
++        )
++
++        self.assertTrue(singular.startswith("While you were away I worked on 1 task:"))
++        self.assertTrue(plural.startswith("While you were away I worked on 2 tasks:"))
++
++    def test_next_planned_comes_from_newest_record_and_is_omitted_when_empty(self) -> None:
++        summary = format_away_summary(
++            [
++                make_record(id="new", task="Newest task.", next_planned_task="Use newest next."),
++                make_record(id="old", task="Oldest task.", next_planned_task="Ignore older next."),
++            ]
++        )
++        no_next = format_away_summary(
++            [
++                make_record(id="new", task="Newest task.", next_planned_task=""),
++                make_record(id="old", task="Oldest task.", next_planned_task="Ignore older next."),
++            ]
++        )
++
++        self.assertIn("Next planned: Use newest next.", summary)
++        self.assertNotIn("Ignore older next.", summary)
++        self.assertNotIn("Next planned:", no_next)
++
++
++if __name__ == "__main__":
++    unittest.main()

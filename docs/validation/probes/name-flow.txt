@@ -1,0 +1,5 @@
+# Pending-name lane — shakeout-001 P1.4 retest.
+# A capability question must interrupt the name ask, not be eaten as a name.
+blob
+hi
+what can you do right now? ;; source=server

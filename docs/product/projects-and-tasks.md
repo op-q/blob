@@ -7,12 +7,24 @@ Users should be able to talk naturally first. Blob can introduce projects only
 when durable context would make the work easier to hold. Blob should not suggest
 tasks unless the user asks to create, capture, queue, plan, or track work.
 
+## Global User Profile Memory
+
+Each user should have one global profile memory that Blob can use everywhere:
+normal conversation, connector choice, project work, and delegated background
+work. This profile is Blob's compact "who this user is" note: stable facts,
+working style, preferences, recurring constraints, and useful context.
+
+The profile should stay separate from ordinary notes so "list my notes" does
+not become a dump of system context. Users can still update it by talking to
+Blob, for example with `remember profile: ...`.
+
 ## Projects
 
 A project is a durable work context.
 
 Projects can contain:
 
+- overview note
 - goal
 - people
 - connected services
@@ -49,6 +61,11 @@ Blob should translate product terms into plain language:
 
 Blob should not recommend a project just because the user asks for a small
 answer, a daily routine, a quick note, or a one-off reminder.
+
+Every project should have one `Overview` note. It is Blob's compact project
+brief: purpose, important assumptions, and what Blob should keep in mind when it
+answers, plans, delegates to another worker, or resumes work later. The
+overview is project-owned state and should travel with project-scoped work.
 
 ## Queued Tasks
 

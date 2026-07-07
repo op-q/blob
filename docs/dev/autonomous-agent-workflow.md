@@ -109,6 +109,42 @@ Handoff:
 <what to update in checklist/save and what to report>
 ```
 
+## Project To Coding-Agent Flow
+
+The MVP target is one conversation that can drive a real code change from a
+Blob project:
+
+1. Blob enters or confirms the current project.
+2. Blob records the objective, scope, constraints, and validation target.
+3. Blob produces or dispatches a Codex task packet.
+4. Codex returns a result with either a real diff/proposed files, validation
+   output, or a blocker.
+5. Blob stores the result in task/activity state.
+6. Blob routes "open a PR" through GitHub only when a real diff is available
+   and approval is satisfied.
+7. Blob can produce a Claude review/handoff packet for the same project state.
+
+Codex web/cloud is a valid no-local-computer path when the user has connected
+GitHub in Codex and configured the repository environment. In that mode Codex
+works in a hosted container, checks out the repository, edits files, runs
+checks, shows a diff, and can open a pull request through its GitHub
+integration. Blob still needs to track this as project work and must not claim
+success without a real Codex/GitHub result.
+
+Current repair checkpoints from the 2026-07-06 terminal chat shakeout:
+
+- Route natural project mutations such as "create a project called X",
+  "enter it", and "enter X" through server-owned project logic.
+- Route "use Codex for this task" from current project state to Codex packet
+  creation or real dispatch.
+- Route Codex status/key-health questions deterministically.
+- Stop leaking internal connector ids such as `codex_cloud` in user-facing
+  speech.
+- Accept a real Codex diff/result into Blob state before GitHub PR creation.
+- Route "ask Claude to review" to a Claude task packet or an honest manual
+  handoff.
+- Route natural current-task and connector-inventory questions to server state.
+
 ## Start Prompt For Codex Or Claude
 
 Use this when starting a fresh coding-agent session for Blob:

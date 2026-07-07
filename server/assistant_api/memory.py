@@ -15,6 +15,7 @@ class MemoryKind(StrEnum):
     FACT = "fact"
     NOTE = "note"
     PREFERENCE = "preference"
+    PROFILE = "profile"
     ROUTINE = "routine"
 
 

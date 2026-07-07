@@ -89,6 +89,28 @@ class TaskRunEntryRecord:
 
 
 @dataclass(frozen=True)
+class AutopilotActivityRecord:
+    id: str
+    user_id: str
+    task: str
+    reason: str = ""
+    files_changed: str = ""
+    checks_run: str = ""
+    review_result: str = ""
+    commit_hash: str = ""
+    push_pr_link: str = ""
+    next_planned_task: str = ""
+
+
+@dataclass(frozen=True)
+class AutopilotPermissionGrantRecord:
+    id: str
+    user_id: str
+    action: str
+    status: str = "active"
+
+
+@dataclass(frozen=True)
 class ProjectRecord:
     id: str
     user_id: str
@@ -147,6 +169,32 @@ class UserRepository:
             display_name=row["display_name"],
             email=row["email"],
         )
+
+    def get_current_project_id(self, user_id: str) -> str | None:
+        row = self.connection.execute(
+            "SELECT current_project_id FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        return row["current_project_id"]
+
+    def set_current_project_id(
+        self,
+        user_id: str,
+        project_id: str | None,
+    ) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE users
+                SET current_project_id = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (project_id, user_id),
+            )
 
 
 class ConnectorRepository:
@@ -267,6 +315,36 @@ class ConnectorRepository:
             verification_message=row["verification_message"],
             icon=row["icon"],
         )
+
+    def update_definition_status(
+        self,
+        name: str,
+        *,
+        status: str,
+        status_message: str = "",
+        verification_status: str | None = None,
+        verification_message: str | None = None,
+    ) -> ConnectorDefinitionRecord | None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE connector_definitions
+                SET status = ?,
+                    status_message = ?,
+                    verification_status = coalesce(?, verification_status),
+                    verification_message = coalesce(?, verification_message),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE name = ?
+                """,
+                (
+                    status,
+                    status_message,
+                    verification_status,
+                    verification_message,
+                    name,
+                ),
+            )
+        return self.get_definition(name)
 
     def list_definitions(self) -> list[ConnectorDefinitionRecord]:
         rows = self.connection.execute(
@@ -839,11 +917,146 @@ class WorkerRepository:
         ]
 
 
+class AutopilotActivityRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def create(
+        self,
+        *,
+        user_id: str,
+        task: str,
+        reason: str = "",
+        files_changed: str = "",
+        checks_run: str = "",
+        review_result: str = "",
+        commit_hash: str = "",
+        push_pr_link: str = "",
+        next_planned_task: str = "",
+    ) -> AutopilotActivityRecord:
+        record = AutopilotActivityRecord(
+            id=str(uuid4()),
+            user_id=user_id,
+            task=task.strip(),
+            reason=reason.strip(),
+            files_changed=files_changed.strip(),
+            checks_run=checks_run.strip(),
+            review_result=review_result.strip(),
+            commit_hash=commit_hash.strip(),
+            push_pr_link=push_pr_link.strip(),
+            next_planned_task=next_planned_task.strip(),
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO autopilot_activity_log
+                    (
+                        id, user_id, task, reason, files_changed, checks_run,
+                        review_result, commit_hash, push_pr_link,
+                        next_planned_task
+                    )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.id,
+                    record.user_id,
+                    record.task,
+                    record.reason,
+                    record.files_changed,
+                    record.checks_run,
+                    record.review_result,
+                    record.commit_hash,
+                    record.push_pr_link,
+                    record.next_planned_task,
+                ),
+            )
+        return record
+
+    def list_for_user(
+        self,
+        user_id: str,
+        *,
+        limit: int = 10,
+    ) -> list[AutopilotActivityRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT
+                id, user_id, task, reason, files_changed, checks_run,
+                review_result, commit_hash, push_pr_link, next_planned_task
+            FROM autopilot_activity_log
+            WHERE user_id = ?
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        ).fetchall()
+        return [autopilot_activity_from_row(row) for row in rows]
+
+
+class AutopilotPermissionRepository:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def grant(self, *, user_id: str, action: str) -> AutopilotPermissionGrantRecord:
+        grant_id = str(uuid4())
+        normalized_action = action.strip()
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO autopilot_permission_grants (id, user_id, action, status)
+                VALUES (?, ?, ?, 'active')
+                ON CONFLICT(user_id, action) DO UPDATE SET
+                    status = 'active',
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (grant_id, user_id, normalized_action),
+            )
+        record = self.get(user_id, normalized_action)
+        assert record is not None
+        return record
+
+    def revoke(self, *, user_id: str, action: str) -> AutopilotPermissionGrantRecord | None:
+        normalized_action = action.strip()
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE autopilot_permission_grants
+                SET status = 'revoked',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = ? AND action = ?
+                """,
+                (user_id, normalized_action),
+            )
+        return self.get(user_id, normalized_action)
+
+    def get(
+        self,
+        user_id: str,
+        action: str,
+    ) -> AutopilotPermissionGrantRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT id, user_id, action, status
+            FROM autopilot_permission_grants
+            WHERE user_id = ? AND action = ?
+            """,
+            (user_id, action.strip()),
+        ).fetchone()
+        if row is None:
+            return None
+        return autopilot_permission_from_row(row)
+
+    def is_allowed(self, *, user_id: str, action: str) -> bool:
+        grant = self.get(user_id, action)
+        return grant is not None and grant.status == "active"
+
+
 def auth_type_for_connector(connector_name: str) -> str:
-    if connector_name in {"github", "calendar"}:
-        return "oauth"
-    if connector_name == "web_search":
+    # github connects with a personal access token, not an OAuth grant.
+    if connector_name in {"codex_cloud", "github", "web_search"}:
         return "api_key"
+    if connector_name == "calendar":
+        return "oauth"
     return "manual"
 
 
@@ -892,6 +1105,30 @@ def task_run_entry_from_row(row: sqlite3.Row) -> TaskRunEntryRecord:
         id=row["id"],
         task_id=row["task_id"],
         summary=row["summary"],
+    )
+
+
+def autopilot_activity_from_row(row: sqlite3.Row) -> AutopilotActivityRecord:
+    return AutopilotActivityRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        task=row["task"],
+        reason=row["reason"],
+        files_changed=row["files_changed"],
+        checks_run=row["checks_run"],
+        review_result=row["review_result"],
+        commit_hash=row["commit_hash"],
+        push_pr_link=row["push_pr_link"],
+        next_planned_task=row["next_planned_task"],
+    )
+
+
+def autopilot_permission_from_row(row: sqlite3.Row) -> AutopilotPermissionGrantRecord:
+    return AutopilotPermissionGrantRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        action=row["action"],
+        status=row["status"],
     )
 
 

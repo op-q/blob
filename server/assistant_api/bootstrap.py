@@ -11,6 +11,8 @@ from server.connectors.services import ServiceRegistry
 from server.reasoning.ollama_provider import OllamaReasoningProvider
 from server.reasoning.openai_provider import OpenAIResponsesProvider
 from server.storage import (
+    AutopilotActivityRepository,
+    AutopilotPermissionRepository,
     ConnectorRepository,
     MemoryRepository,
     ProjectNoteRepository,
@@ -47,7 +49,7 @@ def load_dotenv() -> None:
             os.environ[key] = value
 
 
-def build_runtime_from_environment() -> AssistantRuntime:
+def build_runtime_from_environment(user_id: str | None = None) -> AssistantRuntime:
     reasoning_provider = (
         OllamaReasoningProvider.from_environment()
         or OpenAIResponsesProvider.from_environment()
@@ -57,7 +59,7 @@ def build_runtime_from_environment() -> AssistantRuntime:
             f"[blob] reasoning provider: {reasoning_provider.__class__.__name__}",
             file=sys.stderr,
         )
-    repos = build_local_repositories_from_environment()
+    repos = build_local_repositories_from_environment(user_id=user_id)
     kwargs: dict = {
         "memory_repository": repos[0],
         "memory_user_id": repos[1],
@@ -68,43 +70,19 @@ def build_runtime_from_environment() -> AssistantRuntime:
         "project_repository": repos[6],
         "project_note_repository": repos[7],
         "project_user_id": repos[8],
+        "autopilot_activity_repository": repos[9],
+        "autopilot_activity_user_id": repos[10],
+        "autopilot_permission_repository": repos[11],
+        "autopilot_permission_user_id": repos[12],
+        "user_repository": repos[13] if len(repos) > 13 else None,
     }
-    # Fall back to a stored codex_cloud key if no env-var reasoning provider.
-    # This lets users connect once and have the CLI work on every restart
-    # without setting OPENAI_API_KEY in their environment.
-    if reasoning_provider is None and repos[2] is not None and repos[3] is not None:
-        reasoning_provider = _reasoning_provider_from_stored_key(repos[2], repos[3])
-        if reasoning_provider is not None:
-            print(
-                "[blob] reasoning provider: stored codex_cloud OpenAI key",
-                file=sys.stderr,
-            )
+    # The user's stored codex_cloud key must never become Blob's reasoning
+    # brain: Codex is a delegated coding tool behind the connector boundary.
+    # Blob's brain comes only from OLLAMA_MODEL / OPENAI_API_KEY environment
+    # configuration, else the deterministic offline provider.
     if reasoning_provider is not None:
         kwargs["reasoning_provider"] = reasoning_provider
     return AssistantRuntime(**kwargs)
-
-
-def _reasoning_provider_from_stored_key(
-    connector_repo: "ConnectorRepository",
-    user_id: str,
-) -> "OpenAIResponsesProvider | None":
-    """Return an OpenAIResponsesProvider from the stored codex_cloud key, if any."""
-    try:
-        connection = connector_repo.get_connection(user_id, "codex_cloud")
-        if connection is None or not connection.credentials_encrypted:
-            return None
-        from server.auth.encryption import safe_decrypt_with_salt
-        creds = safe_decrypt_with_salt(
-            connection.credentials_encrypted,
-            connection.credential_salt,
-            connection.user_id,
-        )
-        key = creds.get("key", "").strip()
-        if not key:
-            return None
-        return OpenAIResponsesProvider(api_key=key)
-    except Exception:
-        return None
 
 
 def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str | None]:
@@ -112,7 +90,10 @@ def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str 
     return repos[0], repos[1]
 
 
-def build_local_repositories_from_environment() -> tuple[
+def build_local_repositories_from_environment(
+    *,
+    user_id: str | None = None,
+) -> tuple[
     MemoryRepository | None,
     str | None,
     ConnectorRepository | None,
@@ -122,17 +103,31 @@ def build_local_repositories_from_environment() -> tuple[
     ProjectRepository | None,
     ProjectNoteRepository | None,
     str | None,
+    AutopilotActivityRepository | None,
+    str | None,
+    AutopilotPermissionRepository | None,
+    str | None,
+    UserRepository | None,
 ]:
     if os.environ.get("ASSISTANT_DISABLE_MEMORY", "").lower() in {"1", "true", "yes"}:
-        return None, None, None, None, None, None, None, None, None
+        return (
+            None, None, None, None, None, None, None,
+            None, None, None, None, None, None, None,
+        )
 
     connection = connect()
     initialize_database(connection)
-    user_id = os.environ.get("ASSISTANT_LOCAL_USER_ID", "local-terminal")
-    UserRepository(connection).upsert(
+    resolved_user_id = user_id or os.environ.get("ASSISTANT_LOCAL_USER_ID", "local-terminal")
+    user_repository = UserRepository(connection)
+    user_repository.upsert(
         UserRecord(
-            id=user_id,
-            display_name=os.environ.get("ASSISTANT_LOCAL_DISPLAY_NAME", "Local Terminal"),
+            id=resolved_user_id,
+            display_name=(
+                os.environ.get("ASSISTANT_LOCAL_DISPLAY_NAME")
+                if user_id is None
+                else None
+            )
+            or ("Local Terminal" if user_id is None else "Blob user"),
         )
     )
     connector_repository = ConnectorRepository(connection)
@@ -142,14 +137,19 @@ def build_local_repositories_from_environment() -> tuple[
     connector_repository.seed_from_registry(registry)
     return (
         MemoryRepository(connection),
-        user_id,
+        resolved_user_id,
         connector_repository,
-        user_id,
+        resolved_user_id,
         TaskRepository(connection),
-        user_id,
+        resolved_user_id,
         ProjectRepository(connection),
         ProjectNoteRepository(connection),
-        user_id,
+        resolved_user_id,
+        AutopilotActivityRepository(connection),
+        resolved_user_id,
+        AutopilotPermissionRepository(connection),
+        resolved_user_id,
+        user_repository,
     )
 
 
