@@ -39,9 +39,17 @@ export function BlobTurnPanel({ turn }: BlobTurnPanelProps) {
           </Text>
         ) : null}
         {turn.content ? (
-          <Text style={styles.contentText}>
-            {turn.content}
-          </Text>
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            showsHorizontalScrollIndicator={false}
+            style={styles.contentBlock}
+            contentContainerStyle={styles.contentBlockInner}
+          >
+            <Text style={styles.contentText}>
+              {turn.content}
+            </Text>
+          </ScrollView>
         ) : null}
         {turn.workStatus ? (
           <Text numberOfLines={2} style={styles.workText}>
@@ -80,12 +88,21 @@ const styles = StyleSheet.create({
     letterSpacing: typography.letterSpacing,
     lineHeight: 22
   },
+  contentBlock: {
+    backgroundColor: colors.field,
+    borderRadius: radius.primary,
+    width: "100%"
+  },
+  contentBlockInner: {
+    padding: spacing.md
+  },
+  // Server-formatted data: keep it monospaced and unwrapped so aligned
+  // lists/tables read exactly as the server rendered them.
   contentText: {
-    color: colors.muted,
-    fontFamily: typography.family.regular,
-    fontSize: typography.sizeSmall,
-    letterSpacing: typography.letterSpacing,
-    lineHeight: 20
+    color: colors.textDark,
+    fontFamily: typography.family.mono,
+    fontSize: typography.sizeMicro,
+    lineHeight: 18
   },
   sourceText: {
     color: colors.muted,

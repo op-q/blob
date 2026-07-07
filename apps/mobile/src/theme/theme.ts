@@ -1,3 +1,5 @@
+import { Platform } from "react-native";
+
 export const colors = {
   background: "#FFFFFF",
   border: "#DEDBD4",
@@ -38,7 +40,9 @@ export const fontFamily = {
   regular: "SpaceGrotesk-Regular",
   medium: "SpaceGrotesk-Medium",
   semiBold: "SpaceGrotesk-SemiBold",
-  bold: "SpaceGrotesk-Bold"
+  bold: "SpaceGrotesk-Bold",
+  // Server-formatted content blocks keep their alignment; system mono only.
+  mono: Platform.select({ ios: "Menlo", default: "monospace" })
 } as const;
 
 export const typography = {
