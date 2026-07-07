@@ -19,6 +19,8 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - exercised only without FastAPI
     Request = Any  # type: ignore[assignment, misc]
 
+from server.connectors.policy import mcp_candidate_from_fields, split_csv_field
+
 from .app import ApiApplication, create_app
 from .background_work import WorkRun, WorkRunEvent
 from .chat_logs import ChatSessionLogger
@@ -180,6 +182,45 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         return {
             "connector": connector_name,
             "status": final_status,
+            "response": assistant_response_to_dict(response),
+        }
+
+    @fastapi_app.post("/v1/connectors/mcp/admit")
+    async def admit_mcp_connector(request: Request) -> dict[str, object]:
+        from fastapi import HTTPException
+
+        runtime = _runtime_for_request(application, request)
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        body = body or {}
+        name = str(body.get("name") or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Give the MCP server a name.")
+
+        raw_actions = body.get("actions")
+        if isinstance(raw_actions, list):
+            actions = tuple(str(action).strip() for action in raw_actions if str(action).strip())
+        else:
+            actions = split_csv_field(str(raw_actions or ""))
+
+        candidate = mcp_candidate_from_fields(
+            name,
+            docs_url=str(body.get("docs_url") or "").strip() or None,
+            description=str(body.get("description") or "").strip(),
+            transport=str(body.get("transport") or "").strip(),
+            command=str(body.get("command") or "").strip() or None,
+            endpoint=str(body.get("url") or "").strip() or None,
+            actions=actions,
+        )
+        # Admission only: this records/evaluates the candidate. Tool execution
+        # stays behind the connector policy gate and per-call approvals.
+        decision, response = runtime.admit_mcp_candidate(candidate)
+        return {
+            "name": name,
+            "status": decision.status.value,
             "response": assistant_response_to_dict(response),
         }
 

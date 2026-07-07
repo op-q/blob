@@ -1052,10 +1052,11 @@ class AutopilotPermissionRepository:
 
 
 def auth_type_for_connector(connector_name: str) -> str:
-    if connector_name in {"github", "calendar"}:
-        return "oauth"
-    if connector_name == "web_search":
+    # github connects with a personal access token, not an OAuth grant.
+    if connector_name in {"codex_cloud", "github", "web_search"}:
         return "api_key"
+    if connector_name == "calendar":
+        return "oauth"
     return "manual"
 
 

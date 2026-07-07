@@ -154,6 +154,109 @@ export async function fetchWorkRun(
   return workRun;
 }
 
+export type BlobConnectorInfo = {
+  authType: string | null;
+  keyUrl: string | null;
+  label: string | null;
+  name: string;
+  status: string | null;
+};
+
+// Server-owned card metadata for one connector. Returns null on any failure so
+// the connect prompt can fall back to a plain key card instead of blocking.
+export async function fetchConnectorInfo(
+  apiUrl: string,
+  accessToken: string | null | undefined,
+  connector: string
+): Promise<BlobConnectorInfo | null> {
+  const headers: Record<string, string> = {};
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  try {
+    const response = await fetch(`${apiUrl}/v1/connectors`, {
+      headers,
+      method: "GET"
+    });
+    if (!response.ok) {
+      return null;
+    }
+
+    const data = (await response.json()) as Record<string, unknown>;
+    const rows = Array.isArray(data.connectors) ? data.connectors : [];
+    for (const row of rows) {
+      const record = objectOrNull(row);
+      if (!record || stringOrNull(record.name) !== connector) {
+        continue;
+      }
+      return {
+        authType: stringOrNull(record.auth_type),
+        keyUrl: stringOrNull(record.key_url),
+        label: stringOrNull(record.label),
+        name: connector,
+        status: stringOrNull(record.status)
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export type BlobMcpAdmitFields = {
+  actions: string;
+  command: string;
+  docsUrl: string;
+  name: string;
+  url: string;
+};
+
+export type BlobMcpAdmitResult = {
+  status: string | null;
+  turn: BlobTurnResult;
+};
+
+// Structured MCP admission: records/evaluates a candidate server-side.
+// Execution stays behind the connector policy gate and per-call approvals.
+export async function admitMcpConnector(
+  apiUrl: string,
+  accessToken: string | null | undefined,
+  fields: BlobMcpAdmitFields
+): Promise<BlobMcpAdmitResult> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json"
+  };
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  const response = await fetch(`${apiUrl}/v1/connectors/mcp/admit`, {
+    body: JSON.stringify({
+      actions: fields.actions.trim(),
+      command: fields.command.trim(),
+      docs_url: fields.docsUrl.trim(),
+      name: fields.name.trim(),
+      url: fields.url.trim()
+    }),
+    headers,
+    method: "POST"
+  });
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+
+  if (!response.ok) {
+    const detail = stringOrNull(data.detail) ?? `Blob API returned ${response.status}.`;
+    throw new Error(detail);
+  }
+
+  return {
+    status: stringOrNull(data.status),
+    turn: parseTurnResult(apiUrl, objectOrNull(data.response) ?? data, {
+      transcript: null
+    })
+  };
+}
+
 export async function connectConnector(
   apiUrl: string,
   accessToken: string | null | undefined,

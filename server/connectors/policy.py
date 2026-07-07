@@ -270,6 +270,43 @@ def parse_mcp_candidate(raw: str) -> ConnectorAdmissionRequest:
     )
 
 
+def mcp_candidate_from_fields(
+    name: str,
+    *,
+    docs_url: str | None = None,
+    description: str = "",
+    transport: str = "",
+    command: str | None = None,
+    endpoint: str | None = None,
+    actions: tuple[str, ...] = (),
+) -> ConnectorAdmissionRequest:
+    """Build an MCP admission candidate from structured client fields.
+
+    Mirrors parse_mcp_candidate defaults so structured entry (mobile connector
+    card) and raw text entry ('connect mcp ...') admit identically.
+    """
+    resolved_transport = transport.strip().lower()
+    if not resolved_transport:
+        if command:
+            resolved_transport = "stdio"
+        elif endpoint:
+            resolved_transport = "http"
+    source_locator = (endpoint or command or docs_url or "").strip()
+    auth_method = "env" if resolved_transport == "stdio" else ""
+
+    return ConnectorAdmissionRequest(
+        name=name.strip(),
+        docs_url=(docs_url or "").strip() or None,
+        description=description.strip(),
+        category="mcp",
+        auth_method=auth_method,
+        actions=actions,
+        source_type="mcp",
+        source_locator=source_locator,
+        transport=resolved_transport,
+    )
+
+
 def parse_key_value_fields(raw: str) -> dict[str, str]:
     fields: dict[str, str] = {}
     for part in split_candidate_parts(raw):

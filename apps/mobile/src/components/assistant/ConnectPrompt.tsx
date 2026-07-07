@@ -1,36 +1,38 @@
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 
+import type { BlobMcpAdmitFields } from "../../features/assistant/blobApi";
 import { colors, radius, spacing, typography } from "../../theme/theme";
 import type { BlobPrompt } from "../../types/blob";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 
 type ConnectPromptProps = {
+  onAdmitMcp: (fields: BlobMcpAdmitFields) => Promise<void>;
   onConnect: (connector: string, key: string) => Promise<void>;
   prompt: BlobPrompt | null;
 };
 
-const CONNECTOR_LABELS: Record<string, string> = {
-  calendar: "Calendar",
-  codex_cloud: "Codex",
-  github: "GitHub",
-  web_search: "Web Search"
+const EMPTY_MCP_FIELDS: BlobMcpAdmitFields = {
+  actions: "",
+  command: "",
+  docsUrl: "",
+  name: "",
+  url: ""
 };
 
-function connectorLabel(connector: string) {
-  return CONNECTOR_LABELS[connector] ?? connector.replace(/_/g, " ");
-}
-
 // Temporary Blob-summoned prompt surface. Secrets go straight from mobile to
-// the user's Blob server; they never pass through chat.
-export function ConnectPrompt({ onConnect, prompt }: ConnectPromptProps) {
+// the user's Blob server; they never pass through chat. The connector label,
+// auth type, and key link are server-owned metadata from GET /v1/connectors.
+export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptProps) {
   const [key, setKey] = useState("");
+  const [mcpFields, setMcpFields] = useState<BlobMcpAdmitFields>(EMPTY_MCP_FIELDS);
   const [status, setStatus] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     setKey("");
+    setMcpFields(EMPTY_MCP_FIELDS);
     setStatus(null);
   }, [prompt?.kind === "connect" ? prompt.connector : prompt?.kind]);
 
@@ -38,8 +40,109 @@ export function ConnectPrompt({ onConnect, prompt }: ConnectPromptProps) {
     return null;
   }
 
+  if (prompt.kind === "connect" && prompt.authType === "mcp") {
+    const setMcpField = (field: keyof BlobMcpAdmitFields) => (value: string) =>
+      setMcpFields((current) => ({ ...current, [field]: value }));
+    const submitMcp = async () => {
+      if (!mcpFields.name.trim()) {
+        setStatus("Give the MCP server a name first.");
+        return;
+      }
+      if (!mcpFields.command.trim() && !mcpFields.url.trim()) {
+        setStatus("Add the stdio command or the server URL.");
+        return;
+      }
+
+      setIsSubmitting(true);
+      setStatus(null);
+      try {
+        await onAdmitMcp(mcpFields);
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : "Could not check it.");
+      } finally {
+        setIsSubmitting(false);
+      }
+    };
+
+    return (
+      <View style={styles.card}>
+        <View style={styles.copy}>
+          <Text numberOfLines={1} style={styles.title}>
+            Add MCP server
+          </Text>
+          <Text style={styles.body}>
+            Point Blob at the server. It gets checked and saved to the catalog;
+            nothing runs without approval.
+          </Text>
+        </View>
+        <Input
+          autoCapitalize="none"
+          autoCorrect={false}
+          compact
+          onChangeText={setMcpField("name")}
+          placeholder="name"
+          style={styles.input}
+          value={mcpFields.name}
+        />
+        <Input
+          autoCapitalize="none"
+          autoCorrect={false}
+          compact
+          onChangeText={setMcpField("command")}
+          placeholder="stdio command (npx ...)"
+          style={styles.input}
+          value={mcpFields.command}
+        />
+        <Input
+          autoCapitalize="none"
+          autoCorrect={false}
+          compact
+          keyboardType="url"
+          onChangeText={setMcpField("url")}
+          placeholder="or server URL"
+          style={styles.input}
+          value={mcpFields.url}
+        />
+        <Input
+          autoCapitalize="none"
+          autoCorrect={false}
+          compact
+          keyboardType="url"
+          onChangeText={setMcpField("docsUrl")}
+          placeholder="docs URL"
+          style={styles.input}
+          value={mcpFields.docsUrl}
+        />
+        <Input
+          autoCapitalize="none"
+          autoCorrect={false}
+          compact
+          onChangeText={setMcpField("actions")}
+          placeholder="first actions, comma separated"
+          style={styles.input}
+          value={mcpFields.actions}
+        />
+        <Button
+          accessibilityLabel="Check MCP server"
+          disabled={isSubmitting}
+          fullWidth
+          label={isSubmitting ? "checking..." : "check server"}
+          onPress={submitMcp}
+          tone="green"
+        />
+        {status ? (
+          <Text style={styles.status}>
+            {status}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
   if (prompt.kind === "connect") {
-    const label = connectorLabel(prompt.connector);
+    const label = prompt.label;
+    const authType = prompt.authType ?? "api_key";
+    const takesKey = authType === "api_key";
     const submit = async () => {
       const trimmed = key.trim();
       if (!trimmed) {
@@ -59,6 +162,22 @@ export function ConnectPrompt({ onConnect, prompt }: ConnectPromptProps) {
       }
     };
 
+    if (!takesKey) {
+      return (
+        <View style={styles.card}>
+          <View style={styles.copy}>
+            <Text numberOfLines={1} style={styles.title}>
+              Connect {label}
+            </Text>
+            <Text style={styles.body}>
+              This one doesn&apos;t take a pasted key yet. Blob will walk you
+              through it when that path is built.
+            </Text>
+          </View>
+        </View>
+      );
+    }
+
     return (
       <View style={styles.card}>
         <View style={styles.copy}>
@@ -68,6 +187,15 @@ export function ConnectPrompt({ onConnect, prompt }: ConnectPromptProps) {
           <Text style={styles.body}>
             Add the key here. Blob stores it on your server, encrypted.
           </Text>
+          {prompt.keyUrl ? (
+            <Pressable
+              accessibilityLabel={`Where to get the ${label} key`}
+              accessibilityRole="link"
+              onPress={() => Linking.openURL(prompt.keyUrl ?? "").catch(() => undefined)}
+            >
+              <Text style={styles.link}>where to get the key</Text>
+            </Pressable>
+          ) : null}
         </View>
         <Input
           autoCapitalize="none"
@@ -83,7 +211,7 @@ export function ConnectPrompt({ onConnect, prompt }: ConnectPromptProps) {
           accessibilityLabel={`Connect ${label}`}
           disabled={isSubmitting}
           fullWidth
-          label={isSubmitting ? "connecting..." : prompt.label || "connect"}
+          label={isSubmitting ? "connecting..." : "connect"}
           onPress={submit}
           tone="green"
         />
@@ -127,6 +255,14 @@ const styles = StyleSheet.create({
   },
   input: {
     width: "100%"
+  },
+  link: {
+    color: colors.textDark,
+    fontFamily: typography.family.medium,
+    fontSize: typography.sizeSmall,
+    letterSpacing: typography.letterSpacing,
+    lineHeight: 20,
+    textDecorationLine: "underline"
   },
   pill: {
     backgroundColor: colors.field,

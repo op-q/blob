@@ -989,6 +989,15 @@ class AssistantRuntime:
                 status="not_connected",
             )
 
+        if command in {
+            "connect mcp",
+            "connect an mcp server",
+            "add mcp",
+            "add mcp server",
+            "add an mcp server",
+        }:
+            return self.respond_with_mcp_connect_prompt()
+
         mcp_admission_prefixes = (
             "connect mcp ",
             "check mcp ",
@@ -999,16 +1008,8 @@ class AssistantRuntime:
             if command.startswith(prefix):
                 raw_candidate = text[len(prefix) :].strip()
                 candidate = parse_mcp_candidate(raw_candidate)
-                decision = evaluate_connector_candidate(candidate)
-                proposal = self.persist_connector_admission(candidate, decision)
-                speech = format_connector_admission(decision)
-                if proposal is not None:
-                    speech = f"{speech}\n\nSaved connector: {proposal.name} ({proposal.status})"
-                return AssistantResponse(
-                    face_state=face_state_for_admission(decision),
-                    caption=caption_for_admission(decision),
-                    speech=speech,
-                )
+                _, admission_response = self.admit_mcp_candidate(candidate)
+                return admission_response
 
         admission_prefixes = (
             "connect app ",
@@ -2127,14 +2128,17 @@ class AssistantRuntime:
                 connector.name,
                 connected_services=connected_services,
             )
-            statuses.append(
-                {
-                    "name": connector.name,
-                    "status": status,
-                    "auth_type": auth_type_for_runtime_connector(connector.name),
-                    "action_count": len(connector.actions),
-                }
-            )
+            row: dict[str, object] = {
+                "name": connector.name,
+                "label": connector_label(connector.name),
+                "status": status,
+                "auth_type": auth_type_for_runtime_connector(connector.name),
+                "action_count": len(connector.actions),
+            }
+            key_url = connector_key_url(connector.name)
+            if key_url is not None:
+                row["key_url"] = key_url
+            statuses.append(row)
         return statuses
 
     def connector_status_for(
@@ -3126,6 +3130,39 @@ class AssistantRuntime:
             owner_user_id
             and self.autopilot_permission_user_id
             and self.autopilot_permission_user_id == owner_user_id
+        )
+
+    def respond_with_mcp_connect_prompt(self) -> AssistantResponse:
+        """Summon the client MCP input card instead of collecting details in chat."""
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="MCP",
+            speech=(
+                "Adding an MCP server — nice, more tools for the pile. "
+                "Fill in the card: a name, plus the stdio command or the "
+                "server URL. I check it before anything runs."
+            ),
+            needs_connect="mcp",
+        )
+
+    def admit_mcp_candidate(
+        self,
+        candidate: ConnectorAdmissionRequest,
+    ) -> tuple[ConnectorAdmissionDecision, AssistantResponse]:
+        """Evaluate and persist one MCP candidate; shared by text and API paths.
+
+        Admission only: a greenlit candidate lands in the catalog, but tool
+        execution stays behind the connector policy gate and per-call approvals.
+        """
+        decision = evaluate_connector_candidate(candidate)
+        proposal = self.persist_connector_admission(candidate, decision)
+        speech = format_connector_admission(decision)
+        if proposal is not None:
+            speech = f"{speech}\n\nSaved connector: {proposal.name} ({proposal.status})"
+        return decision, AssistantResponse(
+            face_state=face_state_for_admission(decision),
+            caption=caption_for_admission(decision),
+            speech=speech,
         )
 
     def respond_to_mcp_discovery(self, raw_candidate: str) -> AssistantResponse:
@@ -4161,10 +4198,11 @@ def parse_connector_connect_command(
 
 
 def auth_type_for_runtime_connector(connector_name: str) -> str:
-    if connector_name in {"github", "calendar"}:
-        return "oauth"
-    if connector_name == "web_search":
+    # github connects with a personal access token, not an OAuth grant.
+    if connector_name in {"codex_cloud", "github", "web_search"}:
         return "api_key"
+    if connector_name == "calendar":
+        return "oauth"
     return "manual"
 
 
@@ -5067,7 +5105,24 @@ _CONNECTORS_REQUIRING_STORED_CREDENTIALS = {"codex_cloud"}
 _CONNECTOR_DISPLAY_NAMES: dict[str, str] = {
     "codex_cloud": "Codex",
     "elevenlabs": "Blob voice",
+    "local_tts": "local voice",
     "web_search": "web search",
+}
+
+# Card-title labels for client connector components; distinct from the
+# lowercase speech display names above.
+_CONNECTOR_LABELS: dict[str, str] = {
+    "codex_cloud": "Codex",
+    "elevenlabs": "Voice",
+    "github": "GitHub",
+    "local_tts": "Local Voice",
+    "web_search": "Web Search",
+}
+
+_CONNECTOR_KEY_URLS: dict[str, str] = {
+    "codex_cloud": "https://platform.openai.com/api-keys",
+    "github": "https://github.com/settings/tokens",
+    "web_search": "https://brave.com/search/api/",
 }
 
 
@@ -5076,6 +5131,19 @@ def connector_display_name(connector_name: str) -> str:
         connector_name,
         connector_name.replace("_", " "),
     )
+
+
+def connector_label(connector_name: str) -> str:
+    return _CONNECTOR_LABELS.get(
+        connector_name,
+        connector_name.replace("_", " ").title(),
+    )
+
+
+def connector_key_url(connector_name: str) -> str | None:
+    if auth_type_for_runtime_connector(connector_name) != "api_key":
+        return None
+    return _CONNECTOR_KEY_URLS.get(connector_name)
 
 
 def connector_display_name_for_request(connector_name: str, command: str) -> str:

@@ -74,7 +74,11 @@ export default function App() {
         <View style={styles.signedInTools}>
           <BlobTurnPanel turn={blob.lastTurn} />
           <BlobTextComposer onSend={blob.sendTextMessage} />
-          <ConnectPrompt onConnect={blob.triggerConnect} prompt={blob.prompt} />
+          <ConnectPrompt
+            onAdmitMcp={blob.triggerMcpAdmit}
+            onConnect={blob.triggerConnect}
+            prompt={blob.prompt}
+          />
         </View>
       )}
     </BlobScreenLayout>

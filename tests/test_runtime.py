@@ -14,6 +14,9 @@ from server.reasoning.models import (
 )
 from server.assistant_api.runtime import (
     AssistantRuntime,
+    auth_type_for_runtime_connector,
+    connector_key_url,
+    connector_label,
     freshen_repeated_speech,
     parse_project_command,
     time_context_lines,
@@ -1459,6 +1462,16 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("needs_more_info", response.speech)
         self.assertIn("docs_url", response.speech)
 
+    def test_bare_connect_mcp_summons_client_card(self) -> None:
+        runtime = AssistantRuntime()
+
+        for phrase in ("connect mcp", "add an MCP server", "add mcp server"):
+            response = runtime.respond(TerminalMessage(text=phrase))
+            self.assertEqual(response.needs_connect, "mcp", phrase)
+            self.assertEqual(response.face_state, FaceState.FOCUSED, phrase)
+            self.assertEqual(response.response_source, "server", phrase)
+            self.assertNotIn("needs_more_info", response.speech, phrase)
+
     def test_runtime_discovers_stdio_mcp_tools_into_catalog(self) -> None:
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
@@ -1988,6 +2001,49 @@ class TimeGroundingTests(unittest.TestCase):
         self.assertIn("can't fire reminders", response.speech)
         self.assertNotIn("Nice little machine", response.speech)
         self.assertIsNone(provider.last_request)
+
+
+class ConnectorStatusMetadataTests(unittest.TestCase):
+    def test_auth_types_match_real_connect_paths(self) -> None:
+        self.assertEqual(auth_type_for_runtime_connector("codex_cloud"), "api_key")
+        self.assertEqual(auth_type_for_runtime_connector("github"), "api_key")
+        self.assertEqual(auth_type_for_runtime_connector("web_search"), "api_key")
+        self.assertEqual(auth_type_for_runtime_connector("calendar"), "oauth")
+        self.assertEqual(auth_type_for_runtime_connector("notes"), "manual")
+        self.assertEqual(auth_type_for_runtime_connector("elevenlabs"), "manual")
+        self.assertEqual(auth_type_for_runtime_connector("unknown_thing"), "manual")
+
+    def test_connector_labels_are_card_titles(self) -> None:
+        self.assertEqual(connector_label("codex_cloud"), "Codex")
+        self.assertEqual(connector_label("github"), "GitHub")
+        self.assertEqual(connector_label("web_search"), "Web Search")
+        self.assertEqual(connector_label("calendar"), "Calendar")
+        self.assertEqual(connector_label("some_new_service"), "Some New Service")
+
+    def test_key_urls_only_for_api_key_connectors(self) -> None:
+        self.assertTrue(connector_key_url("codex_cloud").startswith("https://"))
+        self.assertTrue(connector_key_url("github").startswith("https://"))
+        self.assertIsNone(connector_key_url("calendar"))
+        self.assertIsNone(connector_key_url("notes"))
+        self.assertIsNone(connector_key_url("unknown_thing"))
+
+    def test_connector_statuses_rows_carry_label_and_auth_metadata(self) -> None:
+        runtime = AssistantRuntime()
+
+        rows = {str(row["name"]): row for row in runtime.connector_statuses()}
+
+        for row in rows.values():
+            self.assertIn("label", row)
+            self.assertIn("auth_type", row)
+        self.assertEqual(rows["codex_cloud"]["label"], "Codex")
+        self.assertEqual(rows["codex_cloud"]["auth_type"], "api_key")
+        self.assertEqual(rows["codex_cloud"]["key_url"], "https://platform.openai.com/api-keys")
+        self.assertEqual(rows["github"]["label"], "GitHub")
+        self.assertEqual(rows["github"]["auth_type"], "api_key")
+        self.assertEqual(rows["github"]["key_url"], "https://github.com/settings/tokens")
+        self.assertEqual(rows["calendar"]["auth_type"], "oauth")
+        self.assertNotIn("key_url", rows["calendar"])
+        self.assertNotIn("key_url", rows["notes"])
 
 
 class ConnectorGroundingTests(unittest.TestCase):

@@ -51,37 +51,16 @@ export function toBlobFaceState(value: unknown): BlobFaceState | null {
 
 // Temporary Blob-summoned prompt surface: a connector card when Blob needs a
 // connection, or a muted status pill when it can't reach its server.
+// `label`, `authType`, and `keyUrl` are server-owned metadata from
+// GET /v1/connectors; the card renders a key field only for api_key auth.
 export type BlobPrompt =
-  | { kind: "connect"; connector: string; label: string }
+  | {
+      kind: "connect";
+      connector: string;
+      label: string;
+      authType?: string | null;
+      keyUrl?: string | null;
+    }
   | { kind: "offline"; label: string };
 
 export type ButtonTone = "grey" | "green" | "red";
-
-export type AssistantComponent =
-  | TextComponent
-  | StatusComponent
-  | ActionPromptComponent;
-
-export type TextComponent = {
-  id: string;
-  kind: "text";
-  title?: string;
-  body: string;
-};
-
-export type StatusComponent = {
-  id: string;
-  kind: "status";
-  label: string;
-  value?: string;
-  tone?: ButtonTone;
-};
-
-export type ActionPromptComponent = {
-  id: string;
-  kind: "action_prompt";
-  title: string;
-  body: string;
-  primaryLabel: string;
-  primaryTone?: ButtonTone;
-};

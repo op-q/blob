@@ -112,6 +112,64 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(disconnected["status"], "not_connected")
         self.assertEqual(after_disconnect["connectors"][0]["status"], "not_connected")
 
+    def test_connector_list_rows_carry_client_card_metadata(self) -> None:
+        runtime, connection = runtime_with_connector_repository()
+        self.addCleanup(connection.close)
+        app = create_fastapi_app(create_app(runtime=runtime))
+        list_route = route_endpoint(app, "/v1/connectors")
+
+        rows = {row["name"]: row for row in list_route(FakeRequest({}))["connectors"]}
+
+        row = rows["web_search"]
+        self.assertEqual(row["label"], "Web Search")
+        self.assertEqual(row["auth_type"], "api_key")
+        self.assertEqual(row["key_url"], "https://brave.com/search/api/")
+
+    def test_mcp_admit_route_evaluates_and_persists_candidate(self) -> None:
+        runtime, connection = runtime_with_connector_repository()
+        self.addCleanup(connection.close)
+        app = create_fastapi_app(create_app(runtime=runtime))
+        admit_route = route_endpoint(app, "/v1/connectors/mcp/admit")
+
+        payload = asyncio.run(
+            admit_route(
+                FakeRequest(
+                    {
+                        "name": "Playwright",
+                        "docs_url": "https://github.com/microsoft/playwright-mcp",
+                        "command": "npx @playwright/mcp",
+                        "actions": "browser_snapshot, browser_click",
+                    }
+                )
+            )
+        )
+
+        self.assertEqual(payload["status"], "greenlit")
+        self.assertEqual(payload["response"]["face_state"], "done")
+        self.assertIn(
+            "Saved connector: playwright (pending_review)",
+            payload["response"]["speech"],
+        )
+
+    def test_mcp_admit_route_is_truthful_about_thin_candidates(self) -> None:
+        runtime, connection = runtime_with_connector_repository()
+        self.addCleanup(connection.close)
+        app = create_fastapi_app(create_app(runtime=runtime))
+        admit_route = route_endpoint(app, "/v1/connectors/mcp/admit")
+
+        thin = asyncio.run(
+            admit_route(FakeRequest({"name": "mystery", "command": "npx mystery"}))
+        )
+
+        self.assertEqual(thin["status"], "needs_more_info")
+        self.assertIn("docs_url", thin["response"]["speech"])
+
+        from fastapi import HTTPException
+
+        with self.assertRaises(HTTPException) as raised:
+            asyncio.run(admit_route(FakeRequest({"command": "npx mystery"})))
+        self.assertEqual(raised.exception.status_code, 400)
+
     def test_authenticated_http_state_is_isolated_by_verified_user_id(self) -> None:
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
