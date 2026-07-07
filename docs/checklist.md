@@ -443,6 +443,15 @@ CI -> staging -> manual prod, with Blob keeping its own local brain.
 - [x] Add a GitHub connector that turns a Blob/Codex diff into a branch and PR
   (`read_repo` + approval-gated `open_pr`; files extracted from the latest
   Codex answer).
+- [ ] Add a Project Agent Kit setup flow so Blob can make a user's coding repo
+  ready for Codex/Claude work before substantial delegation
+  (`docs/plans/project-agent-kit-plan-2026-07-07.md`).
+  - [ ] Inspect the target repo and infer stack, validation commands, branch
+    rules, protected paths, and existing agent docs without writing files.
+  - [ ] Generate project-specific `AGENTS.md`, plan/save docs, checklist, and a
+    stack-aware preflight script after explicit approval.
+  - [ ] Route the setup through existing local-diff/commit/PR approval gates,
+    never copying Blob-specific rules wholesale.
 - [ ] Take the Blob -> Codex -> GitHub PR through CI to a staging deploy, with
   manual promotion to prod.
 - [ ] Widen coding-intent detection (e.g. bare "build X") and add a goal router

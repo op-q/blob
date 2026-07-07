@@ -59,6 +59,9 @@ decisions, and a kickoff prompt for a fresh agent.
 - [`token-aware-delegation-plan-2026-07-07.md`](./token-aware-delegation-plan-2026-07-07.md)
   — banked work orders dispatched when token windows reset; budget-signal
   capture; no speculative spending.
+- [`project-agent-kit-plan-2026-07-07.md`](./project-agent-kit-plan-2026-07-07.md)
+  — Blob sets up project-specific `AGENTS.md`, plan/save docs, checklist, and
+  a stack-aware preflight so user coding repos are ready for Codex/Claude work.
 - [`oauth-and-remote-mcp-plan-2026-07-07.md`](./oauth-and-remote-mcp-plan-2026-07-07.md)
   — the two hardest services: Calendar OAuth (token refresh + mobile-first
   connect flow) and remote MCP over Streamable HTTP with SSRF/injection
@@ -71,6 +74,8 @@ decisions, and a kickoff prompt for a fresh agent.
 
 Scheduler and autopilot-completion unlock the most (delegation Phase 3 and
 companion Phase 4 both lean on them). Self-building connectors Phase 0 (MCP
-execution surface) is tiny and unblocks its whole track. The Postgres
-switch is deliberately last unless hosting becomes urgent — the MVP demo
-runs on LAN SQLite.
+execution surface) is tiny and unblocks its whole track. Project Agent Kit is
+user-facing and can ride right after the GitHub/Codex demo path: it makes
+other repos safer before Blob delegates substantial coding work into them. The
+Postgres switch is deliberately last unless hosting becomes urgent — the MVP
+demo runs on LAN SQLite.

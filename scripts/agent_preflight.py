@@ -35,6 +35,11 @@ FAIL = "FAIL"
 WARN = "WARN"
 OK = "ok"
 
+
+class SafetyCheckError(RuntimeError):
+    """Raised when preflight cannot run a mechanical safety check."""
+
+
 RULES_FOOTER = """\
 The five rules past incidents keep teaching (full history: docs/saves/):
 1. Never claim success without the real result in hand; failed checks go in
@@ -46,7 +51,7 @@ The five rules past incidents keep teaching (full history: docs/saves/):
 4. Docs move with behavior in the same change: checklist box, save-file
    Message Log row, and any plan file you worked from get updated.
 5. Weird runtime behavior is usually an old incident: read
-   .claude/skills/blob-debugging-playbook/ before declaring anything new."""
+   the blob-debugging-playbook skill before declaring anything new."""
 
 
 def main() -> int:
@@ -65,7 +70,7 @@ def main() -> int:
     os.chdir(REPO_ROOT)
     sys.path.insert(0, str(REPO_ROOT))
     try:
-        from server.autopilot.guardrails import is_protected_path
+        from server.autopilot.guardrails import is_protected_path, normalize_repo_path
     except Exception as exc:  # never run without the guard
         print(f"FATAL: cannot import server/autopilot/guardrails.py ({exc}).")
         print("The preflight refuses to run without the never-touch guard.")
@@ -76,14 +81,24 @@ def main() -> int:
     def record(level: str, message: str) -> None:
         results.append((level, message))
 
-    check_branch_hygiene(record)
-    changed = collect_changed_paths()
-    check_protected_paths(record, changed, args.owner_approved, is_protected_path)
-    check_paired_duties(record, changed)
-    suite_summary = "not run (--no-tests)"
-    if not args.no_tests:
-        suite_summary = run_test_suite(record)
-    typecheck_summary = maybe_run_typechecks(record, changed, args.full)
+    try:
+        check_branch_hygiene(record)
+        changed = collect_changed_paths()
+        check_protected_paths(
+            record,
+            changed,
+            args.owner_approved,
+            is_protected_path,
+            normalize_repo_path,
+        )
+        check_paired_duties(record, changed)
+        suite_summary = "not run (--no-tests)"
+        if not args.no_tests:
+            suite_summary = run_test_suite(record)
+        typecheck_summary = maybe_run_typechecks(record, changed, args.full)
+    except SafetyCheckError as exc:
+        print(f"FATAL: {exc}")
+        return 2
 
     print("\n=== agent preflight report ===")
     for level, message in results:
@@ -107,7 +122,11 @@ def main() -> int:
 def check_branch_hygiene(record) -> None:
     branch = git_output(["rev-parse", "--abbrev-ref", "HEAD"]).strip()
     if branch != "dev":
-        record(FAIL, f"On branch {branch!r}; all agent work happens on dev (AGENTS.md Branch Workflow).")
+        record(
+            FAIL,
+            f"On branch {branch!r}; all agent work happens on dev "
+            "(AGENTS.md Branch Workflow).",
+        )
     else:
         record(OK, "On dev.")
 
@@ -149,32 +168,41 @@ def collect_changed_paths() -> list[str]:
         if not line.strip():
             continue
         entry = line[3:].strip()
-        if " -> " in entry:  # rename: take the new side
-            entry = entry.split(" -> ", 1)[1].strip()
-        paths.append(entry.strip('"'))
+        if " -> " in entry:  # rename/copy: check both old and new sides
+            old, new = entry.split(" -> ", 1)
+            paths.extend([clean_status_path(old), clean_status_path(new)])
+        else:
+            paths.append(clean_status_path(entry))
     return paths
 
 
-def check_protected_paths(record, changed, approved, is_protected_path) -> None:
-    approved_normalized = {path.strip().strip("/") for path in approved}
+def clean_status_path(path: str) -> str:
+    return path.strip().strip('"')
+
+
+def check_protected_paths(
+    record, changed, approved, is_protected_path, normalize_repo_path
+) -> None:
+    approved_normalized = {normalize_repo_path(path) for path in approved}
     hits = [path for path in changed if is_protected_path(path)]
     if not hits:
         record(OK, "No owner-gated paths in the working diff.")
         return
     for path in hits:
-        if path in approved_normalized:
+        normalized = normalize_repo_path(path)
+        if normalized in approved_normalized:
             record(
                 WARN,
-                f"Owner-gated path modified WITH declared approval: {path}. Name the "
+                f"Owner-gated path modified WITH declared approval: {normalized}. Name the "
                 "grant (which plan/instruction sanctioned it) in your save row.",
             )
         else:
             record(
                 FAIL,
-                f"Owner-gated path modified: {path}. These need explicit owner "
+                f"Owner-gated path modified: {normalized}. These need explicit owner "
                 "approval (docs/product/autopilot.md never-touch list). Revert it, "
                 "or if the owner truly sanctioned this edit, rerun with "
-                f"--owner-approved {path} and record the grant in your save row.",
+                f"--owner-approved {normalized} and record the grant in your save row.",
             )
 
 
@@ -194,9 +222,7 @@ def check_paired_duties(record, changed) -> None:
         )
 
     new_migrations = [
-        path
-        for path in changed_set
-        if path.startswith("supabase/migrations/")
+        path for path in changed_set if path.startswith("supabase/migrations/")
     ]
     if new_migrations and "server/storage/database.py" not in changed_set:
         record(
@@ -213,7 +239,7 @@ def check_paired_duties(record, changed) -> None:
         )
 
     behavior_change = any(
-        path.startswith(("server/", "apps/")) for path in changed_set
+        path.startswith(("server/", "apps/", "scripts/")) for path in changed_set
     )
     tests_change = any_under("tests/")
     if behavior_change and not tests_change:
@@ -242,14 +268,24 @@ def run_test_suite(record) -> str:
             "optional-dependency tests will SKIP (known skip trap; ~24 skips is "
             "normal outside the venv, 0 inside it).",
         )
-    proc = subprocess.run(
-        [python, "-m", "unittest", "discover", "-s", "tests"],
-        capture_output=True,
-        text=True,
-        cwd=REPO_ROOT,
-        timeout=600,
-    )
-    tail = (proc.stderr or proc.stdout).strip().splitlines()
+    command = [python, "-m", "unittest", "discover", "-s", "tests"]
+    try:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            cwd=REPO_ROOT,
+            timeout=600,
+        )
+    except subprocess.TimeoutExpired:
+        summary = "unittest discover timed out after 600s"
+        record(
+            FAIL,
+            f"Test suite failed: {summary}. Fix or report exactly this in your save row.",
+        )
+        return summary
+    output = "\n".join(part for part in (proc.stdout, proc.stderr) if part)
+    tail = output.strip().splitlines()
     summary_line = next(
         (line for line in reversed(tail) if line.startswith(("OK", "FAILED"))), ""
     )
@@ -260,7 +296,10 @@ def run_test_suite(record) -> str:
         skips = int(skip_match.group(1))
     summary = f"{ran_line}; {summary_line or 'no summary line'}"
     if proc.returncode != 0:
-        record(FAIL, f"Test suite failed: {summary}. Fix or report exactly this in your save row.")
+        record(
+            FAIL,
+            f"Test suite failed: {summary}. Fix or report exactly this in your save row.",
+        )
     elif using_venv and skips:
         record(
             WARN,
@@ -282,15 +321,20 @@ def maybe_run_typechecks(record, changed, full: bool) -> str:
                 "(or run npm run check yourself) before calling this done.",
             )
         return "not run"
-    proc = subprocess.run(
-        ["npm", "run", "check"],
-        capture_output=True,
-        text=True,
-        cwd=REPO_ROOT,
-        timeout=900,
-    )
+    try:
+        proc = subprocess.run(
+            ["npm", "run", "check"],
+            capture_output=True,
+            text=True,
+            cwd=REPO_ROOT,
+            timeout=900,
+        )
+    except subprocess.TimeoutExpired:
+        record(FAIL, "npm run check timed out after 900s.")
+        return "npm run check timed out"
     if proc.returncode != 0:
-        tail = "\n".join((proc.stderr or proc.stdout).strip().splitlines()[-5:])
+        output = "\n".join(part for part in (proc.stdout, proc.stderr) if part)
+        tail = "\n".join(output.strip().splitlines()[-5:])
         record(FAIL, f"npm run check failed:\n{tail}")
         return "npm run check FAILED"
     record(OK, "npm run check passed (server suite + mobile/desktop/web typechecks).")
@@ -298,9 +342,16 @@ def maybe_run_typechecks(record, changed, full: bool) -> str:
 
 
 def git_output(args: list[str]) -> str:
-    proc = subprocess.run(
-        ["git", *args], capture_output=True, text=True, cwd=REPO_ROOT, timeout=60
-    )
+    try:
+        proc = subprocess.run(
+            ["git", *args], capture_output=True, text=True, cwd=REPO_ROOT, timeout=60
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SafetyCheckError(f"git {' '.join(args)} timed out after 60s.") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        suffix = f": {detail}" if detail else ""
+        raise SafetyCheckError(f"git {' '.join(args)} failed{suffix}")
     return proc.stdout
 
 
