@@ -20,6 +20,8 @@ Use it like this:
 - Add new checkpoints under the milestone they unlock.
 - Move work forward only when it fits the product thesis.
 - Keep docs, tests, and server-owned contracts in sync with behavior changes.
+- Full AI-created plans live in `docs/plans/`; keep this checklist as the
+  tactical mirror, not the only copy of a detailed plan.
 
 ## Current Sprint: Next-Week MVP Demo (target ~2026-07-09)
 
@@ -85,13 +87,41 @@ account, key, or approval and cannot be finished by an agent alone.
      feasible.
 10. [ ] Mobile polish pass: face presence (Rive if ready, blank reserve if
     not), content rendering, one-screen feel.
+    - [x] Server-informed connector card: `/v1/connectors` rows carry
+      server-owned `label`, corrected `auth_type` (codex_cloud/github/
+      web_search are api_key, calendar oauth), and `key_url` for api_key
+      connectors; mobile `ConnectPrompt` renders the key field only for
+      api_key auth, truthful "not self-serve yet" copy otherwise, plus a
+      "where to get the key" link.
+    - [x] Mobile MCP input card: bare "connect mcp"/"add an MCP server"
+      summons a structured card (`needs_connect="mcp"`); it posts to the new
+      `POST /v1/connectors/mcp/admit` route, which runs the same
+      evaluate/persist admission as `connect mcp ...` text commands.
+      Admission only — execution stays policy-gated with per-call approvals.
+    - [x] Content rendering parity: mobile renders server-formatted `content`
+      as a monospaced, horizontally scrollable pre-formatted block (client
+      never reformats); voice turns show the STT transcript as the user
+      line. Removed the orphaned `AssistantSurface`/`ComposerBar` legacy
+      component cluster so the turn panel is the one rendering path.
+    - [x] Self-hosted TTS adapter code path: `local_tts` internal connector
+      (Piper), `BLOB_TTS_PROVIDER` provider selection, optional `local-tts`
+      extra, service doc, and tests. Live Piper/phone playback still needs
+      owner/device validation.
+    - [ ] Physical-phone LAN rehearsal: keyless local STT, TTS fallback/local
+      TTS if configured, repeated mic reopen, and app-background mic close.
+    - [ ] Rive/static mascot policy: keep Rive canonical, blank fallback by
+      default, and only allow an approved static mascot asset behind an
+      explicit opt-in flag.
+    - [ ] Remove the old web `?connect=` connector setup flow after mobile
+      connector parity is proven; keep web account/status/disconnect-all.
 11. API trust repair from `docs/validation/server-api-shakeout-001-2026-07-04.md`
    (terminal retest evidence: `docs/validation/terminal-chat-shakeout-002-2026-07-07.md`):
    - [x] Keep user-connected Codex keys from becoming Blob's reasoning brain
      (bootstrap stored-key fallback removed).
    - [ ] Stop auto-backgrounding slash commands unless explicitly requested.
-   - [ ] Mark background work failed when the final response or connector
-     result failed.
+   - [x] Mark background work failed when the final response or connector
+     result failed (error-face or needs_connect final responses now finish
+     as `failed` with a truthful error, never `succeeded`).
    - [x] Replace hardcoded capability speech with live connector-derived
      status (`respond_with_live_capabilities`).
    - [x] Add deterministic server-owned date/time replies
@@ -109,8 +139,9 @@ account, key, or approval and cannot be finished by an agent alone.
    - [x] Route "what connectors do I have?" to real connector catalog/status
      instead of the model.
    - [x] Route natural current-task questions to task state.
-   - [ ] Make `/v1/audio/message` return clean Blob-shaped errors when upload
-     parsing is unavailable or malformed.
+   - [x] Make `/v1/audio/message` return clean Blob-shaped errors when upload
+     parsing is unavailable or malformed (form-parse failures and missing
+     audio fields return error/face/speech payloads, not bare 4xx/500).
    - [x] Let capability/status/tool questions interrupt the pending-name flow.
    - [ ] Keep autopilot from silently replacing the user's active task.
    - [x] Move memory/notes/task result rows out of `speech` and into
@@ -119,6 +150,13 @@ account, key, or approval and cannot be finished by an agent alone.
      response source, state fields, persisted state, and exact evidence.
    - [x] Scripted terminal regression runner + probe lanes
      (`scripts/terminal_shakeout.py`, `docs/validation/probes/`).
+12. Docs organization:
+   - [x] Create `docs/plans/` for full AI-created plans and move the recovered
+     mobile-first MVP plan there.
+   - [x] Create `docs/users/maintainer/memory.md` for durable owner/developer
+     workflow memory.
+   - [ ] Split this checklist into smaller milestone files per
+     `docs/plans/docs-organization-plan-2026-07-07.md`.
 
 ## Milestone 1: Baseline Stabilization
 
@@ -389,7 +427,8 @@ CI -> staging -> manual prod, with Blob keeping its own local brain.
 - [x] Ask and store the user's name on first meeting; remember it durably and
   ground the model with it afterward.
 - [ ] Roll the speech/content split through notes, calendar, and memory results.
-- [ ] Render server-owned `content` in mobile, desktop, and web, not just terminal.
+- [ ] Render server-owned `content` in mobile, desktop, and web, not just
+  terminal (mobile done 2026-07-07; desktop and web still open).
 - [ ] Add project-scoped vs global connectors with `[global]` / `[project:X]`
   context selection.
 - [x] Add a GitHub connector that turns a Blob/Codex diff into a branch and PR
