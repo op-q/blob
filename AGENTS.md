@@ -217,7 +217,11 @@ home.
   should be server-owned metadata, not base theme creep.
 - Keep the mobile face Rive-only. If no real `.riv` file is configured or Rive
   fails, render reserved blank space instead of falling back to a code-driven
-  SVG face.
+  SVG face. The only allowed exception is one product-approved static mascot
+  image behind `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot`: a plain image in the
+  same reserved face space with no animation, no face-state mapping, and no
+  per-state sprites. The default fallback stays blank, and no mascot asset
+  ships until the owner approves it.
 - Keep the desktop app as a transparent always-on-top Blob Rive face/listener
   overlay. It should be draggable and sit above other programs; do not turn it
   into a dashboard or generic chat window.

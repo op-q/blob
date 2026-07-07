@@ -1,4 +1,9 @@
-import { toBlobFaceState, type BlobFaceState } from "../../types/blob";
+import {
+  faceVisualsFromPayload,
+  toBlobFaceState,
+  type BlobFaceState,
+  type BlobFaceVisuals
+} from "../../types/blob";
 
 export type BlobSpeechAudio = {
   mimeType: string | null;
@@ -17,6 +22,7 @@ export type BlobTurnResult = {
   currentProject: string | null;
   error: string | null;
   faceState: BlobFaceState | null;
+  faceVisuals: BlobFaceVisuals;
   needsConnect: string | null;
   responseSource: string | null;
   speech: string | null;
@@ -304,6 +310,7 @@ function parseTurnResult(
     currentProject: stringOrNull(data.current_project),
     error,
     faceState: toBlobFaceState(data.face_state),
+    faceVisuals: faceVisualsFromPayload(data),
     needsConnect: detectNeedsConnect(data, error, speechAudioPayload),
     responseSource: stringOrNull(data.response_source),
     speech: stringOrNull(data.speech),

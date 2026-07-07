@@ -88,7 +88,12 @@ Full AI-created plans. These files preserve the entire plan context, phases,
 risks, validation steps, and prompts so work can resume across token limits and
 machines. Keep progress updated with `[ ]` and `[x]`.
 
-- `mobile-first-mvp-plan-2026-07-07.md` — recovered full mobile-first MVP plan.
+- `plans/README.md` — the plan contract every agent follows plus the full
+  index (active plans and the 2026-07-07 hard-problems library: autopilot
+  completion, scheduler/routines, companion concurrency, self-building
+  connectors, token-aware delegation, OAuth + remote MCP, Postgres/hosted).
+- `mobile-first-mvp-plan-2026-07-07.md` — recovered full mobile-first MVP plan
+  (the current active handoff path).
 - `docs-organization-plan-2026-07-07.md` — proposed docs split and cleanup plan.
 
 ## Services (`services/`)
@@ -134,6 +139,9 @@ Exploratory test reports and repeatable test recipes.
 
 Local setup notes for specific tools.
 
+- `agent-preflight.md` — the one-command end-of-session gate every agent
+  runs (`scripts/agent_preflight.py`): never-touch guard on the diff,
+  paired-file duties, suite + skip trap, typecheck nudge.
 - `autonomous-agent-workflow.md` — dev-first workflow and prompt templates for
   coordinating Codex, Claude, or future coding workers.
 - `deploy-fly.md` — Fly.io deploy steps for the hosted API at

@@ -17,9 +17,18 @@ continuation.
   failure marking.
 - [ ] Phase 3 phone rehearsal: physical-phone LAN check.
 - [x] Phase 4 code path: self-hosted local TTS adapter and provider selection.
-- [ ] Phase 4 live proof: Piper installed with a real voice model and playable
-  `speech_audio.provider == "local_tts"` audio.
-- [ ] Phase 5: Rive / static mascot policy and REST visual parity.
+- [x] Phase 4 live proof (server side, 2026-07-07): Piper 1.4.2 installed in
+  `.venv` with the real `en_US-lessac-medium` voice
+  (`~/.local/share/blob/tts/`); `synthesize_speech_audio` through the real
+  runtime seam selected `local_tts` keyless-first and produced playable 3.0s
+  `audio/wav` (`status=ready`, `/v1/audio/replies/<id>`). On-phone playback of
+  that WAV folds into the Phase 3 LAN rehearsal. Owner step: add
+  `BLOB_LOCAL_TTS_MODEL=/home/user/.local/share/blob/tts/en_US-lessac-medium.onnx`
+  to `.env` (owner-gated file).
+- [x] Phase 5 code + policy (2026-07-07): mascot fallback flag and REST visual
+  parity landed; docs updated in the same change. Still open inside Phase 5:
+  test `.riv` placeholder wired on an EAS dev build (needs owner/designer
+  art + device).
 - [ ] Phase 6: deprecate web connector setup after mobile parity.
 
 ## Recovery Notes
@@ -481,6 +490,21 @@ Run over LAN with `ASSISTANT_API_HOST=0.0.0.0`.
   server-generated audio.
 - [ ] Uninstall/disable local TTS -> `expo-speech` still works.
 
+**Server-side live proof (done 2026-07-07)**
+
+- Piper 1.4.2 installed via `.venv/bin/python -m pip install -e ".[local-tts]"`.
+- Voice `en_US-lessac-medium` downloaded with
+  `python -m piper.download_voices` to `~/.local/share/blob/tts/`.
+- With `BLOB_LOCAL_TTS_MODEL` set, `speech_audio_provider()` selected
+  `local_tts` with no `BLOB_TTS_PROVIDER` override, and
+  `synthesize_speech_audio` (the exact `/v1/message` turn path, real runtime,
+  real `ConnectorExecutor`) returned `status=ready`, `provider=local_tts`,
+  `mime_type=audio/wav`, and a cached `/v1/audio/replies/<id>` URL; the WAV
+  decodes as 3.02s at 22050 Hz. No dev server was started.
+- Remaining for the box above: the phone playing that WAV over LAN (joins the
+  Phase 3 rehearsal) and the `.env` line, which is owner-gated:
+  `BLOB_LOCAL_TTS_MODEL=/home/user/.local/share/blob/tts/en_US-lessac-medium.onnx`.
+
 **Acceptance**
 
 - Blob has a working voice with zero paid keys.
@@ -488,23 +512,28 @@ Run over LAN with `ASSISTANT_API_HOST=0.0.0.0`.
 
 ### Phase 5 — Rive / Pixel-Art Presence Polish
 
-- [ ] Implement mascot policy:
-  - `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot`
-  - approved static asset only
-  - reserved face space
-  - plain `Image`
-  - no states
-  - default stays blank
-- [ ] Close REST visual parity gap:
-  - apply `energy`, `prop`, and `face_intensity` from REST turn responses to
-    `faceVisuals`
-  - real `.riv` reacts on every turn even if socket drops
+- [x] Implement mascot policy (2026-07-07):
+  - `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot` read in `BlobFaceSurface`
+  - approved static asset only: the `MASCOT_ASSET` slot in
+    `BlobFaceSurface.tsx` stays `null` until the owner approves art, so the
+    flag renders blank today (no unapproved asset ships)
+  - reserved face space, plain `Image`, no states, default stays blank
+- [x] Close REST visual parity gap (2026-07-07):
+  - `faceVisualsFromPayload` moved to `types/blob.ts` as the one shared
+    payload→visuals mapping; `parseTurnResult` now parses `energy`, `prop`,
+    `face_intensity`, and `face_variant` into `BlobTurnResult.faceVisuals`;
+    `showTurnResult` applies them, so text turns, voice turns, work-run
+    finals, and idle nudges drive the face even if the socket drops
 - [ ] Wire a test `.riv` placeholder honoring the input contract end to end
-  on the dev build before final art.
-- [ ] Update docs in the same change:
-  - `AGENTS.md`
+  on the dev build before final art. (Open: needs a `.riv` authored in the
+  Rive editor and an EAS dev build on a device — owner/designer step.)
+- [x] Update docs in the same change (2026-07-07):
+  - `AGENTS.md` (Rive-only rule gained the approved static-mascot exception —
+    flagged for owner review; AGENTS.md edits are owner-gated)
   - `docs/product/mobile-app.md`
-  - `docs/product/blob-face-language.md`
+  - `docs/product/blob-face-language.md` (new Static Mascot Fallback Policy)
+  - plus `apps/mobile/.env.example`, `env.d.ts`, and both config-catalog
+    skill references
 
 **Files**
 

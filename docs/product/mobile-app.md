@@ -130,6 +130,13 @@ face is distracting or no real `.riv` file exists, and `rive` once a real Rive
 file is available. The app should not show a broken or half-designed character
 just because a renderer exists.
 
+When the face space would otherwise be blank (renderer `none`, missing `.riv`,
+or Rive failure), `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot` may show one
+product-approved static mascot image in the reserved space: a plain image, no
+animation, no face-state mapping, no per-state sprites. The default stays
+blank, and nothing ships until the owner approves the actual mascot asset. See
+[`blob-face-language.md`](./blob-face-language.md) for the full policy.
+
 ## Interaction Rule
 
 Blob is always the anchor. Everything else is temporary.

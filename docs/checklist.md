@@ -105,13 +105,22 @@ account, key, or approval and cannot be finished by an agent alone.
       component cluster so the turn panel is the one rendering path.
     - [x] Self-hosted TTS adapter code path: `local_tts` internal connector
       (Piper), `BLOB_TTS_PROVIDER` provider selection, optional `local-tts`
-      extra, service doc, and tests. Live Piper/phone playback still needs
-      owner/device validation.
+      extra, service doc, and tests. Server-side live proof done 2026-07-07:
+      Piper 1.4.2 + `en_US-lessac-medium` installed; the real turn seam
+      selected `local_tts` keyless-first and produced playable `audio/wav`.
+      Phone playback joins the LAN rehearsal; the `.env`
+      `BLOB_LOCAL_TTS_MODEL` line is an owner step.
     - [ ] Physical-phone LAN rehearsal: keyless local STT, TTS fallback/local
       TTS if configured, repeated mic reopen, and app-background mic close.
-    - [ ] Rive/static mascot policy: keep Rive canonical, blank fallback by
+    - [x] Rive/static mascot policy: keep Rive canonical, blank fallback by
       default, and only allow an approved static mascot asset behind an
-      explicit opt-in flag.
+      explicit opt-in flag. Landed 2026-07-07: `EXPO_PUBLIC_BLOB_FACE_FALLBACK`
+      flag + policy docs (AGENTS.md exception flagged for owner review); the
+      mascot asset slot stays empty until the owner approves real art. REST
+      turn responses now drive the Rive visual fields (`energy`, `prop`,
+      `face_intensity`, `face_variant`) through the same shared mapping as
+      WebSocket events. Still open: test `.riv` contract check on an EAS dev
+      build (owner/designer).
     - [ ] Remove the old web `?connect=` connector setup flow after mobile
       connector parity is proven; keep web account/status/disconnect-all.
 11. API trust repair from `docs/validation/server-api-shakeout-001-2026-07-04.md`

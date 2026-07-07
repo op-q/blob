@@ -10,8 +10,8 @@ is continuity, not release history.
 
 ## Current Save
 
-- Date: 2026-07-04 (MVP showcase build: stateful API, conversational
-  projects, working voice loop)
+- Date: 2026-07-07 (mobile-first MVP push: keyless local voice proven
+  server-side, REST face parity, mascot fallback policy)
 - End goal (see `docs/product/roadmap.md` and `docs/checklist.md`): **Blob
   can use anything and help with anything**. Milestones 9–11 path there.
 - Current focus: the showable mobile demo (`docs/product/mvp-demo.md`).
@@ -23,14 +23,25 @@ is continuity, not release history.
   scrollable un-truncated turn panel, and a keyless local STT fallback
   (faster-whisper) behind OpenAI Whisper — live-verified on wav and mobile
   m4a audio.
-- Current small goal: the terminal trust repairs are done (see
-  `docs/validation/terminal-chat-shakeout-002-2026-07-07.md`; 385 tests).
-  Next: the remaining HTTP-API trust boxes in checklist item 11
-  (auto-backgrounding, work-run failure marking, audio-route errors,
-  autopilot task clobbering), the autopilot loop→executor merge, then the
-  physical-phone LAN rehearsal of the demo script.
-- ElevenLabs still 401s (no credits, owner); expo-speech device voice is the
-  intended demo TTS and no longer shows a false offline pill.
+- Current small goal: the active handoff path is
+  `docs/plans/mobile-first-mvp-plan-2026-07-07.md`. Phases 1a/1b/2, the
+  Phase 3 server half, the Phase 4 code path + server-side live proof, and
+  the Phase 5 code/policy work are done. Next: the physical-phone LAN
+  rehearsal (Phase 3, folds in Phase 4 on-phone playback), then Phase 6
+  web-connect removal; remaining item-11 HTTP trust boxes
+  (auto-backgrounding, autopilot task clobbering) and the autopilot
+  loop→executor merge continue in parallel.
+- For work beyond the sprint: `docs/plans/README.md` indexes the
+  hard-problems plan library (written 2026-07-07) — seven full proposed
+  plans (autopilot completion, scheduler/routines, companion concurrency,
+  self-building connectors, token-aware delegation, OAuth + remote MCP,
+  Postgres/hosted switch), each resumable by a fresh agent and kept
+  checkpointed while worked.
+- Blob now has a proven keyless server voice: piper `local_tts` is installed
+  live on this machine and the real turn seam returns playable `audio/wav`
+  (owner step: add the `BLOB_LOCAL_TTS_MODEL` line to `.env`). ElevenLabs
+  still 401s (no credits, owner) and is now the optional second provider;
+  expo-speech stays the client fallback with no false offline pill.
 - Decided: Blob is a full-body slime (not face-only, not humanoid) with the
   asymmetric face on the body, two arms, a bimodal `energy` axis, and a `prop`
   layer (glasses/book/magnifier/hat/cartridge/nightcap/dizzy).
@@ -49,7 +60,12 @@ is continuity, not release history.
 6. Read `docs/checklist.md` for the practical roadmap.
 7. Before making changes, run `git status --short` and preserve user or other
    agent edits.
-8. After meaningful work, append a row to `Message Log` and update `Current
+8. Before finishing, run the preflight gate and act on its report:
+   `.venv/bin/python scripts/agent_preflight.py` (add `--full` when client
+   code changed). It enforces the never-touch list on your diff, paired-file
+   duties, and the test suite, and prints a line to paste into your save row.
+   See `docs/dev/agent-preflight.md`.
+9. After meaningful work, append a row to `Message Log` and update `Current
    Save` if the focus or next checkpoint changed.
 
 ## Blob V1 Goal
@@ -184,6 +200,9 @@ prompt.
 | 2026-07-07 | Owner asked to make plan-mode plans durable so token-limited agents can continue cheaply. | Updated `AGENTS.md` Coding Rules: when Codex, Claude, or another agent creates a multi-step plan in plan mode, save the full plan in `docs/plans/<topic>-plan-YYYY-MM-DD.md`, keep progress checked off with `[x]`, record blockers/scope changes, mirror roadmap-level progress into `docs/checklist.md`, and link active handoff plans from this save file. Docs-only; no tests run. |
 | 2026-07-07 | Recovered the lost Claude/Fable mobile-first MVP plan from pasted chat and checked it against the worktree. | Added `docs/plans/mobile-first-mvp-plan-2026-07-07.md` with full plan context plus checked progress: Phase 1a, 1b, 2, Phase 3 server half, and Phase 4 code path are done; Phase 3 phone rehearsal, Phase 4 live Piper proof, Phase 5 Rive/mascot policy, and Phase 6 web-connect removal remain. Found and fixed one validation gap from Phase 4 (`tests/test_storage.py` expected the old default connector list without `local_tts`). Updated checklist mirror. Validation: focused backend 165 OK; `npm run mobile:typecheck` OK; full `/home/user/.local/bin/npm run check` OK (415 server tests, 24 skipped, plus mobile/desktop/web typechecks). |
 | 2026-07-07 | Owner clarified all AI plans should be saved in full under a dedicated plans folder and asked for durable user workflow memory. | Moved the recovered mobile MVP plan out of `docs/saves/` into full form under `docs/plans/`; added `docs/plans/docs-organization-plan-2026-07-07.md` for the larger docs/checklist split; added `docs/users/maintainer/memory.md`, `docs/users/README.md`, and a future dev-user memory template; updated `AGENTS.md`, `docs/README.md`, and `docs/checklist.md` to point at the new plan/user-memory structure. Docs-only beyond the earlier storage-test expectation fix; no tests rerun after doc-only edits. |
+| 2026-07-07 | Fable session continued the mobile-first MVP plan: Phase 4 live proof (server side) + Phase 5 code/policy. | Installed piper-tts 1.4.2 (`.venv`, `.[local-tts]` extra) and the real `en_US-lessac-medium` voice at `~/.local/share/blob/tts/`; proved the exact turn seam (`speech_audio_provider` → `runtime.execute_connector(local_tts.synthesize_speech)`) selects `local_tts` keyless-first and returns `status=ready`, `audio/wav`, playable 3.0s WAV — no dev server started. Owner steps left for the box: add `BLOB_LOCAL_TTS_MODEL=/home/user/.local/share/blob/tts/en_US-lessac-medium.onnx` to `.env` (owner-gated), phone playback joins the LAN rehearsal. Phase 5: `faceVisualsFromPayload` moved to `types/blob.ts` as the one shared payload→visuals mapping; `parseTurnResult` returns `faceVisuals` and `showTurnResult` applies them, so REST text/voice/work-final/nudge turns drive the Rive face like WS events (parity gap closed). Added the static-mascot fallback flag `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot` in `BlobFaceSurface` with a `null` `MASCOT_ASSET` slot — renders blank until the owner approves real art, default stays blank. Docs in the same change: AGENTS.md Rive-only exception (**owner-gated file — please review this edit**), `blob-face-language.md` new mascot policy section, `mobile-app.md`, `apps/mobile/.env.example`, `env.d.ts`, both config-catalog references, checklist + plan checkboxes, `local-tts.md` proof note. Validation: `.venv` suite 415 OK (0 skips); `npm run check` OK (415 tests, 24 expected skips, mobile/desktop/web typechecks). Still open in the plan: Phase 3 phone rehearsal, test `.riv` on an EAS dev build (owner/designer), Phase 6 web-connect removal. Uncommitted on dev — owner commits. Machine note: `/home/user/.local/bin/npm` no longer exists; npm is nvm-managed (`~/.nvm/versions/node/v24.12.0/bin/npm`) — use plain `npm`. |
+| 2026-07-07 | Owner asked Fable (last hours of access) to spend remaining tokens writing full plans for the project's hardest problems, saved as md files agents must keep checkpointed. | Wrote the hard-problems plan library under `docs/plans/` (all follow the AGENTS.md plan contract: full text, phases with checkboxes, verified-context sections, risks, owner decisions, kickoff prompts): `autopilot-completion` (merge Fable patch intent, wire loop→executor, sprint-first ranking, reviewer pass, grants UX, away-demo DoD; flags the duplicate `0011_*` migration prefix as an owner decision), `scheduler-and-routines` (durable `scheduled_items`, confirm-before-persist capture, tick engine with claim-once + catch-up, honest late delivery, approval-aware fires), `companion-concurrency` (measure→unlock read-only parallel work runs, substantive acks, named threads, nudge-path follow-ups, blind-log-review evidence run), `self-building-connectors` (Phase 0 MCP execution surface first, research step with provenance, reviewer-AI second-call gate, planted adversarial candidates), `token-aware-delegation` (budget-signal capture, banked orders, dispatch-on-reset, kill switch), `oauth-and-remote-mcp` (OAuth token refresh spine + mobile-first connect flow + Calendar first actions; remote MCP Streamable HTTP with SSRF/injection guards — also fixes the `transport=http` help-text truthfulness gap), `postgres-switch-and-hosted-multiuser` (repository protocol, dual-backend matrix, migration tool, hosted hardening, cutover/rollback). Added `docs/plans/README.md` (plan contract + index + suggested order) and pointed `docs/README.md` at it. Verified against source while planning: loop does not call executor, backlog lacks sprint-first ranking, `_execution_lock` still global, no MCP exec surface, no routine storage. Docs-only; no tests run. |
+| 2026-07-07 | Owner's final Fable request: leave something that helps less-capable future agents the most. | Built the agent preflight gate: `scripts/agent_preflight.py` (stdlib-only) extends the autopilot never-touch guard (`server/autopilot/guardrails.py` — reused directly, one home for the protected list) to EVERY agent session. Checks enforced in code, not prose: dev-branch/extra-branch/worktree hygiene (incident 547ba03), owner-gated paths in the working diff (FAIL unless `--owner-approved <path>` declares a named grant), paired-file duties as warnings (personality↔doc, migrations↔database.py, connectors↔service docs, behavior↔tests, diff↔save-row), venv suite with skip-trap awareness (~24 skips outside venv normal, 0 inside), `--full` for `npm run check` with a WARN when apps/ changed without it; ends with a paste-into-save-row line + the five incident-taught rules. Live-verified on this session's real diff: correctly FAILED on the modified AGENTS.md (exit 1), downgraded to WARN with `--owner-approved AGENTS.md` (exit 0), suite 415 OK inline. Wired into: save-file Handoff Instructions step 8, `docs/CODEX_COMMANDS.md` (first section), `docs/dev/agent-preflight.md` (+ docs/README.md index), and both change-control skill checklists. Philosophy: rules in prose only bind agents smart enough to load them; the mechanical floor is now executable. Uncommitted on dev — owner commits. |
 
 ## Update Rules
 

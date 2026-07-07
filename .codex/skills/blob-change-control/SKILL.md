@@ -122,6 +122,10 @@ single-theme messages.
 
 ## Decision checklist before you commit
 
+Mechanical items below are enforced by `.venv/bin/python
+scripts/agent_preflight.py` (added 2026-07-07; see
+docs/dev/agent-preflight.md) — run it first, then judge the rest.
+
 - [ ] On `dev` (or about to fast-forward a forced worktree onto `dev`)?
 - [ ] Nothing on the never-touch list touched without an owner grant?
 - [ ] Behavior change → test added? (`blob-validation-and-qa` for the ladder)

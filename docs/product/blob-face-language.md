@@ -162,16 +162,33 @@ smooth.
 - Props are rare delights, never constant.
 - The app must not invent business meaning; the server owns `face_state`.
 - If no real `.riv` is configured or it fails, render reserved blank space — never
-  a code-driven fallback face.
+  a code-driven fallback face. The only allowed exception is the approved static
+  mascot fallback below.
 
 ## Renderer Modes (mobile)
 
 ```text
 EXPO_PUBLIC_BLOB_FACE_RENDERER=rive   # or "none" to reserve space with no face
+EXPO_PUBLIC_BLOB_FACE_FALLBACK=       # "mascot" for the approved static image; blank default
 EXPO_PUBLIC_BLOB_RIVE_URL=https://example.com/blob.riv
 EXPO_PUBLIC_BLOB_RIVE_ARTBOARD=Blob
 EXPO_PUBLIC_BLOB_RIVE_STATE_MACHINE=BlobFace
 ```
+
+### Static Mascot Fallback Policy
+
+Rive stays canonical; the server-owned `face_state` + visual-field contract is
+unchanged. When Rive is off, unconfigured, or fails, the reserved face space is
+blank by default. Setting `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot` may render
+exactly one product-approved static mascot image (a plain image inside the same
+reserved space) instead:
+
+- No animation, no face-state mapping, no per-state sprites — the flag must
+  never grow variants.
+- Until the owner approves an actual pixel-art Blob asset and it is checked in
+  under `apps/mobile/assets/images/`, the mascot slot stays empty and the
+  fallback renders blank even with the flag on.
+- The login cat artwork stays login-only; it is not the mascot.
 
 Rive is a native dependency (Expo dev build required). The first `.riv` should be
 built from vector shapes (no PNG assets) so it scales and transitions cleanly.

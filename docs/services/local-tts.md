@@ -1,6 +1,8 @@
 # Local TTS (piper)
 
-Last checked: 2026-07-07
+Last checked: 2026-07-07 (server-side live proof: piper-tts 1.4.2 +
+`en_US-lessac-medium` in `~/.local/share/blob/tts/`; the real turn seam
+returned `status=ready`, `provider=local_tts`, playable `audio/wav`)
 
 ## Official Docs
 

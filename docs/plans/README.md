@@ -1,0 +1,76 @@
+# Plans
+
+Full AI-created plans with checkbox progress. The binding rules live in
+`AGENTS.md` (Coding Rules); this file makes them unmissable and indexes what
+is here.
+
+## The plan contract (every agent, every session)
+
+1. **Write plans in full.** When a multi-step plan is created (plan mode or
+   otherwise), save the ENTIRE plan as
+   `docs/plans/<topic>-plan-YYYY-MM-DD.md` before or as implementation
+   starts. Never compress a plan to a chat summary — preserve context,
+   phases, file lists, risks, validation steps, kickoff prompts, and open
+   questions so any agent can resume on another machine with zero chat
+   history.
+2. **Update checkpoints while working.** Flip finished items from `[ ]` to
+   `[x]` in the plan file as work lands, add brief inline notes for
+   blockers or scope changes, and date-stamp material updates
+   (`Last updated:`).
+3. **Mirror and link.** Mirror roadmap-level progress into
+   `docs/checklist.md`, and link the plan from
+   `docs/saves/blob-version-history.md` when it becomes the active handoff
+   path. Append a save-file Message Log row when you stop working.
+4. **Before starting any plan:** read `AGENTS.md`, then the save file's
+   Current Save + recent Message Log rows — plans record intent at writing
+   time; the repo may have moved. Verify a plan's "Context" claims against
+   the source before building on them, and fix the plan if it drifted.
+5. **Status header:** every plan carries `Status: proposed | active |
+   done | abandoned`. Exactly one plan should normally be the save file's
+   active handoff path at a time. Mark abandoned plans instead of deleting
+   them, with one line saying why.
+
+## Active
+
+- [`mobile-first-mvp-plan-2026-07-07.md`](./mobile-first-mvp-plan-2026-07-07.md)
+  — the current handoff path. Remaining: phone LAN rehearsal, test `.riv`
+  on a dev build, web connect-panel removal.
+- [`docs-organization-plan-2026-07-07.md`](./docs-organization-plan-2026-07-07.md)
+  — checklist/docs split.
+
+## Proposed (the hard-problems library, written 2026-07-07)
+
+Written to survive agent/token turnover; each has phases, gates, owner
+decisions, and a kickoff prompt for a fresh agent.
+
+- [`autopilot-completion-plan-2026-07-07.md`](./autopilot-completion-plan-2026-07-07.md)
+  — merge the two autopilot halves, wire loop→executor, reviewer pass,
+  grants UX, the away-session demo. Also holds the duplicate-`0011_`
+  migration-numbering owner decision.
+- [`scheduler-and-routines-plan-2026-07-07.md`](./scheduler-and-routines-plan-2026-07-07.md)
+  — reminders/routines that actually fire: durable schedule storage, tick
+  engine, honest late delivery, approval-aware scheduled actions.
+- [`companion-concurrency-plan-2026-07-07.md`](./companion-concurrency-plan-2026-07-07.md)
+  — talking while working: unlock read-only work parallelism, named
+  threads, proactive follow-ups, the blind-log-review evidence run.
+- [`self-building-connectors-plan-2026-07-07.md`](./self-building-connectors-plan-2026-07-07.md)
+  — demand → research → reviewer-AI gate → catalog growth, with planted
+  adversarial candidates as the proof.
+- [`token-aware-delegation-plan-2026-07-07.md`](./token-aware-delegation-plan-2026-07-07.md)
+  — banked work orders dispatched when token windows reset; budget-signal
+  capture; no speculative spending.
+- [`oauth-and-remote-mcp-plan-2026-07-07.md`](./oauth-and-remote-mcp-plan-2026-07-07.md)
+  — the two hardest services: Calendar OAuth (token refresh + mobile-first
+  connect flow) and remote MCP over Streamable HTTP with SSRF/injection
+  guards.
+- [`postgres-switch-and-hosted-multiuser-plan-2026-07-07.md`](./postgres-switch-and-hosted-multiuser-plan-2026-07-07.md)
+  — one repository protocol, two backends; data migration tool; hosted
+  hardening and cutover/rollback policy.
+
+## Suggested order (dependencies, not law)
+
+Scheduler and autopilot-completion unlock the most (delegation Phase 3 and
+companion Phase 4 both lean on them). Self-building connectors Phase 0 (MCP
+execution surface) is tiny and unblocks its whole track. The Postgres
+switch is deliberately last unless hosting becomes urgent — the MVP demo
+runs on LAN SQLite.

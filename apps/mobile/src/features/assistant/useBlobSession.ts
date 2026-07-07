@@ -17,6 +17,7 @@ import {
 import { useBlobLiveSession, type LiveEvent } from "./useBlobLiveSession";
 import { useBlobVoice } from "../voice/useBlobVoice";
 import {
+  faceVisualsFromPayload,
   toBlobFaceState,
   type BlobFaceState,
   type BlobFaceVisuals,
@@ -372,7 +373,7 @@ export function useBlobSession({
     workRun: BlobWorkRun | null = result.workRun
   ) => {
     if (result.faceState) {
-      applyFaceState(result.faceState);
+      applyFaceState(result.faceState, result.faceVisuals);
     }
     setCurrentProject(result.currentProject);
     setLastTurn({
@@ -864,77 +865,6 @@ export function useBlobSession({
     triggerMcpAdmit,
     wakeBlob
   };
-}
-
-function faceVisualsFromPayload(payload: Record<string, unknown>): BlobFaceVisuals {
-  const energy = numberValue(payload.energy, 0, 1);
-  const prop = integerValue(payload.prop, 0, 7);
-  const faceIntensity =
-    numberValue(payload.face_intensity, 0, 1) ??
-    numberValue(payload.faceIntensity, 0, 1) ??
-    numberValue(payload.mood_intensity, 0, 1);
-  const faceVariant = stringValue(payload.face_variant) ?? stringValue(payload.faceVariant);
-  const blinkSignal = triggerSignal(payload.blink);
-  const quirkSignal = triggerSignal(payload.quirk);
-  const visuals: BlobFaceVisuals = {};
-
-  if (energy !== undefined) {
-    visuals.energy = energy;
-  }
-
-  if (prop !== undefined) {
-    visuals.prop = prop;
-  }
-
-  if (faceIntensity !== undefined) {
-    visuals.faceIntensity = faceIntensity;
-  }
-
-  if (faceVariant) {
-    visuals.faceVariant = faceVariant;
-  }
-
-  if (blinkSignal !== undefined) {
-    visuals.blinkSignal = blinkSignal;
-  }
-
-  if (quirkSignal !== undefined) {
-    visuals.quirkSignal = quirkSignal;
-  }
-
-  return visuals;
-}
-
-function numberValue(
-  value: unknown,
-  min = Number.NEGATIVE_INFINITY,
-  max = Number.POSITIVE_INFINITY
-) {
-  const number =
-    typeof value === "number"
-      ? value
-      : typeof value === "string" && value.trim()
-        ? Number(value)
-        : Number.NaN;
-
-  if (!Number.isFinite(number)) {
-    return undefined;
-  }
-
-  return Math.max(min, Math.min(max, number));
-}
-
-function integerValue(value: unknown, min: number, max: number) {
-  const number = numberValue(value, min, max);
-  return number === undefined ? undefined : Math.round(number);
-}
-
-function triggerSignal(value: unknown) {
-  if (value === true) {
-    return Date.now();
-  }
-
-  return numberValue(value);
 }
 
 function stringValue(value: unknown) {
