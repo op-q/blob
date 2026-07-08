@@ -7,12 +7,19 @@ import re
 import sys
 
 from server.autopilot import (
+    AutopilotExecutor,
     AutopilotLoopState,
+    CycleResult,
     DEFAULT_LOOP_NEXT_ACTION,
     DEFAULT_LOOP_SCOPE,
+    is_affirmative,
+    is_autopilot_grant_request,
+    is_autopilot_grants_list_phrase,
+    is_autopilot_revoke_request,
     is_autopilot_start_phrase,
     is_autopilot_stop_phrase,
     is_autopilot_summary_phrase,
+    is_negative,
     read_repo_backlog,
     requested_permission_for_autopilot,
     select_autopilot_candidate,
@@ -143,6 +150,11 @@ class AssistantRuntime:
     autopilot_permission_repository: AutopilotPermissionRepository | None = None
     autopilot_permission_user_id: str | None = None
     autopilot_repo_root: str = "."
+    # When attached, the autopilot loop actually delegates → validates → commits
+    # a chosen task through the guarded executor. When None, the loop stays in
+    # packet-only mode (chooses a task and writes the handoff packet, but never
+    # executes) — the safe default until a delegate is configured.
+    autopilot_executor: AutopilotExecutor | None = None
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -2877,7 +2889,13 @@ class AssistantRuntime:
         text: str,
         command: str,
     ) -> AssistantResponse | None:
+        grant_response = self.respond_to_autopilot_grant_conversation(text)
+        if grant_response is not None:
+            return grant_response
+
         if is_autopilot_summary_phrase(text):
+            if self.autopilot_owner_mismatch():
+                return self._autopilot_owner_refusal("read the autopilot log")
             if (
                 self.autopilot_activity_repository is None
                 or self.autopilot_activity_user_id is None
@@ -2926,6 +2944,9 @@ class AssistantRuntime:
         if not is_autopilot_start_phrase(text):
             return None
 
+        if self.autopilot_owner_mismatch():
+            return self._autopilot_owner_refusal("start an autopilot loop")
+
         requested_permission = requested_permission_for_autopilot(text)
         if requested_permission and not self.autopilot_permission_allowed(
             requested_permission
@@ -2957,15 +2978,16 @@ class AssistantRuntime:
         checklist_text, roadmap_text, save_text = read_repo_backlog(
             self.autopilot_repo_root
         )
+        allowed_permissions = {
+            permission
+            for permission in AUTOPILOT_PERMISSION_ACTIONS
+            if self.autopilot_permission_allowed(permission)
+        }
         selection = select_autopilot_candidate(
             checklist_text=checklist_text,
             roadmap_text=roadmap_text,
             save_text=save_text,
-            allowed_permissions={
-                permission
-                for permission in AUTOPILOT_PERMISSION_ACTIONS
-                if self.autopilot_permission_allowed(permission)
-            },
+            allowed_permissions=allowed_permissions,
         )
         if selection.candidate is None:
             skipped = "\n".join(f"- {item}" for item in selection.skipped)
@@ -2980,17 +3002,24 @@ class AssistantRuntime:
             )
 
         candidate = selection.candidate
-        task = self.task_repository.create_current(
-            user_id=self.task_user_id,
-            objective=candidate.task,
-            scope=DEFAULT_LOOP_SCOPE,
-            next_action=DEFAULT_LOOP_NEXT_ACTION,
-            budget="one supervised loop",
-        )
-        self.task_repository.add_run_entry(
+        task = self._create_autopilot_task(candidate)
+        self.autopilot_loop = AutopilotLoopState(
+            active=True,
             task_id=task.id,
-            summary=f"Autopilot chose this from {candidate.source}: {candidate.reason}",
+            task=candidate.task,
         )
+
+        # With a delegate attached the loop actually runs the choose → delegate
+        # → validate → commit → log cycle; without one it stays honest about
+        # only having chosen a task and written the handoff packet.
+        if self.autopilot_executor is not None:
+            return self.run_autopilot_cycles(
+                first_candidate=candidate,
+                first_task=task,
+                allowed_permissions=allowed_permissions,
+                skipped=selection.skipped,
+            )
+
         activity = self.autopilot_activity_repository.create(
             user_id=self.autopilot_activity_user_id,
             task=candidate.task,
@@ -2999,13 +3028,8 @@ class AssistantRuntime:
             review_result="pending: reviewer pass has not run yet",
             next_planned_task=DEFAULT_LOOP_NEXT_ACTION,
         )
+        self.autopilot_loop.activity_id = activity.id
         entries = self.task_repository.list_run_entries(task.id)
-        self.autopilot_loop = AutopilotLoopState(
-            active=True,
-            task_id=task.id,
-            activity_id=activity.id,
-            task=candidate.task,
-        )
         packet = format_task_packet(task, entries, agent="codex")
         if selection.skipped:
             packet = (
@@ -3022,6 +3046,197 @@ class AssistantRuntime:
                 "it into the durable log, and made the handoff packet."
             ),
             content=packet,
+        )
+
+    def _create_autopilot_task(self, candidate) -> object:
+        assert self.task_repository is not None and self.task_user_id is not None
+        task = self.task_repository.create_current(
+            user_id=self.task_user_id,
+            objective=candidate.task,
+            scope=DEFAULT_LOOP_SCOPE,
+            next_action=DEFAULT_LOOP_NEXT_ACTION,
+            budget="one supervised loop",
+        )
+        self.task_repository.add_run_entry(
+            task_id=task.id,
+            summary=f"Autopilot chose this from {candidate.source}: {candidate.reason}",
+        )
+        return task
+
+    def run_autopilot_cycles(
+        self,
+        *,
+        first_candidate,
+        first_task,
+        allowed_permissions: set[str] | None = None,
+        skipped: tuple[str, ...] = (),
+    ) -> AssistantResponse:
+        """Run guarded delegate cycles until stop, failure, or budget.
+
+        Each cycle builds the handoff packet, dispatches it through the guarded
+        executor, records one durable activity row from the real result, and
+        settles the task capsule. A committed cycle advances to the next
+        unattempted backlog task; anything else stops the loop without thrash.
+        A "stop" that lands while a cycle is in flight is honoured between
+        cycles: the in-flight cycle finishes and nothing new dispatches.
+        """
+        assert self.autopilot_executor is not None
+        assert (
+            self.autopilot_activity_repository is not None
+            and self.autopilot_activity_user_id is not None
+            and self.task_repository is not None
+        )
+        checklist_text, roadmap_text, save_text = read_repo_backlog(
+            self.autopilot_repo_root
+        )
+        max_cycles = autopilot_max_cycles()
+        visited: set[str] = set()
+        results: list[tuple[str, CycleResult]] = []
+        candidate = first_candidate
+        task = first_task
+        stop_reason = ""
+        cycles_run = 0
+
+        while True:
+            visited.add(candidate.task)
+            next_selection = select_autopilot_candidate(
+                checklist_text=checklist_text,
+                roadmap_text=roadmap_text,
+                save_text=save_text,
+                allowed_permissions=allowed_permissions or set(),
+                exclude=visited,
+            )
+            next_candidate = next_selection.candidate
+            next_planned = next_candidate.task if next_candidate is not None else ""
+
+            entries = self.task_repository.list_run_entries(task.id)
+            packet = format_task_packet(task, entries, agent="codex")
+            result = self.autopilot_executor.run_cycle(
+                task=candidate.task,
+                reason=candidate.reason,
+                packet=packet,
+                next_planned_task=next_planned,
+            )
+            cycles_run += 1
+            self._record_cycle_activity(candidate, result)
+            self._settle_autopilot_task(result)
+            results.append((candidate.task, result))
+
+            if not result.committed:
+                stop_reason = f"{result.status}: {result.detail}".strip(": ")
+                break
+            if cycles_run >= max_cycles:
+                stop_reason = "cycle budget reached"
+                break
+            # Honour a stop that arrived while this cycle was running before
+            # dispatching anything new.
+            if not self.autopilot_loop.active:
+                stop_reason = "stopped by request"
+                break
+            if next_candidate is None:
+                stop_reason = "backlog exhausted"
+                break
+            candidate = next_candidate
+            task = self._create_autopilot_task(candidate)
+            self.autopilot_loop = AutopilotLoopState(
+                active=True,
+                task_id=task.id,
+                task=candidate.task,
+            )
+
+        # The loop is no longer running: leave no active state behind so a later
+        # bare "stop" or restart reads a truthful, idle autopilot.
+        self.autopilot_loop = AutopilotLoopState()
+        return self._autopilot_cycle_summary(results, stop_reason, skipped)
+
+    def _record_cycle_activity(self, candidate, result: CycleResult):
+        assert (
+            self.autopilot_activity_repository is not None
+            and self.autopilot_activity_user_id is not None
+        )
+        review_result = result.review_result
+        if not result.committed:
+            # Truthful failure: no rubber-stamp review, say what went wrong and
+            # that the tree was returned to a clean state.
+            review_result = f"{result.status}: {result.detail}"
+        return self.autopilot_activity_repository.create(
+            user_id=self.autopilot_activity_user_id,
+            task=result.task or candidate.task,
+            reason=result.reason or candidate.reason,
+            files_changed=", ".join(result.files_changed),
+            checks_run=result.checks_run,
+            review_result=review_result,
+            commit_hash=result.commit_hash,
+            next_planned_task=result.next_planned_task,
+        )
+
+    def _settle_autopilot_task(self, result: CycleResult) -> None:
+        if self.task_repository is None or self.task_user_id is None:
+            return
+        if result.committed:
+            self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="done",
+                next_action=result.next_planned_task or "Autopilot loop complete.",
+            )
+        elif result.status == "no-changes":
+            self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="paused",
+                blocker="Delegate finished without changing any files.",
+            )
+        else:
+            self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="blocked",
+                blocker=result.detail or f"Autopilot cycle {result.status}.",
+            )
+
+    def _autopilot_cycle_summary(
+        self,
+        results: list[tuple[str, CycleResult]],
+        stop_reason: str,
+        skipped: tuple[str, ...] = (),
+    ) -> AssistantResponse:
+        committed = [task for task, result in results if result.committed]
+        last = results[-1][1] if results else None
+        content_lines: list[str] = []
+        if skipped:
+            content_lines.append("Skipped before choosing:")
+            content_lines.extend(f"- {item}" for item in skipped)
+            content_lines.append("")
+        content_lines.append("Autopilot cycles:")
+        for task, result in results:
+            detail = result.commit_hash if result.committed else result.detail
+            content_lines.append(f"- {result.status}: {task} ({detail})")
+        content = "\n".join(content_lines)
+
+        if last is not None and last.committed:
+            speech = (
+                f"Autopilot ran {len(results)} cycle(s) and committed "
+                f"{len(committed)} on dev. Stopped: {stop_reason}. Receipts are "
+                "in the durable log."
+            )
+            face_state = FaceState.DONE
+        elif committed:
+            speech = (
+                f"Autopilot committed {len(committed)} task(s), then a later "
+                f"cycle stopped ({stop_reason}). I reverted that one and kept "
+                "the log honest."
+            )
+            face_state = FaceState.CONCERNED
+        else:
+            speech = (
+                "Autopilot could not finish a clean cycle "
+                f"({stop_reason}). Nothing was committed and I put the tree "
+                "back the way I found it."
+            )
+            face_state = FaceState.CONCERNED
+        return AssistantResponse(
+            face_state=face_state,
+            caption="Autopilot ran",
+            speech=speech,
+            content=content,
         )
 
     def respond_to_autopilot_permission_command(
@@ -3131,6 +3346,149 @@ class AssistantRuntime:
             and self.autopilot_permission_user_id
             and self.autopilot_permission_user_id == owner_user_id
         )
+
+    def autopilot_owner_mismatch(self) -> bool:
+        """True only when an owner is configured and the caller is not it.
+
+        Starting the loop and reading the away log are gated by this: with no
+        owner configured the surface stays single-user (the long-standing loop
+        behavior), but once an owner id is set every other account is refused.
+        The stricter grant/revoke path still requires an explicit owner match
+        via ``current_user_is_autopilot_owner`` regardless of this.
+        """
+        owner_user_id = autopilot_owner_user_id()
+        if not owner_user_id:
+            return False
+        return self.autopilot_permission_user_id != owner_user_id
+
+    def _autopilot_owner_refusal(self, attempted: str) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Autopilot is owner-only",
+            speech=(
+                f"Only the configured owner can {attempted}. This account is "
+                "not the autopilot owner, so I am leaving the tools where they "
+                "are."
+            ),
+        )
+
+    def respond_to_autopilot_grant_conversation(
+        self,
+        text: str,
+    ) -> AssistantResponse | None:
+        """Standing-permission lifecycle over plain conversation.
+
+        The model never records a grant: a request is echoed back for the owner
+        to confirm, and only the confirmation turn writes the row. Revoking is
+        immediate (safe direction) and listing is read-only.
+        """
+        pending = self.reflex_state.awaiting_autopilot_grant
+        if pending:
+            self.reflex_state.awaiting_autopilot_grant = ""
+            if is_affirmative(text):
+                return self._commit_autopilot_grant(pending)
+            if is_negative(text):
+                return AssistantResponse(
+                    face_state=FaceState.DONE,
+                    caption="Autopilot permission",
+                    speech=(
+                        f"Okay — I did not record the {pending} grant. Autopilot "
+                        "stays without it."
+                    ),
+                )
+            # Neither yes nor no: drop the pending grant and let the message
+            # route normally (or be re-read as a fresh grant/revoke below).
+
+        list_requested = is_autopilot_grants_list_phrase(text)
+        revoke_permission = is_autopilot_revoke_request(text)
+        grant_permission = is_autopilot_grant_request(text)
+
+        if revoke_permission is not None:
+            if not self.current_user_is_autopilot_owner():
+                return self._autopilot_owner_refusal("change autopilot grants")
+            if (
+                self.autopilot_permission_repository is None
+                or self.autopilot_permission_user_id is None
+            ):
+                return self._autopilot_permission_storage_missing()
+            self.autopilot_permission_repository.revoke(
+                user_id=self.autopilot_permission_user_id,
+                action=revoke_permission,
+            )
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Autopilot permission revoked",
+                speech=f"Standing permission revoked: {revoke_permission}.",
+            )
+
+        if grant_permission is not None:
+            if not self.current_user_is_autopilot_owner():
+                return self._autopilot_owner_refusal("grant autopilot permissions")
+            if (
+                self.autopilot_permission_repository is None
+                or self.autopilot_permission_user_id is None
+            ):
+                return self._autopilot_permission_storage_missing()
+            self.reflex_state.awaiting_autopilot_grant = grant_permission
+            return AssistantResponse(
+                face_state=FaceState.WAITING_FOR_APPROVAL,
+                caption="Confirm autopilot grant",
+                speech=(
+                    f"You want to let autopilot {grant_permission} on its own. "
+                    "That is a standing grant I keep until you revoke it. "
+                    "Confirm and I will record it — yes or no?"
+                ),
+            )
+
+        if list_requested:
+            if self.autopilot_owner_mismatch():
+                return self._autopilot_owner_refusal("read autopilot grants")
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Autopilot grants",
+                speech="Here is what autopilot may do on its own right now.",
+                content=self._format_autopilot_grants(),
+            )
+
+        return None
+
+    def _commit_autopilot_grant(self, permission: str) -> AssistantResponse:
+        if (
+            self.autopilot_permission_repository is None
+            or self.autopilot_permission_user_id is None
+        ):
+            return self._autopilot_permission_storage_missing()
+        self.autopilot_permission_repository.grant(
+            user_id=self.autopilot_permission_user_id,
+            action=permission,
+        )
+        return AssistantResponse(
+            face_state=FaceState.DONE,
+            caption="Autopilot permission granted",
+            speech=f"Standing permission recorded: {permission}.",
+        )
+
+    def _autopilot_permission_storage_missing(self) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Autopilot permission",
+            speech="Autopilot permission storage is not attached.",
+        )
+
+    def _format_autopilot_grants(self) -> str:
+        active = [
+            action
+            for action in sorted(AUTOPILOT_PERMISSION_ACTIONS)
+            if self.autopilot_permission_allowed(action)
+        ]
+        if not active:
+            return (
+                "No standing autopilot grants. It commits locally on dev only "
+                "and asks before anything that leaves this machine."
+            )
+        lines = ["Standing autopilot grants:"]
+        lines.extend(f"- {action}" for action in active)
+        return "\n".join(lines)
 
     def respond_with_mcp_connect_prompt(self) -> AssistantResponse:
         """Summon the client MCP input card instead of collecting details in chat."""
@@ -5836,6 +6194,23 @@ def autopilot_owner_user_id() -> str:
         os.environ.get("BLOB_AUTOPILOT_OWNER_USER_ID", "").strip()
         or os.environ.get("ASSISTANT_OPERATOR_USER_ID", "").strip()
     )
+
+
+def autopilot_max_cycles() -> int:
+    """How many task cycles one autopilot session may run.
+
+    Defaults to 1 — a single supervised cycle — until trust in the loop grows.
+    A non-positive or unparseable value falls back to 1 so the loop can never
+    be silently disabled or set to churn forever.
+    """
+    raw = os.environ.get("BLOB_AUTOPILOT_MAX_CYCLES", "").strip()
+    if not raw:
+        return 1
+    try:
+        value = int(raw)
+    except ValueError:
+        return 1
+    return value if value > 0 else 1
 
 
 def action_requires_approval(action_name: str) -> bool:

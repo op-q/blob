@@ -48,6 +48,14 @@ is here.
 Written to survive agent/token turnover; each has phases, gates, owner
 decisions, and a kickoff prompt for a fresh agent.
 
+- [`general-tool-use-loop-plan-2026-07-08.md`](./general-tool-use-loop-plan-2026-07-08.md)
+  — **the capability keystone.** Today only hand-wired connectors (codex,
+  github, weather) are reachable by talking; this builds the one general loop
+  (model proposes a tool call → server validates → `ConnectorExecutor` runs it
+  → result in Blob's voice) so EVERY connector, including all MCP tools,
+  becomes usable in conversation. Closes checklist M9. The most direct path to
+  "use anything, help with anything."
+
 - [`scheduler-and-routines-plan-2026-07-07.md`](./scheduler-and-routines-plan-2026-07-07.md)
   — reminders/routines that actually fire: durable schedule storage, tick
   engine, honest late delivery, approval-aware scheduled actions.
@@ -72,6 +80,12 @@ decisions, and a kickoff prompt for a fresh agent.
   hardening and cutover/rollback policy.
 
 ## Suggested order (dependencies, not law)
+
+If the goal is "Blob becomes a good tool for many people and jobs," the
+**general tool-use loop is the keystone** — until it exists, adding connectors
+does not make Blob more capable in conversation, and its Phase 5 also delivers
+the MCP execution surface that self-building connectors needs. Build it before
+breadth work.
 
 Scheduler and autopilot-completion unlock the most (delegation Phase 3 and
 companion Phase 4 both lean on them). Self-building connectors Phase 0 (MCP

@@ -93,6 +93,122 @@ def requested_permission_for_autopilot(text: str) -> str | None:
     return None
 
 
+# Standing-grant conversation. These sit apart from the start-phrase permission
+# check above: they read a plain "you may push" said on its own, not a push
+# rider tucked into "keep improving yourself...". The permission match is space
+# anchored so words like "problem" never look like a PR grant.
+GRANT_MARKERS = (
+    "you may",
+    "you're allowed",
+    "you are allowed",
+    "i grant",
+    "grant",
+    "allow autopilot",
+    "permission to",
+)
+
+REVOKE_MARKERS = (
+    "revoke",
+    "you may not",
+    "you cannot",
+    "you can't",
+    "you are not allowed",
+    "you're not allowed",
+    "no longer",
+    "take away",
+    "ungrant",
+    "un-grant",
+    "don't push",
+    "do not push",
+    "stop pushing",
+)
+
+_AFFIRMATIVE = {
+    "yes",
+    "y",
+    "yeah",
+    "yep",
+    "sure",
+    "ok",
+    "okay",
+    "confirm",
+    "confirmed",
+    "do it",
+    "go ahead",
+    "please do",
+    "yes please",
+}
+
+_NEGATIVE = {
+    "no",
+    "n",
+    "nope",
+    "cancel",
+    "nevermind",
+    "never mind",
+    "not now",
+    "don't",
+    "do not",
+}
+
+
+def autopilot_grant_permission(text: str) -> str | None:
+    """Match a standing-permission keyword, space-anchored to avoid false hits."""
+    lowered = f" {text.lower()} "
+    if "push" in lowered:
+        return "push"
+    if (
+        "draft pr" in lowered
+        or "pull request" in lowered
+        or " pr " in lowered
+        or " prs " in lowered
+    ):
+        return "open_draft_pr"
+    return None
+
+
+def is_autopilot_revoke_request(text: str) -> str | None:
+    permission = autopilot_grant_permission(text)
+    if permission is None:
+        return None
+    lowered = text.lower()
+    if any(marker in lowered for marker in REVOKE_MARKERS):
+        return permission
+    return None
+
+
+def is_autopilot_grant_request(text: str) -> str | None:
+    if is_autopilot_revoke_request(text) is not None:
+        return None
+    permission = autopilot_grant_permission(text)
+    if permission is None:
+        return None
+    lowered = text.lower()
+    if any(marker in lowered for marker in GRANT_MARKERS):
+        return permission
+    return None
+
+
+def is_autopilot_grants_list_phrase(text: str) -> bool:
+    lowered = text.lower()
+    if "autopilot" not in lowered:
+        return False
+    return any(
+        marker in lowered
+        for marker in ("grant", "permission", "allowed to", "what can")
+    )
+
+
+def is_affirmative(text: str) -> bool:
+    lowered = text.strip().lower().rstrip("!.")
+    return lowered in _AFFIRMATIVE or lowered.startswith("yes")
+
+
+def is_negative(text: str) -> bool:
+    lowered = text.strip().lower().rstrip("!.")
+    return lowered in _NEGATIVE or lowered.startswith("no ")
+
+
 def protected_paths_mentioned(text: str) -> list[str]:
     paths = [match.group("path") for match in PROTECTED_PATH_PATTERN.finditer(text)]
     lowered = text.lower()
@@ -118,14 +234,20 @@ def select_autopilot_candidate(
     roadmap_text: str = "",
     save_text: str = "",
     allowed_permissions: set[str] | None = None,
+    exclude: set[str] | None = None,
 ) -> AutopilotSelection:
     skipped: list[str] = []
     allowed = allowed_permissions or set()
+    already_done = exclude or set()
     for candidate in ranked_backlog_candidates(
         checklist_text=checklist_text,
         roadmap_text=roadmap_text,
         save_text=save_text,
     ):
+        # Tasks already attempted this loop session are neither offered again
+        # nor listed as skipped: they are behind us, not blocked.
+        if candidate.task in already_done:
+            continue
         required_permission = requested_permission_for_autopilot(candidate.task)
         if (
             candidate.owner_gated or is_owner_gated(candidate.task)

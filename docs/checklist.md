@@ -635,8 +635,11 @@ Spec and rails:
   config) rejected by the autopilot executor before any agent write.
 - [x] Add a standing-permission registry (server-owned, per owner): push,
   draft PRs, and future grants stored and checked, never assumed.
-- [ ] Owner-scoping: every autopilot action runs as the owner and only
-  touches explicitly connected repos/workspaces.
+- [x] Owner-scoping: the loop start and away summary refuse a non-owner when
+  `BLOB_AUTOPILOT_OWNER_USER_ID` is configured; standing grants are owner-only
+  and confirmed over conversation (Phase E, 2026-07-08). Still open: scoping
+  actions to explicitly connected repos/workspaces (arrives with the live
+  delegate action).
 
 The loop:
 
@@ -644,14 +647,19 @@ The loop:
   the checklist, roadmap, saves, product docs, user requests, bug reports,
   and its own observations.
 - [x] Task chooser that records the task and the reason it was chosen.
-- [ ] Delegation adapter: hand a bounded task packet to a Claude/Codex-style
-  coding agent and collect the diff/result (grow from `/task packet`).
-- [ ] Validation gate: unittest, typecheck, build, and repo checks must pass
-  before commit; failures loop back or block with a truthful report.
+- [x] Delegation adapter: hand a bounded task packet to a Claude/Codex-style
+  coding agent and collect the diff/result (grow from `/task packet`). Loop →
+  executor wired 2026-07-08 (`run_autopilot_cycles`); runs when an executor is
+  attached (`BLOB_AUTOPILOT_CODEX_CMD`). Output-only "return files as fenced
+  blocks" mode for the broken-bubblewrap machine is still open.
+- [x] Validation gate: unittest, typecheck, build, and repo checks must pass
+  before commit; failures loop back or block with a truthful report. (Executor
+  runs the check command and reverts on red; the loop stops without thrash.)
 - [ ] Reviewer pass: automated code review with risk-tiered findings;
   low-risk findings fixed automatically, higher-risk ones queued for the
-  owner.
-- [ ] Commit step: clear messages, `dev`-only guard, never force/rewrite.
+  owner. (Plan Phase D.)
+- [x] Commit step: clear messages, `dev`-only guard, never force/rewrite.
+  (Executor branch guard + git denylist; local `dev` commit only.)
 - [x] Activity log records per task: task, reason, files changed, checks
   run, review result, commit hash, push/PR link, next planned task —
   persisted, not in-memory.

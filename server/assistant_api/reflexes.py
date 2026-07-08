@@ -287,6 +287,9 @@ class ConversationReflexState:
     awaiting_codex_prompt: bool = False
     awaiting_github_pr_repo: bool = False
     awaiting_weather_location: bool = False
+    # Holds the autopilot permission (e.g. "push") the owner asked to grant,
+    # waiting on their confirmation before a standing grant is recorded.
+    awaiting_autopilot_grant: str = ""
     asked_name: bool = False
     awaiting_name: bool = False
     last_project_name: str = ""

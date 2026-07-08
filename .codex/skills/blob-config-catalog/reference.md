@@ -52,6 +52,7 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | BLOB_AUTOPILOT_OWNER_USER_ID | "" (`ASSISTANT_OPERATOR_USER_ID` fallback) | runtime.py:5447 | User id allowed to grant/revoke standing autopilot permissions | experimental | yes |
 | BLOB_AUTOPILOT_CODEX_CMD | `codex exec --sandbox workspace-write` | server/autopilot/executor.py:86 | Delegate command for guarded autopilot execution | experimental | yes |
 | BLOB_AUTOPILOT_CHECK_CMD | repo `.venv/bin/python -m unittest discover -s tests`, else `python3 -m unittest discover -s tests` | server/autopilot/executor.py:93 | Validation command that must pass before autopilot commits | experimental | yes |
+| BLOB_AUTOPILOT_MAX_CYCLES | 1 (non-positive/unparseable → 1) | runtime.py `autopilot_max_cycles` | How many task cycles one autopilot session runs before stopping; loop→executor wiring means each cycle actually delegates→validates→commits. Only takes effect when `BLOB_AUTOPILOT_CODEX_CMD` is set (executor attached). | experimental | no |
 
 ## Server — connectors / auth / hosted
 

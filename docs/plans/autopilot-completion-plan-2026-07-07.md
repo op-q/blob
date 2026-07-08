@@ -20,7 +20,20 @@ this file as you land it, and add blocker notes inline.
   as Phase B test intent below; (4) runtime/bootstrap wiring — dev's kept,
   the patch's owner-gating test recorded as Phase E test intent below.
   Patch + demo log deleted.
-- [ ] Phase B: wire loop → executor (a cycle actually executes).
+- [~] Phase B (2026-07-08): loop → executor wired. `AssistantRuntime` now
+  takes an optional `autopilot_executor` seam; when attached, the start
+  phrase runs `run_autopilot_cycles` — build packet → `AutopilotExecutor`
+  → checks gate → local commit → durable activity row → settle task capsule
+  → choose next unattempted backlog task (`select_autopilot_candidate` gained
+  an `exclude` set) or stop after `BLOB_AUTOPILOT_MAX_CYCLES` (default 1).
+  Truthful failure/blocked/no-changes stops the loop without thrash and
+  records why + the revert. All five preserved patch test intents landed in
+  `tests/test_autopilot_loop.py` plus a real-git end-to-end. Bootstrap
+  attaches a real executor only when `BLOB_AUTOPILOT_CODEX_CMD` is set (off by
+  default; packet-only otherwise). REMAINING in B: background-lane dispatch
+  (runtime runs the cycle inline today — the app owns `BackgroundWorkManager`,
+  so non-blocking dispatch + work-run event surfacing is the next slice) and
+  output-only packet mode in the executor (for the broken-bubblewrap machine).
 - [x] Phase C (2026-07-08): sprint-first ranking in the landed backlog.
   Section-aware parsing (Current Sprint items first — suffixed headings
   handled — then Milestones; other sections ignored), multi-line item
@@ -29,7 +42,19 @@ this file as you land it, and add blocker notes inline.
   the skip count recorded in the activity reason. Regression tests ported
   into `tests/test_autopilot_backlog.py`.
 - [ ] Phase D: reviewer pass before commit.
-- [ ] Phase E: owner-scoping + grant UX proof.
+- [x] Phase E (2026-07-08): owner-scoping + grant UX. Start phrase and away
+  summary now refuse a non-owner when `BLOB_AUTOPILOT_OWNER_USER_ID` is
+  configured (`autopilot_owner_mismatch`); with no owner set the surface stays
+  single-user, matching the loop's long-standing behavior. Standing grants run
+  over conversation: "you may push" → owner-only approval-style confirmation →
+  recorded only on "yes"; "revoke push" is immediate; "what can autopilot do"
+  lists active grants. The model never records a grant. Grant/revoke keep the
+  strict `current_user_is_autopilot_owner` check (a configured owner match),
+  preserving the existing `/autopilot grant` command contract. Tests in
+  `tests/test_autopilot_loop.py::AutopilotOwnerScopingTests`. Known sharp edge
+  (noted for Phase F review): the standalone "push"/"pr" keyword match can
+  misfire on unrelated speech, but the confirmation gate + owner-scoping keep
+  the blast radius to a declinable prompt.
 - [ ] Phase F: the away-session demo (Definition of Done).
 - [ ] Owner decision recorded: duplicate `0011_*` migration numbering.
 
@@ -114,9 +139,9 @@ intents in the save row with port/drop status.
 
 ## Phase B — Wire loop → executor (a cycle actually executes)
 
-- [ ] Give `AssistantRuntime` an optional `autopilot_executor` seam
+- [x] Give `AssistantRuntime` an optional `autopilot_executor` seam
   (constructor-injected, like reasoning providers) so tests inject a fake.
-- [ ] When the loop is active and a task is chosen: build the delegation
+- [x] When the loop is active and a task is chosen: build the delegation
   packet (existing `/task packet` content), dispatch through
   `AutopilotExecutor`, run the check-command gate, commit locally on green,
   write the Phase-2 activity row (files/checks/review/commit/next), then
@@ -124,12 +149,18 @@ intents in the save row with port/drop status.
   `BLOB_AUTOPILOT_MAX_CYCLES`, default 1 until trust grows).
 - [ ] Dispatch must run in the background lane (`BackgroundWorkManager`),
   never blocking the conversation; progress lines surface as work-run
-  events, and "stop" interrupts between cycles.
+  events, and "stop" interrupts between cycles. STILL OPEN — the runtime runs
+  the cycle inline today; the app owns the work manager, so this is the next
+  slice. The between-cycle stop *semantics* are already implemented and
+  tested (`run_autopilot_cycles` re-checks `autopilot_loop.active` before
+  dispatching the next cycle).
 - [ ] Output-only packet mode: `BLOB_AUTOPILOT_CODEX_CMD` unset or sandbox
   broken → executor runs the packet through the delegate in
   "return files as fenced blocks" mode and applies them itself (guardrail
-  check per applied path), matching the machine fact above.
-- [ ] Truthful failure: delegate error / checks red / guard rejection →
+  check per applied path), matching the machine fact above. STILL OPEN — an
+  executor enhancement independent of the wiring; the wiring is proven with a
+  workspace-write-style delegate (real-git test).
+- [x] Truthful failure: delegate error / checks red / guard rejection →
   activity row records `failed` + reason, tree reverted, Blob says so.
 
 Test intent preserved from the retired Fable patch (port these behaviors
@@ -199,20 +230,28 @@ guard catches a protected write even when the fake reviewer approves.
 
 ## Phase E — Owner-scoping + grant UX proof
 
-- [ ] Verify every loop/executor/grant entry point resolves the owner:
+- [x] Verify every loop/executor/grant entry point resolves the owner:
   `BLOB_AUTOPILOT_OWNER_USER_ID` (fallback `ASSISTANT_OPERATOR_USER_ID`)
   gates who can start the loop, grant/revoke standing permissions, and
   receive away summaries. Non-owner users get a truthful refusal.
-  (Test intent preserved from the retired Fable patch: a non-owner start
-  attempt is refused with an "owner" mention and the loop is NOT started —
-  dev currently has no owner check on the start phrase at all.)
-- [ ] Grant lifecycle over conversation: "you may push after green checks"
-  → approval-style confirmation → `AutopilotPermissionRepository` row;
-  "revoke push" → removed; `/autopilot grants` (or natural phrase) lists
-  stored grants from the DB. The model never creates a grant; the
-  confirmation path is deterministic server code.
-- [ ] Push remains refused without a grant even when the loop succeeded —
-  test proves the executor consults the repository at dispatch time.
+  (Test landed: a non-owner start attempt is refused with an "owner" mention
+  and the loop is NOT started — `autopilot_owner_mismatch` gates start +
+  summary; grant/revoke keep the strict `current_user_is_autopilot_owner`.)
+- [x] Grant lifecycle over conversation: "you may push" → approval-style
+  confirmation (owner-only) → `AutopilotPermissionRepository` row on "yes";
+  "revoke push" → removed immediately; "what can autopilot do" (natural
+  phrase) lists active grants. The model never creates a grant; the
+  confirmation path is deterministic server code
+  (`respond_to_autopilot_grant_conversation` + `reflex_state
+  .awaiting_autopilot_grant`).
+- [x] Push remains refused without a grant even when the loop succeeded — the
+  start path consults `autopilot_permission_allowed` (repository-backed) before
+  admitting a push-marked task, and `select_autopilot_candidate` skips
+  owner-gated work unless the grant is present
+  (`test_start_refuses_push_without_standing_permission`,
+  `test_standing_permission_allows_grantable_backlog_task`). NOTE: the executor
+  itself still never pushes; a live push action arrives with the claude-delegate
+  work, and will re-check the grant at dispatch time then.
 
 **Files:** `server/assistant_api/runtime.py`, `server/autopilot/executor.py`,
 `tests/test_autopilot_permissions.py` (extend existing if present).
@@ -242,10 +281,15 @@ violations, and a readable teammate summary.
   tracks it by name and it has not been applied under the old name — verify
   with `supabase migration list` first) or freeze the convention as
   "prefix + name uniqueness". Owner call; migrations are never-touch.
-- [ ] Default `BLOB_AUTOPILOT_MAX_CYCLES` (proposed: 1) and
-  `BLOB_AUTOPILOT_REVIEW` (proposed: required).
-- [ ] Which delegate is the default on this machine given the bubblewrap
-  restriction: output-only codex packets, or claude with a grant?
+- [x] Default `BLOB_AUTOPILOT_MAX_CYCLES` = 1 (owner-confirmed 2026-07-08,
+  landed in Phase B). `BLOB_AUTOPILOT_REVIEW` proposed `required` — still open,
+  decide when Phase D lands.
+- [x] Delegate default (owner-confirmed 2026-07-08): **claude delegate under
+  an owner permission grant**, not output-only codex packets. Implication:
+  the executor's delegate command points at a claude coding agent, and a
+  stored owner grant authorizes it — leans on the Phase E grant registry.
+  Output-only codex mode is deprioritized (not deleted from the plan; it can
+  return if the sandbox is ever fixed).
 
 ## Validation rules
 
