@@ -121,8 +121,11 @@ account, key, or approval and cannot be finished by an agent alone.
       `face_intensity`, `face_variant`) through the same shared mapping as
       WebSocket events. Still open: test `.riv` contract check on an EAS dev
       build (owner/designer).
-    - [ ] Remove the old web `?connect=` connector setup flow after mobile
-      connector parity is proven; keep web account/status/disconnect-all.
+    - [x] Remove the old web `?connect=` connector setup flow; keep web
+      account/status/disconnect-all. Landed 2026-07-08: `connect-panel.tsx`,
+      the `?connect=` param flow, and the panel CSS removed; copy swept in
+      AGENTS.md/.env.example/connector-authoring skills. Owner chose to land
+      this ahead of the Phase 3 phone rehearsal (plan precondition waived).
 11. API trust repair from `docs/validation/server-api-shakeout-001-2026-07-04.md`
    (terminal retest evidence: `docs/validation/terminal-chat-shakeout-002-2026-07-07.md`):
    - [x] Keep user-connected Codex keys from becoming Blob's reasoning brain

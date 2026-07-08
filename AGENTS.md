@@ -283,8 +283,9 @@ Three behaviors keep this honest and useful:
   connector, never invent one or its connect steps, never collect credentials in
   chat). See `connector_grounding_lines` in `runtime.py`.
 - Connect intent: natural-language "connect X" / "please connect it" is answered
-  deterministically with the real connect step (web connect form or `/connect`)
-  before the model can guess. See `respond_to_connect_intent`.
+  deterministically with the real connect step (the server-owned mobile connect
+  prompt or `/connect`) before the model can guess. See
+  `respond_to_connect_intent`.
 - Codex do-loop: the first real natural-language-to-action path. Plain coding
   requests ("fix this bug", "ask codex to ...", or the connect -> "use it" ->
   task handshake) execute through the `codex_cloud` connector via

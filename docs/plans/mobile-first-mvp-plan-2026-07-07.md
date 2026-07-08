@@ -29,7 +29,17 @@ continuation.
   parity landed; docs updated in the same change. Still open inside Phase 5:
   test `.riv` placeholder wired on an EAS dev build (needs owner/designer
   art + device).
-- [ ] Phase 6: deprecate web connector setup after mobile parity.
+- [x] Phase 6 (2026-07-08): web connector setup removed — `connect-panel.tsx`
+  deleted, `?connect=` param flow and connect branch removed from
+  `blob-web-app.tsx`, panel CSS removed from `globals.css`; connector status
+  row + disconnect-all kept. Copy swept: AGENTS.md connect-intent note
+  (owner-gated file — flagged for review), `.env.example`
+  `BLOB_ENCRYPTION_KEY` comment, connector-authoring skill (both `.claude`
+  and `.codex` mirrors). Server speech already pointed at the connector UI /
+  `/connect` (mobile-prompts commit), so no server copy changed. Scope note:
+  the owner chose to land Phase 6 ahead of the Phase 3 phone rehearsal, so
+  the "Phases 1-3 proven on a physical phone" precondition was waived; the
+  rehearsal remains the last open phase.
 
 ## Recovery Notes
 
@@ -572,19 +582,24 @@ Run over LAN with `ASSISTANT_API_HOST=0.0.0.0`.
 
 ### Phase 6 — Deprecate Web Connector Setup
 
-Precondition: Phases 1-3 proven on a physical phone.
+Precondition: Phases 1-3 proven on a physical phone. (Waived by the owner
+2026-07-08 — landed ahead of the rehearsal.)
 
-- [ ] Remove `apps/web/src/components/connect-panel.tsx`.
-- [ ] Remove `?connect=` param flow in `blob-web-app.tsx`.
-- [ ] Keep connector status row + disconnect-all. That remains an account
+- [x] Remove `apps/web/src/components/connect-panel.tsx`.
+- [x] Remove `?connect=` param flow in `blob-web-app.tsx`.
+- [x] Keep connector status row + disconnect-all. That remains an account
   surface duty.
-- [ ] Sweep remaining "web connect form" copy:
-  - server speech/prompts
-  - docs
-  - `docs/services/*`
-  - validation docs
-  - `AGENTS.md` command notes
-  - `.codex/skills` references
+- [x] Sweep remaining "web connect form" copy (2026-07-08):
+  - server speech/prompts — already clean (mobile-prompts commit)
+  - docs — `.env.example` comment updated; `apps/web/README.md` already
+    describes only status/disconnect-all
+  - `docs/services/*` — no references found
+  - validation docs — dated historical records, left as-is by design
+  - `AGENTS.md` command notes — connect-intent line updated (owner-gated,
+    flagged for review)
+  - `.codex/skills` references — connector-authoring skill updated in both
+    `.claude` and `.codex` mirrors; debugging-playbook incident history
+    left as historical record
 
 **Files**
 

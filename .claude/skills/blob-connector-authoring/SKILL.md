@@ -38,9 +38,11 @@ service" = keyless/Blob-owned connector that skips the connect requirement;
 - **Opt-in:** never use a user-owned service until the user clicked Connect
   and the server recorded it. Writes need approval; money-movement categories
   are blocked outright (`docs/product/connector-ground-rules.md`).
-- **Credentials never pass through chat.** Keys enter via the web connect form
-  (`?connect=<name>` on the web app, POSTs to
-  `/v1/connectors/{name}/connect` on the user's own server).
+- **Credentials never pass through chat.** Keys enter via the server-owned
+  mobile connect prompt (metadata from `GET /v1/connectors`, POSTs to
+  `/v1/connectors/{name}/connect` on the user's own server) or terminal
+  `/connect`. The web connect form (`?connect=`) was removed 2026-07-08 —
+  mobile is the only key-entry UI.
 
 ## Add-a-connector runbook
 
@@ -73,9 +75,11 @@ read + approval-gated write, credential injection, honest failure).
    (auth_type, per-action `requires_approval`) and keep the SQLite-seeded
    catalog conceptually aligned (`server/storage/bootstrap.py` seeds from the
    registry).
-7. **Web connect form:** if users connect it with a key, add it to the client
-   catalog mirror in `apps/web/src/components/connect-panel.tsx` (includes a
-   "get your key" link per connector).
+7. **Connect prompt metadata:** if users connect it with a key, the mobile
+   connect prompt renders server-owned metadata — make sure
+   `auth_type_for_runtime_connector` maps it correctly and add a "get your
+   key" link to `_CONNECTOR_KEY_URLS` (`connector_key_url`, `runtime.py`).
+   No client-side catalog mirror exists anymore (web form removed 2026-07-08).
 8. **Grounding:** the model learns about connectors from
    `connector_grounding_lines()` automatically (it reads the catalog), but
    check for connector-specific hard rules there (e.g. "codex is coding ONLY")
