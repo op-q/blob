@@ -1,8 +1,8 @@
 # Autopilot Completion Plan (Milestone 12: merge, wire, enforce)
 
-Status: proposed (owner has not started this; supersedes nothing)
+Status: active (started 2026-07-08; Phases A and C done)
 Created by: Claude Fable plan session, 2026-07-07
-Last updated: 2026-07-07
+Last updated: 2026-07-08
 
 Read `AGENTS.md`, then `docs/saves/current-handoff.md`, then
 `docs/product/autopilot.md` (the never-touch spec — itself owner-gated)
@@ -12,9 +12,22 @@ this file as you land it, and add blocker notes inline.
 
 ## Progress Checkpoint
 
-- [ ] Phase A: reconcile the Fable patch and retire it.
+- [x] Phase A (2026-07-08): reconciled the Fable patch and retired it. All
+  four intents accounted for: (1) sprint-first ranking ported in Phase C;
+  (2) never-touch classification — backlog now carries a guardrails-backed
+  `protected` field (patch parity); (3) thread-based loop — kept dev's
+  conversational shape, the patch's five cycle-execution tests are recorded
+  as Phase B test intent below; (4) runtime/bootstrap wiring — dev's kept,
+  the patch's owner-gating test recorded as Phase E test intent below.
+  Patch + demo log deleted.
 - [ ] Phase B: wire loop → executor (a cycle actually executes).
-- [ ] Phase C: sprint-first ranking in the landed backlog.
+- [x] Phase C (2026-07-08): sprint-first ranking in the landed backlog.
+  Section-aware parsing (Current Sprint items first — suffixed headings
+  handled — then Milestones; other sections ignored), multi-line item
+  joining, numbered FOLLOW-UPS splitting, `protected` classification via
+  `guardrails.is_protected_path`, chooser skips owner-gated/protected with
+  the skip count recorded in the activity reason. Regression tests ported
+  into `tests/test_autopilot_backlog.py`.
 - [ ] Phase D: reviewer pass before commit.
 - [ ] Phase E: owner-scoping + grant UX proof.
 - [ ] Phase F: the away-session demo (Definition of Done).
@@ -29,9 +42,10 @@ What exists on dev now (all committed):
 
 - `server/autopilot/guardrails.py` — never-touch path guard (campaign
   Phase 1 shape).
-- `server/autopilot/backlog.py` — chooser with `owner_gated` classification
-  (`is_owner_gated`, skip logic at ~L57) but NO sprint-first ranking (no
-  "sprint" heading awareness; sprint items can rank below milestones).
+- `server/autopilot/backlog.py` — chooser with `owner_gated` +
+  guardrails-backed `protected` classification and sprint-first ranking
+  (Current Sprint items first, suffixed headings handled; Phase C landed
+  2026-07-08).
 - `server/autopilot/loop.py` — conversational state machine; runtime holds
   `AutopilotLoopState` (`runtime.py` ~L158, start/stop phrases ~L2903,
   ~L3003). The loop chooses + packets + logs; it does NOT execute.
@@ -46,11 +60,11 @@ What exists on dev now (all committed):
 - Env knobs: `BLOB_AUTOPILOT_OWNER_USER_ID`, `BLOB_AUTOPILOT_CODEX_CMD`,
   `BLOB_AUTOPILOT_CHECK_CMD` (see config catalog reference).
 
-Unreconciled asset: `docs/saves/fable-autopilot-2026-07-06.patch` (base
-8ccddc8, 1927 insertions: its own backlog with sprint-first ranking +
-never-touch classification, thread-based loop, runtime/bootstrap wiring,
-tests). Parts were re-implemented on dev independently; the patch no longer
-applies cleanly and is now a MINE OF INTENT, not a mergeable diff.
+Retired asset (2026-07-08): `docs/saves/fable-autopilot-2026-07-06.patch`
+(base 8ccddc8) was reconciled in Phase A and deleted along with its demo
+log. Everything useful was ported (Phase C ranking/classification, backlog
+and conversational loop tests) or recorded as test intent in Phases B and
+E above; nothing else remained that dev had not independently landed.
 
 Known machine fact: `codex exec`'s bubblewrap sandbox cannot start on the
 owner's machine (user-namespace restriction). Delegation must support
@@ -118,6 +132,20 @@ intents in the save row with port/drop status.
 - [ ] Truthful failure: delegate error / checks red / guard rejection →
   activity row records `failed` + reason, tree reverted, Blob says so.
 
+Test intent preserved from the retired Fable patch (port these behaviors
+to whatever cycle-runner shape Phase B lands; the patch's `AutopilotLoop`
+class shape is NOT binding):
+
+- one cycle records an activity row whose `next_planned_task` is the next
+  backlog candidate (empty when the backlog is exhausted);
+- the loop runs successive cycles until the backlog is exhausted;
+- a failed/blocked cycle stops the loop (no thrash) and the review_result
+  says so;
+- "stop" during a running cycle halts BEFORE the next cycle starts (the
+  in-flight cycle finishes; nothing new dispatches);
+- a failed cycle's activity fields are truthful: empty commit hash,
+  review_result mentions the failure and the revert.
+
 **Files:** `server/assistant_api/runtime.py`, `server/autopilot/loop.py`,
 `server/autopilot/executor.py`, `server/assistant_api/bootstrap.py`,
 `tests/test_autopilot_loop.py`, `tests/test_autopilot_executor.py`.
@@ -175,6 +203,9 @@ guard catches a protected write even when the fake reviewer approves.
   `BLOB_AUTOPILOT_OWNER_USER_ID` (fallback `ASSISTANT_OPERATOR_USER_ID`)
   gates who can start the loop, grant/revoke standing permissions, and
   receive away summaries. Non-owner users get a truthful refusal.
+  (Test intent preserved from the retired Fable patch: a non-owner start
+  attempt is refused with an "owner" mention and the loop is NOT started —
+  dev currently has no owner check on the start phrase at all.)
 - [ ] Grant lifecycle over conversation: "you may push after green checks"
   → approval-style confirmation → `AutopilotPermissionRepository` row;
   "revoke push" → removed; `/autopilot grants` (or natural phrase) lists

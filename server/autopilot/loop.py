@@ -132,7 +132,7 @@ def select_autopilot_candidate(
         ) and required_permission not in allowed:
             skipped.append(f"{candidate.task} (owner-gated)")
             continue
-        if candidate_is_protected(candidate):
+        if candidate.protected or candidate_is_protected(candidate):
             skipped.append(f"{candidate.task} (protected path)")
             continue
         return AutopilotSelection(candidate=candidate, skipped=tuple(skipped))

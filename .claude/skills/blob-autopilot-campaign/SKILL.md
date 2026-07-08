@@ -19,19 +19,20 @@ checks, an honest persisted log, zero never-touch violations, and a readable
 teammate summary. Sprint item 9 (`docs/checklist.md` Current Sprint) wants the
 foundation demo-visible by ~2026-07-09.
 
-**Status 2026-07-06:** two implementations converged on dev. Committed
-(3222a57): conversational loop — `server/autopilot/backlog.py` (simple
-chooser, no sprint-first ranking, no never-touch classification),
-`loop.py` (state machine: start phrase -> task capsule + packet + activity
-row; does NOT execute), runtime wiring. Uncommitted from the Fable session:
-`executor.py` (guarded delegate dispatch: clean-tree/branch guards,
-guardrail check per changed path, checks-gate before commit, truthful
-revert, never pushes) + `summary.py` (away report from persisted rows) +
-real-git tests. The Fable session's stronger backlog/thread-loop/runtime
-variants live in `docs/saves/fable-autopilot-2026-07-06.patch` (base
-8ccddc8). REMAINING: unify — wire loop -> executor so a cycle actually
-delegates/validates/commits, port sprint-first ranking + protected
-classification into the landed backlog, reviewer pass, owner-scoping box.
+**Status 2026-07-08:** the Fable patch is reconciled and RETIRED (deleted;
+port/drop accounting in the plan's Phase A checkbox). All on dev:
+`backlog.py` (sprint-first ranking with suffixed-heading handling,
+guardrails-backed `protected` classification, skip count recorded in the
+activity reason), `loop.py` (conversational state machine: start phrase ->
+task capsule + packet + activity row; does NOT execute), `executor.py`
+(guarded delegate dispatch: clean-tree/branch guards, guardrail check per
+changed path, checks-gate before commit, truthful revert, never pushes),
+`summary.py` (away report from persisted rows), real-git tests. Working
+plan: `docs/plans/autopilot-completion-plan-2026-07-07.md` (Phases A and C
+done). REMAINING: Phase B wire loop -> executor so a cycle actually
+delegates/validates/commits (the plan preserves the retired patch's five
+cycle-test intents), Phase D reviewer pass, Phase E owner-scoping + grant
+UX (dev has NO owner check on the start phrase yet), Phase F away-demo.
 Machine fact: codex exec's bubblewrap sandbox cannot start here (user-ns
 restriction) — delegate via output-only packets or claude with an owner
 permission grant.

@@ -80,7 +80,9 @@ class AutopilotLoopTests(unittest.TestCase):
     def test_stop_phrase_pauses_active_loop(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.write_backlog_repo(root, "- [ ] Render server-owned content.\n")
+            self.write_backlog_repo(
+                root, "## Current Sprint\n\n- [ ] Render server-owned content.\n"
+            )
             runtime, _ = self.make_runtime(root)
             runtime.respond(
                 TerminalMessage(text="keep improving yourself while I'm away")
@@ -94,7 +96,9 @@ class AutopilotLoopTests(unittest.TestCase):
     def test_start_refuses_protected_backlog_task(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.write_backlog_repo(root, "- [ ] Update AGENTS.md.\n")
+            self.write_backlog_repo(
+                root, "## Current Sprint\n\n- [ ] Update AGENTS.md.\n"
+            )
             runtime, repository = self.make_runtime(root)
 
             response = runtime.respond(
@@ -108,7 +112,9 @@ class AutopilotLoopTests(unittest.TestCase):
     def test_start_refuses_push_without_standing_permission(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.write_backlog_repo(root, "- [ ] Render server-owned content.\n")
+            self.write_backlog_repo(
+                root, "## Current Sprint\n\n- [ ] Render server-owned content.\n"
+            )
             runtime, repository = self.make_runtime(root)
 
             response = runtime.respond(
@@ -124,7 +130,9 @@ class AutopilotLoopTests(unittest.TestCase):
     def test_standing_permission_allows_grantable_backlog_task(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.write_backlog_repo(root, "- [ ] Push the local dev commit.\n")
+            self.write_backlog_repo(
+                root, "## Current Sprint\n\n- [ ] Push the local dev commit.\n"
+            )
             runtime, repository = self.make_runtime(root)
             assert runtime.autopilot_permission_repository is not None
             runtime.autopilot_permission_repository.grant(
@@ -146,7 +154,9 @@ class AutopilotLoopTests(unittest.TestCase):
     def test_away_summary_reads_persistent_activity_log(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.write_backlog_repo(root, "- [ ] Render server-owned content.\n")
+            self.write_backlog_repo(
+                root, "## Current Sprint\n\n- [ ] Render server-owned content.\n"
+            )
             runtime, repository = self.make_runtime(root)
             runtime.respond(
                 TerminalMessage(text="keep improving yourself while I'm away")
@@ -164,6 +174,52 @@ class AutopilotLoopTests(unittest.TestCase):
             assert summary.content is not None
             self.assertIn("Autopilot activity", summary.content)
             self.assertIn("Render server-owned content", summary.content)
+
+    def test_start_without_activity_storage_is_truthful(self) -> None:
+        runtime = AssistantRuntime()
+
+        response = runtime.respond(
+            TerminalMessage(text="keep improving yourself while I'm away")
+        )
+
+        self.assertFalse(runtime.autopilot_loop.active)
+        self.assertIn("storage", response.speech)
+        self.assertIn("before I can keep working", response.speech)
+
+    def test_bare_stop_only_intercepts_while_loop_is_active(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_backlog_repo(
+                root, "## Current Sprint\n\n- [ ] Render server-owned content.\n"
+            )
+            runtime, _ = self.make_runtime(root)
+
+            self.assertIsNone(
+                runtime.respond_to_autopilot_conversation("stop", "stop")
+            )
+
+            runtime.respond(
+                TerminalMessage(text="keep improving yourself while I'm away")
+            )
+            response = runtime.respond_to_autopilot_conversation("stop", "stop")
+
+            assert response is not None
+            self.assertIn("Autopilot is stopped", response.speech)
+
+    def test_away_summary_with_no_activity_is_truthful(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_backlog_repo(
+                root, "## Current Sprint\n\n- [ ] Render server-owned content.\n"
+            )
+            runtime, _ = self.make_runtime(root)
+
+            summary = runtime.respond(
+                TerminalMessage(text="what happened while I was away?")
+            )
+
+            assert summary.content is not None
+            self.assertIn("No autopilot activity logged yet", summary.content)
 
 
 if __name__ == "__main__":

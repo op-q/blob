@@ -33,8 +33,13 @@ is here.
 ## Active
 
 - [`mobile-first-mvp-plan-2026-07-07.md`](./mobile-first-mvp-plan-2026-07-07.md)
-  — the current handoff path. Remaining: phone LAN rehearsal, test `.riv`
-  on a dev build, web connect-panel removal.
+  — the current handoff path. All code phases done (web connect-panel
+  removed 2026-07-08). Remaining: phone LAN rehearsal (owner), test `.riv`
+  on a dev build (owner/designer).
+- [`autopilot-completion-plan-2026-07-07.md`](./autopilot-completion-plan-2026-07-07.md)
+  — activated 2026-07-08; Phases A (Fable-patch reconcile + retire) and C
+  (sprint-first ranking) done. Next: Phase B loop→executor wiring. Also
+  holds the duplicate-`0011_` migration-numbering owner decision.
 - [`docs-organization-plan-2026-07-07.md`](./docs-organization-plan-2026-07-07.md)
   — checklist/docs split.
 
@@ -43,10 +48,6 @@ is here.
 Written to survive agent/token turnover; each has phases, gates, owner
 decisions, and a kickoff prompt for a fresh agent.
 
-- [`autopilot-completion-plan-2026-07-07.md`](./autopilot-completion-plan-2026-07-07.md)
-  — merge the two autopilot halves, wire loop→executor, reviewer pass,
-  grants UX, the away-session demo. Also holds the duplicate-`0011_`
-  migration-numbering owner decision.
 - [`scheduler-and-routines-plan-2026-07-07.md`](./scheduler-and-routines-plan-2026-07-07.md)
   — reminders/routines that actually fire: durable schedule storage, tick
   engine, honest late delivery, approval-aware scheduled actions.

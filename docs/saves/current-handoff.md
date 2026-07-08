@@ -11,8 +11,9 @@ archives so this file stays cheap to read.
 
 ## Current Save
 
-- Date: 2026-07-07 (mobile-first MVP push: keyless local voice proven
-  server-side, REST face parity, mascot fallback policy)
+- Date: 2026-07-08 (Phase 6 web-connect removal landed — mobile is the only
+  key-entry UI; autopilot-completion plan activated, Phases A+C done —
+  Fable patch retired, sprint-first backlog ranking live)
 - End goal (see `docs/product/roadmap.md` and `docs/checklist.md`): **Blob
   can use anything and help with anything**. Milestones 9–11 path there.
 - Current focus: the showable mobile demo (`docs/product/mvp-demo.md`).
@@ -25,13 +26,17 @@ archives so this file stays cheap to read.
   (faster-whisper) behind OpenAI Whisper — live-verified on wav and mobile
   m4a audio.
 - Current small goal: the active handoff path is
-  `docs/plans/mobile-first-mvp-plan-2026-07-07.md`. Phases 1a/1b/2, the
-  Phase 3 server half, the Phase 4 code path + server-side live proof, and
-  the Phase 5 code/policy work are done. Next: the physical-phone LAN
-  rehearsal (Phase 3, folds in Phase 4 on-phone playback), then Phase 6
-  web-connect removal; remaining item-11 HTTP trust boxes
-  (auto-backgrounding, autopilot task clobbering) and the autopilot
-  loop→executor merge continue in parallel.
+  `docs/plans/mobile-first-mvp-plan-2026-07-07.md`. All code phases are now
+  done: 1a/1b/2, the Phase 3 server half, the Phase 4 code path +
+  server-side live proof, the Phase 5 code/policy work, and Phase 6
+  web-connect removal (2026-07-08, landed ahead of the rehearsal on owner
+  instruction). The only open plan item is the physical-phone LAN rehearsal
+  (Phase 3, folds in Phase 4 on-phone playback) — needs the owner.
+  Remaining item-11 HTTP trust boxes (auto-backgrounding, autopilot task
+  clobbering) continue in parallel. The second active plan is
+  `docs/plans/autopilot-completion-plan-2026-07-07.md` (Phases A+C done
+  2026-07-08; next is Phase B: wire loop→executor so a cycle actually
+  delegates/validates/commits).
 - For work beyond the sprint: `docs/plans/README.md` indexes the
   hard-problems plan library (written 2026-07-07) — eight full proposed
   plans (autopilot completion, scheduler/routines, companion concurrency,
@@ -119,6 +124,8 @@ rewriting their history.
 | 2026-07-07 | Owner asked what Codex would work on under full AI autonomy because they could not test manually right now. | Chose the fully AI-verifiable/high-leverage path: hardened `scripts/agent_preflight.py`, the repo's autonomous-agent safety gate. Fixes: git command failures now return preflight exit 2 instead of silent empty stdout; rename/copy status checks both old and new paths so protected deletions/renames are caught; `--owner-approved` uses the same repo-path normalization as the guard; unittest/npm timeouts become truthful FAIL rows instead of tracebacks; script changes count as behavior changes requiring tests; footer points at the debugging-playbook skill instead of a stale `.claude/` path. Added `tests/test_agent_preflight.py` (8 focused tests). Validation: `.venv/bin/python -m unittest tests.test_agent_preflight -v` passed (8 tests); `.venv/bin/python -m py_compile scripts/agent_preflight.py tests/test_agent_preflight.py` passed; `.venv/bin/python scripts/agent_preflight.py` passed with full backend suite `Ran 423 tests; OK`. |
 | 2026-07-07 | Owner asked to re-check sibling repo patterns worth borrowing instead of creating a separate comparison doc. | Found `/home/code/ponchii` absent but `/home/user/code/ponchii` readable. Folded generalized lessons into existing Blob docs/checkpoints: live-session tokens/origin/rate/heartbeat/replay hardening, private/no-store vs immutable public cache rules, idempotent provider events, retryable cleanup/scheduled jobs, server-side access rechecks, future Stripe recovery rules, and lossless draft/autosave expectations for editable Blob-summoned components. Validation: preflight passed with 0 failures/2 docs-scope warnings, suite 423 OK; `npm run check` passed (423 OK, 24 expected skips + mobile/desktop/web typechecks). |
 | 2026-07-07 | Owner said to fix the oversized version history after discussing whether to compress, split, or rename it. | Renamed the hot handoff to `docs/saves/current-handoff.md`, archived older rows in `docs/saves/archive/2026-06.md` and `docs/saves/archive/2026-07.md`, added `docs/saves/README.md`, swept docs/code/tests/skills from the old path, and updated autopilot/backlog/preflight readers. Owner grant: "go ahead then and fix it" covered path-only edits to `AGENTS.md` and `docs/product/autopilot.md`. Validation: targeted `.venv/bin/python -m unittest tests.test_agent_preflight tests.test_runtime tests.test_autopilot_loop -v` passed (146 tests); `.venv/bin/python -m unittest tests.test_autopilot_backlog -v` passed (3 tests); `.venv/bin/python scripts/agent_preflight.py --full --owner-approved AGENTS.md --owner-approved docs/product/autopilot.md` passed with 0 failures/2 owner-gated warnings, suite 423 OK, and `npm run check` passed. |
+| 2026-07-08 | Owner picked "Phase 6: web-connect removal" from the offered next-task options (knowingly ahead of the Phase 3 phone-rehearsal precondition, which is waived). | Mobile is now the only key-entry UI. Removed `apps/web/src/components/connect-panel.tsx`, the `?connect=` param flow / connect branch / `readConnectParam` / `clearConnectTarget` in `blob-web-app.tsx` (connector status row + disconnect-all kept), and the `.connect-panel*` CSS block in `globals.css`. Copy sweep: server speech was already clean (mobile-prompts commit); updated `.env.example` `BLOB_ENCRYPTION_KEY` comment and `AGENTS.md` connect-intent bullet ("web connect form" → server-owned mobile connect prompt or `/connect`); connector-authoring skill updated in both `.claude` and `.codex` mirrors (credentials rule + step 7 now points at `_CONNECTOR_KEY_URLS`/`connector_key_url` instead of the deleted web catalog mirror); validation docs and debugging-playbook incidents left as dated history. Owner grants: this Phase 6 selection sanctioned the `AGENTS.md` and `.env.example` copy edits — **please review both**. Checklist item 10 web-connect box checked; plan Phase 6 checked with scope note. Validation: `pnpm --dir apps/web typecheck` and `pnpm --dir apps/web build` passed; `scripts/agent_preflight.py --full --owner-approved AGENTS.md` ran suite 423 OK + `npm run check` passed; rerun with both grants: 0 failures (no-tests-change warning is expected — pure removal, no server behavior change). Uncommitted on dev — owner commits. |
+| 2026-07-08 | Owner said to continue working the plans library; agent picked `autopilot-completion-plan-2026-07-07.md` (suggested-order top) and ran Phases A + C. | Fable patch reconciled and RETIRED: deleted `docs/saves/fable-autopilot-2026-07-06.patch` + `fable-autopilot-demo-2026-07-06.log`. Intent accounting: (1) sprint-first ranking PORTED — `backlog.py` is now section-aware (Current Sprint items first even when the heading has a suffix and sits below milestones in the file; Milestone sections next; other sections ignored), joins multi-line checklist items, splits numbered save-file FOLLOW-UPS; (2) never-touch classification PORTED — `BacklogCandidate.protected` computed via `guardrails.is_protected_path` over path tokens (+ explicit AGENTS.md/.env/migrations mentions), chooser and `select_autopilot_candidate` both skip it, skip count recorded in the activity reason; (3) thread-based loop DROPPED in favor of dev's conversational shape — the patch's five cycle-execution test intents are preserved verbatim in the plan's Phase B section; (4) runtime/bootstrap wiring DROPPED (dev's kept) — the owner-gating start test intent is preserved in Phase E (dev has NO owner check on the start phrase yet). Tests: rewrote `tests/test_autopilot_backlog.py` (8 tests: suffixed-heading regression, continuation joining, section filtering, guardrails-backed protected classification, protected-leader skip, FOLLOW-UPS splitting, real-repo integration) and extended `tests/test_autopilot_loop.py` (+3 ported conversational tests: storage-less start is truthful, bare "stop" only intercepts while active, empty away-summary is truthful; fixtures now carry `## Current Sprint` headings for the section-aware parser). Plan status → active (Phases A+C checked), campaign-skill status block and plans README refreshed. Validation: 42 autopilot tests OK; Preflight 2026-07-08: passed (0 failures, 2 warnings — the declared Phase 6 AGENTS.md/.env.example grants); suite: Ran 431 tests; OK; `npm run check` passed. Uncommitted on dev — owner commits. |
 
 ## Update Rules
 
