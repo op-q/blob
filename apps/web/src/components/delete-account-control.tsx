@@ -2,35 +2,53 @@
 
 import type { FormEvent } from "react";
 
-type DeleteAccountControlProps = {
+import { TrashIcon } from "./ui/account-icons";
+import { OtpInput } from "./ui/otp-input";
+
+type DeleteAccountTriggerProps = {
+  isSubmitting: boolean;
+  onRequestCode: () => void;
+};
+
+export function DeleteAccountTrigger({ isSubmitting, onRequestCode }: DeleteAccountTriggerProps) {
+  return (
+    <button
+      className="profile-card__ghost-action profile-card__ghost-action--danger"
+      disabled={isSubmitting}
+      onClick={onRequestCode}
+      type="button"
+    >
+      <TrashIcon />
+      delete account
+    </button>
+  );
+}
+
+type DeleteAccountFormProps = {
   code: string;
   cooldownSeconds: number;
   email: string | null;
   error: string | null;
-  isCodeSent: boolean;
   isSubmitting: boolean;
   notice: string | null;
   onCancel: () => void;
   onChangeCode: (value: string) => void;
-  onRequestCode: () => void;
   onResend: () => void;
   onSubmit: () => void;
 };
 
-export function DeleteAccountControl({
+export function DeleteAccountForm({
   code,
   cooldownSeconds,
   email,
   error,
-  isCodeSent,
   isSubmitting,
   notice,
   onCancel,
   onChangeCode,
-  onRequestCode,
   onResend,
   onSubmit
-}: DeleteAccountControlProps) {
+}: DeleteAccountFormProps) {
   const resendLabel = cooldownSeconds > 0 ? `resend ${cooldownSeconds}` : "resend";
   const status = error ?? notice;
   const isError = Boolean(error);
@@ -40,85 +58,60 @@ export function DeleteAccountControl({
     onSubmit();
   }
 
-  if (!isCodeSent) {
-    return (
-      <div className="delete-account-control">
-        <button
-          className="delete-account-control__trigger"
-          disabled={isSubmitting}
-          onClick={onRequestCode}
-          type="button"
-        >
-          delete account
-        </button>
-        {status ? <StatusLine isError={isError} status={status} /> : null}
-      </div>
-    );
-  }
-
   return (
-    <form className="delete-account-control delete-account-control--open" noValidate onSubmit={handleSubmit}>
-      <p className="delete-account-control__copy">
-        code sent to {email ? maskEmail(email) : "your email"}
-      </p>
+    <form className="delete-account-form" noValidate onSubmit={handleSubmit}>
+      <div className="delete-account-form__context">
+        <p className="auth-context__label">Code sent to</p>
+        <p className="auth-context__value">{email ? maskEmail(email) : "your email"}</p>
+      </div>
 
-      <label className="field delete-account-control__field">
-        <span className="field__label visually-hidden">delete account code</span>
-        <input
-          autoComplete="one-time-code"
-          inputMode="numeric"
-          maxLength={6}
-          onChange={(event) => onChangeCode(event.target.value.replace(/\D/g, ""))}
-          placeholder="000000"
-          type="text"
-          value={code}
-        />
-      </label>
+      <OtpInput
+        ariaLabel="Delete account code"
+        autoFocus
+        disabled={isSubmitting}
+        onChange={onChangeCode}
+        value={code}
+      />
 
-      <div className="delete-account-control__actions">
+      <button
+        className="delete-account-form__resend"
+        disabled={isSubmitting || cooldownSeconds > 0}
+        onClick={onResend}
+        type="button"
+      >
+        {resendLabel}
+      </button>
+
+      <div className="delete-account-form__actions">
         <button
-          className="delete-account-control__action"
+          className="delete-account-form__cancel"
           disabled={isSubmitting}
           onClick={onCancel}
           type="button"
         >
-          cancel
+          Cancel
         </button>
         <button
-          className="delete-account-control__action"
-          disabled={isSubmitting || cooldownSeconds > 0}
-          onClick={onResend}
-          type="button"
-        >
-          {resendLabel}
-        </button>
-        <button
-          className="delete-account-control__action delete-account-control__action--danger"
+          className="delete-account-form__delete"
           disabled={isSubmitting}
           type="submit"
         >
-          {isSubmitting ? "wait" : "delete"}
+          {isSubmitting ? "Deleting…" : "Delete account"}
         </button>
       </div>
 
-      <StatusLine isError={isError} status={status} />
+      <div className="form-status-slot delete-account-form__status">
+        {status ? (
+          <p className={isError ? "form-status form-status--error" : "form-status"}>
+            {status}
+          </p>
+        ) : (
+          <p className="form-status form-status--empty" aria-hidden="true">
+            ready
+          </p>
+        )}
+      </div>
     </form>
-  );
-}
-
-function StatusLine({ isError, status }: { isError: boolean; status: string | null }) {
-  return (
-    <div className="form-status-slot delete-account-control__status">
-      {status ? (
-        <p className={isError ? "form-status form-status--error" : "form-status"}>
-          {status}
-        </p>
-      ) : (
-        <p className="form-status form-status--empty" aria-hidden="true">
-          ready
-        </p>
-      )}
-    </div>
   );
 }
 
