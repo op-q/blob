@@ -173,6 +173,37 @@ account, key, or approval and cannot be finished by an agent alone.
    - [ ] Split this checklist into smaller milestone files per
      `docs/plans/docs-organization-plan-2026-07-07.md`.
 
+## Next Sprint: Morning Briefing + Dev Project Flows (target ~2026-07-31)
+
+Owner-set 2026-07-08: two show-off flows done by end of July. Full plan +
+phased schedule: `docs/plans/morning-briefing-plan-2026-07-08.md` (this is the
+detailed home; keep the boxes below as the tactical mirror). Flow 1 = a
+scrollable morning briefing (weather/news/calendar) Blob brings you. Flow 2 =
+enter the dev project, ask status/next, queue + schedule tasks, get a token-back
+ping, and have Blob open a GitHub branch from the scheduled tasks. The two
+flows share a spine: one scheduler + one card vocabulary.
+
+1. Phase 1 — Keystone (Jul 8–14):
+   - [ ] Structured content block vocabulary in `server/ui/primitives.py`
+     (`NewsCard`, `MeterBlock`, `StatBlock`, `Feed`/`Section`).
+   - [ ] `blocks` channel on `AssistantResponse` serialized in HTTP/WS, with
+     string-`content` backward-compat and tests.
+   - [ ] Mobile renders the block channel as cards (first real client).
+2. Phase 2 — Flow 1 demoable (Jul 15–21):
+   - [ ] Minimal 09:00 trigger (shared scheduler seam; also powers Flow 2).
+   - [ ] News source connector + service doc + model curation builder.
+   - [ ] Weather + calendar blocks in the briefing; conversation-set briefing
+     spec with global vs project-scoped resolution.
+3. Phase 3 — Flow 2 front half (Jul 22–28):
+   - [ ] Real multi-item task queue (add/list) rendered as cards.
+   - [ ] Schedule tasks for later on the shared scheduler.
+   - [ ] Project status ("how's it going + next") as cards; Codex-usage meter.
+4. Phase 4 — Headline + polish (Jul 29–31):
+   - [ ] Token-reset ping (push-to-phone; honest prompt fallback).
+   - [ ] Bank scheduled tasks → GitHub branch (reuse GitHub connector +
+     autopilot loop).
+   - [ ] Both flows rehearsed end-to-end on a real mobile build.
+
 ## Milestone 1: Baseline Stabilization
 
 Goal: make the current prototype understandable, runnable, and honest about
