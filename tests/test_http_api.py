@@ -64,6 +64,41 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(rich["face_variant"], "squint")
         self.assertEqual(rich["face_intensity"], 0.85)
 
+    def test_response_serializer_blocks_channel_is_additive_to_content(self) -> None:
+        from server.ui import NewsCard
+
+        text_only = assistant_response_to_dict(
+            AssistantResponse(
+                face_state=FaceState.IDLE,
+                caption="Ready",
+                speech="Here.",
+                content="plain string content, unchanged",
+            )
+        )
+        with_blocks = assistant_response_to_dict(
+            AssistantResponse(
+                face_state=FaceState.IDLE,
+                caption="Ready",
+                speech="Here's your briefing.",
+                content="fallback text for clients that ignore blocks",
+                blocks=(NewsCard(
+                    title="Headline",
+                    source="src",
+                    summary="sum",
+                    expanded_body="body",
+                ).as_dict(),),
+            )
+        )
+
+        # Old/thin clients that only know `content` keep working untouched.
+        self.assertIsNone(text_only["blocks"])
+        self.assertEqual(text_only["content"], "plain string content, unchanged")
+
+        self.assertEqual(with_blocks["content"], "fallback text for clients that ignore blocks")
+        self.assertEqual(len(with_blocks["blocks"]), 1)
+        self.assertEqual(with_blocks["blocks"][0]["type"], "news_card")
+        self.assertEqual(with_blocks["blocks"][0]["title"], "Headline")
+
     def test_health_route_serializes_server_owned_status(self) -> None:
         app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
         route = route_endpoint(app, "/health")

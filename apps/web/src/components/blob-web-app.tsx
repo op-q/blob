@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { AnimatePresence, motion } from "framer-motion";
+import Image from "next/image";
 
 import { AuthPanel } from "./auth-panel";
 import { BlobFace } from "./blob-face";
@@ -12,7 +13,8 @@ import { LogoMark } from "./logo-mark";
 import { ProfileCard } from "./profile-card";
 import { PurchaseModal } from "./purchase-modal";
 import { Modal } from "./ui/modal";
-import { hasBillingPortal, openBillingPortal } from "../lib/billing";
+import { openBillingPortal, subscribeWithSetupIntent } from "../lib/billing";
+import { PRICE_LABEL, TRIAL_DURATION_DAYS } from "../config/billing";
 import { deriveSubscriptionState, nextTrialTickMs, trialRemainingMs } from "../lib/subscription";
 import {
   createEmptyCodeDigits,
@@ -35,7 +37,6 @@ type ConnectorConnection = {
 };
 
 const MESSAGE_TIMEOUT_MS = 5000;
-const PRICE_LABEL = "€20";
 const initialConnectorConnections: ConnectorConnection[] = [];
 
 export function BlobWebApp() {
@@ -59,6 +60,8 @@ export function BlobWebApp() {
   const [session, setSession] = useState<Session | null>(null);
   const [isPurchaseOpen, setIsPurchaseOpen] = useState(false);
   const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
+  const [billingError, setBillingError] = useState<string | null>(null);
+  const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const code = useMemo(() => codeDigits.join(""), [codeDigits]);
@@ -67,7 +70,10 @@ export function BlobWebApp() {
   const sessionEmail = session?.user.email ?? null;
   const userId = session?.user.id ?? null;
   const accessToken = session?.access_token ?? null;
-  const subscription = useMemo(() => deriveSubscriptionState(session, now), [session, now]);
+  const subscription = useMemo(
+    () => deriveSubscriptionState(session, subscriptionStatus, now),
+    [session, subscriptionStatus, now]
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -149,6 +155,31 @@ export function BlobWebApp() {
   }, [isSignedIn, session]);
 
   useEffect(() => {
+    if (!userId) {
+      setSubscriptionStatus(null);
+      return;
+    }
+
+    let cancelled = false;
+    const client = getSupabaseClient();
+
+    client
+      ?.from("profiles")
+      .select("subscription_status")
+      .eq("id", userId)
+      .maybeSingle()
+      .then(({ data }: { data: { subscription_status?: string } | null }) => {
+        if (!cancelled) {
+          setSubscriptionStatus(data?.subscription_status ?? null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  useEffect(() => {
     if (!authError) {
       return;
     }
@@ -157,6 +188,16 @@ export function BlobWebApp() {
 
     return () => window.clearTimeout(timer);
   }, [authError]);
+
+  useEffect(() => {
+    if (!billingError) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => setBillingError(null), MESSAGE_TIMEOUT_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [billingError]);
 
   useEffect(() => {
     if (!loginPrompt) {
@@ -271,15 +312,41 @@ export function BlobWebApp() {
     setPurchaseNotice(null);
   }, []);
 
-  // Seam: real checkout will hit Stripe. Until keys/backend exist, surface an
-  // honest notice inside the checkout UI instead of faking a successful charge.
-  const confirmSubscribe = useCallback(() => {
-    setPurchaseNotice("Payments aren't live yet — this is the checkout preview.");
-  }, []);
+  const confirmSubscribe = useCallback(
+    async (setupIntentId: string) => {
+      if (!accessToken) {
+        setPurchaseNotice("Sign in again before subscribing.");
+        return;
+      }
 
-  const manageBilling = useCallback(() => {
-    openBillingPortal();
-  }, []);
+      setPurchaseNotice("Confirming subscription…");
+
+      try {
+        const status = await subscribeWithSetupIntent(accessToken, setupIntentId);
+        setSubscriptionStatus(status);
+        setIsPurchaseOpen(false);
+        setPurchaseNotice(null);
+      } catch (error) {
+        setPurchaseNotice(
+          error instanceof Error ? error.message : "Could not confirm the subscription."
+        );
+      }
+    },
+    [accessToken]
+  );
+
+  const manageBilling = useCallback(async () => {
+    if (!accessToken) {
+      setBillingError("Sign in again before managing billing.");
+      return;
+    }
+
+    const errorMessage = await openBillingPortal(accessToken);
+
+    if (errorMessage) {
+      setBillingError(errorMessage);
+    }
+  }, [accessToken]);
 
   const cancelDeleteAccount = useCallback(() => {
     setDeleteAccountStep("idle");
@@ -396,10 +463,11 @@ export function BlobWebApp() {
       <LogoMark />
 
       <section className="face-section" aria-label="Blob">
-        <BlobFace />
+        {/* <BlobFace /> */}
+        <Image src="/images/blob.png" alt="Blob" width={1536 / 2} height={1024 / 2} />
         <div className="hero-pricing">
-          <span className="hero-pricing__kicker">24 hours free</span>
-          <span className="hero-pricing__price">then €20/mo</span>
+          <span className="hero-pricing__kicker">{TRIAL_DURATION_DAYS} days free</span>
+          <span className="hero-pricing__price">then {PRICE_LABEL}/mo</span>
         </div>
       </section>
 
@@ -418,12 +486,11 @@ export function BlobWebApp() {
                     transition={{ duration: 0.24, ease: "easeOut" }}
                   >
                     <ProfileCard
-                      canManageBilling={hasBillingPortal}
                       connectorCount={connectedConnectorCount}
                       deleteAccountError={deleteAccountStep === "idle" ? deleteAccountError : null}
                       deleteAccountNotice={deleteAccountStep === "idle" ? deleteAccountNotice : null}
                       email={sessionEmail}
-                      error={authError}
+                      error={authError ?? billingError}
                       priceLabel={PRICE_LABEL}
                       subscription={subscription}
                       onDisconnectAllConnectors={disconnectAllConnectors}
@@ -476,6 +543,7 @@ export function BlobWebApp() {
               </AnimatePresence>
 
               <PurchaseModal
+                accessToken={accessToken}
                 isOpen={isPurchaseOpen}
                 notice={purchaseNotice}
                 priceLabel={PRICE_LABEL}

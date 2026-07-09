@@ -1,54 +1,68 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 
 import { Modal } from "./ui/modal";
 import { CardIcon } from "./ui/account-icons";
+import { startCardSetup } from "../lib/billing";
+import { getStripePromise, hasStripePublishableKey } from "../lib/stripe-client";
 
 type PurchaseModalProps = {
+  accessToken: string | null;
   isOpen: boolean;
   priceLabel: string;
   notice?: string | null;
   onClose: () => void;
-  onSubscribe: () => void;
+  onSubscribe: (setupIntentId: string) => void;
 };
 
 const perks = ["Voice companion on every device", "Memory that carries between chats", "Cancel anytime"];
 
-export function PurchaseModal({ isOpen, priceLabel, notice, onClose, onSubscribe }: PurchaseModalProps) {
+export function PurchaseModal({
+  accessToken,
+  isOpen,
+  priceLabel,
+  notice,
+  onClose,
+  onSubscribe
+}: PurchaseModalProps) {
   const [view, setView] = useState<"checkout" | "add-card">("checkout");
-  const [cardReady, setCardReady] = useState(false);
+  const [setupIntentId, setSetupIntentId] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setView("checkout");
-      setCardReady(false);
+      setSetupIntentId(null);
     }
   }, [isOpen]);
 
   const title = view === "add-card" ? "Add card" : "Subscribe";
   const subtitle =
-    view === "add-card"
-      ? "Card entry connects to Stripe once billing keys are set."
-      : "Blob, everywhere you are.";
+    view === "add-card" ? "Stripe stores the card. Blob never sees the full number." : "Blob, everywhere you are.";
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} subtitle={subtitle} title={title}>
       {view === "add-card" ? (
         <AddCardView
+          accessToken={accessToken}
           onBack={() => setView("checkout")}
-          onSaved={() => {
-            setCardReady(true);
+          onSaved={(id) => {
+            setSetupIntentId(id);
             setView("checkout");
           }}
         />
       ) : (
         <CheckoutView
-          cardReady={cardReady}
+          cardReady={Boolean(setupIntentId)}
           notice={notice}
           priceLabel={priceLabel}
           onAddCard={() => setView("add-card")}
-          onSubscribe={onSubscribe}
+          onSubscribe={() => {
+            if (setupIntentId) {
+              onSubscribe(setupIntentId);
+            }
+          }}
         />
       )}
     </Modal>
@@ -115,38 +129,155 @@ function CheckoutView({ cardReady, notice, priceLabel, onAddCard, onSubscribe }:
 }
 
 type AddCardViewProps = {
+  accessToken: string | null;
   onBack: () => void;
-  onSaved: () => void;
+  onSaved: (setupIntentId: string) => void;
 };
 
-function AddCardView({ onBack, onSaved }: AddCardViewProps) {
-  return (
-    <div className="purchase-view">
-      <div className="card-form">
-        <label className="field card-form__field">
-          <span className="field__label">Card number</span>
-          <input autoComplete="off" inputMode="numeric" placeholder="1234 1234 1234 1234" type="text" />
-        </label>
-        <div className="card-form__row">
-          <label className="field card-form__field">
-            <span className="field__label">Expiry</span>
-            <input autoComplete="off" inputMode="numeric" placeholder="MM / YY" type="text" />
-          </label>
-          <label className="field card-form__field">
-            <span className="field__label">CVC</span>
-            <input autoComplete="off" inputMode="numeric" placeholder="123" type="text" />
-          </label>
+function AddCardView({ accessToken, onBack, onSaved }: AddCardViewProps) {
+  const [clientSecret, setClientSecret] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const stripePromise = useMemo(() => getStripePromise(), []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function start() {
+      setLoading(true);
+      setError(null);
+
+      try {
+        if (!accessToken) {
+          throw new Error("Sign in again before adding a card.");
+        }
+
+        const secret = await startCardSetup(accessToken);
+        if (!cancelled) {
+          setClientSecret(secret);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Could not start card setup.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void start();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken]);
+
+  if (!hasStripePublishableKey || !stripePromise) {
+    return (
+      <div className="purchase-view">
+        <p className="purchase-note">Set NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY to enable card entry.</p>
+        <div className="purchase-actions">
+          <button className="purchase-ghost" onClick={onBack} type="button">
+            Back
+          </button>
         </div>
       </div>
+    );
+  }
 
-      <p className="purchase-note">Demo entry — no card is stored or charged until Stripe is connected.</p>
+  return (
+    <div className="purchase-view">
+      {loading ? <p className="purchase-note">Preparing secure card entry…</p> : null}
+
+      {!loading && error ? (
+        <>
+          <p className="form-status form-status--error">{error}</p>
+          <div className="purchase-actions">
+            <button className="purchase-ghost" onClick={onBack} type="button">
+              Back
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {!loading && !error && clientSecret ? (
+        <Elements options={{ clientSecret }} stripe={stripePromise}>
+          <CardForm clientSecret={clientSecret} onBack={onBack} onSaved={onSaved} />
+        </Elements>
+      ) : null}
+    </div>
+  );
+}
+
+type CardFormProps = {
+  clientSecret: string;
+  onBack: () => void;
+  onSaved: (setupIntentId: string) => void;
+};
+
+function CardForm({ clientSecret, onBack, onSaved }: CardFormProps) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSave() {
+    if (!stripe || !elements) {
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+
+    const submitResult = await elements.submit();
+    if (submitResult.error) {
+      setSubmitting(false);
+      setError(submitResult.error.message ?? "Check your card details.");
+      return;
+    }
+
+    const { error: confirmError, setupIntent } = await stripe.confirmSetup({
+      elements,
+      clientSecret,
+      redirect: "if_required"
+    });
+
+    if (confirmError) {
+      setSubmitting(false);
+      setError(confirmError.message ?? "Could not save this card.");
+      return;
+    }
+
+    if (!setupIntent || setupIntent.status !== "succeeded") {
+      setSubmitting(false);
+      setError("Card setup did not finish. Please try again.");
+      return;
+    }
+
+    onSaved(setupIntent.id);
+  }
+
+  return (
+    <div className="card-form">
+      <PaymentElement options={{ fields: { billingDetails: { address: "never" } } }} />
+
+      {error ? <p className="form-status form-status--error">{error}</p> : null}
+
+      <p className="purchase-note">Saving a card does not charge it — subscribing does.</p>
 
       <div className="purchase-actions">
-        <button className="purchase-ghost" onClick={onBack} type="button">
+        <button className="purchase-ghost" disabled={submitting} onClick={onBack} type="button">
           Back
         </button>
-        <button className="purchase-submit purchase-submit--inline" onClick={onSaved} type="button">
-          Save card
+        <button
+          className="purchase-submit purchase-submit--inline"
+          disabled={submitting || !stripe || !elements}
+          onClick={handleSave}
+          type="button"
+        >
+          {submitting ? "Saving…" : "Save card"}
         </button>
       </div>
     </div>

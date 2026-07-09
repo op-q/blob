@@ -1,0 +1,24 @@
+# Blob Sprites — Knocked Out (`face_state 2`)
+
+Blob got cut off mid-thought: slumped to one side, dazed, distinct from sleep
+(no nightcap, no Z's). Deadpan "thanks for that." Default variant: **dazed**.
+
+See [README.md](README.md) for shared rules. Each block is self-contained.
+
+## dazed — `face_variant 0` (default) → `blob_knocked-out_dazed.png`
+
+```
+Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: one rounded, slightly wobbly rust/chestnut slime with two short stubby arms and two pointed dark-tipped red panda ears on top. Face markings: cream muzzle patch, small dark-brown nose, cheek fluff, and rust tear-track streaks running down under each eye. Eyes are soft and rounded (never mechanical blocks) with a faint inner glow that acts as a status light; the left eye sits half-lidded and sleepy while the right eye is more open (signature lopsided look). Mostly a soft critter — only tiny robot tells. Strict palette: rust/chestnut body, cream face patches, dark-brown outline and markings, nothing else. Crisp pixel art, chunky visible pixels, no anti-aliasing, no blur, no smoothing, clean dark-brown outline around the whole silhouette. One character only, centered, fully transparent background — no scene, no floor, no UI, no text, no glow or shadow behind the character. 256x256 transparent PNG, character fills ~70-85% of the canvas with even padding. Keep the same body silhouette, ear shape/position, arm style, face layout and palette as every other Blob sprite. THIS SPRITE — knocked_out, dazed: body slumped over to one side, arms hanging limp, ears flopped; eyes flat/dim as short horizontal dashes; eye-glow nearly out; small blank mouth. Dazed and offline, clearly not peaceful sleep. Avoid here: no nightcap, no Z's, no snore bubble.
+```
+
+## dizzy-spiral — `face_variant 1` → `blob_knocked-out_dizzy-spiral.png`
+
+```
+Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: one rounded, slightly wobbly rust/chestnut slime with two short stubby arms and two pointed dark-tipped red panda ears on top. Face markings: cream muzzle patch, small dark-brown nose, cheek fluff, and rust tear-track streaks running down under each eye. Eyes are soft and rounded (never mechanical blocks) with a faint inner glow that acts as a status light; the left eye sits half-lidded and sleepy while the right eye is more open (signature lopsided look). Mostly a soft critter — only tiny robot tells. Strict palette: rust/chestnut body, cream face patches, dark-brown outline and markings, nothing else. Crisp pixel art, chunky visible pixels, no anti-aliasing, no blur, no smoothing, clean dark-brown outline around the whole silhouette. One character only, centered, fully transparent background — no scene, no floor, no UI, no text, no glow or shadow behind the character. 256x256 transparent PNG, character fills ~70-85% of the canvas with even padding. Keep the same body silhouette, ear shape/position, arm style, face layout and palette as every other Blob sprite. THIS SPRITE — knocked_out, dizzy-spiral: slumped to one side, arms limp; both eyes drawn as small dark-brown spiral swirls (dizzy); tiny wobbly mouth. Clearly dazed and seeing stars, still cute not scary. Avoid here: no nightcap, no Z's, no extra stars or props.
+```
+
+## reboot-glitch — `face_variant 2` → `blob_knocked-out_reboot-glitch.png`
+
+```
+Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: one rounded, slightly wobbly rust/chestnut slime with two short stubby arms and two pointed dark-tipped red panda ears on top. Face markings: cream muzzle patch, small dark-brown nose, cheek fluff, and rust tear-track streaks running down under each eye. Eyes are soft and rounded (never mechanical blocks) with a faint inner glow that acts as a status light; the left eye sits half-lidded and sleepy while the right eye is more open (signature lopsided look). Mostly a soft critter — only tiny robot tells. Strict palette: rust/chestnut body, cream face patches, dark-brown outline and markings, nothing else. Crisp pixel art, chunky visible pixels, no anti-aliasing, no blur, no smoothing, clean dark-brown outline around the whole silhouette. One character only, centered, fully transparent background — no scene, no floor, no UI, no text, no glow or shadow behind the character. 256x256 transparent PNG, character fills ~70-85% of the canvas with even padding. Keep the same body silhouette, ear shape/position, arm style, face layout and palette as every other Blob sprite. THIS SPRITE — knocked_out, reboot-glitch: slumped body with a small pixel glitch/scanline offset along part of the silhouette; eyes flat and flickering as dim dashes; the eye-glow status light is the only allowed non-palette accent, a faint dull red. Looks briefly offline and rebooting. Avoid here: no nightcap, no Z's, keep the glitch subtle and small.
+```

@@ -188,6 +188,14 @@ class VoiceProfile:
     uncertainty_prefix: str = "I do not have that yet."
     sleep_line: str = "Finally. Going back to sleep."
     wake_line: str = "Mn. Morning already? I was three naps deep."
+    # Shown when a trial has lapsed with no subscription. Blob will not work for
+    # free; he curls back into the pile and points at the website for more time.
+    # Voice-safe and truthful: payments are web-only, so this never implies an
+    # in-app purchase.
+    locked_sleep_line: str = (
+        "Our free stretch ran out, so I'm back in the pile for a nap. "
+        "Grab more time on the website and I'll dig myself out."
+    )
 
     def shape(self, response: AssistantResponse) -> AssistantResponse:
         return replace(response, speech=self.shape_speech(response))

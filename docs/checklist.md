@@ -183,14 +183,15 @@ enter the dev project, ask status/next, queue + schedule tasks, get a token-back
 ping, and have Blob open a GitHub branch from the scheduled tasks. The two
 flows share a spine: one scheduler + one card vocabulary.
 
-1. Phase 1 — Keystone (Jul 8–14):
-   - [ ] Structured content block vocabulary in `server/ui/primitives.py`
+1. Phase 1 — Keystone (Jul 8–14) — done 2026-07-09:
+   - [x] Structured content block vocabulary in `server/ui/primitives.py`
      (`NewsCard`, `MeterBlock`, `StatBlock`, `Feed`/`Section`).
-   - [ ] `blocks` channel on `AssistantResponse` serialized in HTTP/WS, with
+   - [x] `blocks` channel on `AssistantResponse` serialized in HTTP/WS, with
      string-`content` backward-compat and tests.
-   - [ ] Mobile renders the block channel as cards (first real client).
+   - [x] Mobile renders the block channel as cards (first real client).
 2. Phase 2 — Flow 1 demoable (Jul 15–21):
-   - [ ] Minimal 09:00 trigger (shared scheduler seam; also powers Flow 2).
+   - [ ] Minimal user/project-set trigger, no hardcoded default time (shared
+     scheduler seam; also powers Flow 2).
    - [ ] News source connector + service doc + model curation builder.
    - [ ] Weather + calendar blocks in the briefing; conversation-set briefing
      spec with global vs project-scoped resolution.
@@ -642,7 +643,21 @@ Goal: the same companion everywhere the user is, ready for more users than one.
 - [ ] Polish the ElevenLabs voice path: latency, interruption, barge-in with
   real device audio.
 - [ ] Add hosted deployment with observability and audit retention.
-- [ ] Wire billing/entitlements to real accounts.
+- [x] Wire billing/entitlements to real accounts: Stripe SetupIntent +
+  subscription checkout, Customer Portal, and webhook now write
+  `profiles.subscription_status` (see `docs/services/stripe.md`). Remaining:
+  set real Stripe keys/price id, verify webhook delivery against a live
+  endpoint, and decide on 3DS/SCA handling for the initial subscribe call.
+- [x] Enforce the 3-day free trial + role access in the database: new
+  `account_access(role, trial_ends_at)` table (Supabase 0014 + SQLite) and the
+  `public.is_entitled(uid)` rule function (Supabase 0015) as the single source
+  of truth; the server gates `/v1/message` (Blob goes to sleep) + `/v1/sessions`
+  (fails closed) by calling that function. See
+  `docs/plans/trial-access-gate-plan-2026-07-09.md`. Follow-ups: full physical
+  RLS enforcement (server connects under the user's role); nicer sleeping
+  handshake for the live/voice path; a mobile "asleep — subscribe on web"
+  screen; unify the duplicated 3-day trial length across web config and the
+  migration; a DB-backed integration test for the SQL rule.
 - [ ] Validate the full loop end to end on terminal, API, mobile, and web with
   one shared account.
 

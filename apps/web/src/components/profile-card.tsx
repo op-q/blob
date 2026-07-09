@@ -6,14 +6,13 @@ import { CardIcon, HistoryIcon, LinkIcon, LogoutIcon } from "./ui/account-icons"
 import type { SubscriptionState } from "../lib/subscription";
 
 type ProfileCardProps = {
-  canManageBilling?: boolean;
   connectorCount?: number;
   deleteAccountError?: string | null;
   deleteAccountNotice?: string | null;
   email: string | null;
   error?: string | null;
   footerAction?: ReactNode;
-  priceLabel?: string;
+  priceLabel: string;
   subscription: SubscriptionState;
   userId: string;
   onDisconnectAllConnectors: () => void;
@@ -27,14 +26,13 @@ const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const MESSAGE_TIMEOUT_MS = 5000;
 
 export function ProfileCard({
-  canManageBilling = false,
   connectorCount = 0,
   deleteAccountError = null,
   deleteAccountNotice = null,
   email,
   error = null,
   footerAction = null,
-  priceLabel = "€20",
+  priceLabel,
   subscription,
   userId,
   onDisconnectAllConnectors,
@@ -188,11 +186,9 @@ export function ProfileCard({
                   : "inactive"}
             </span>
             {subscription.status === "active" ? (
-              canManageBilling ? (
-                <button className="profile-row__link" onClick={onManageBilling} type="button">
-                  manage
-                </button>
-              ) : null
+              <button className="profile-row__link" onClick={onManageBilling} type="button">
+                manage
+              </button>
             ) : (
               <button className="profile-row__link profile-row__link--accent" onClick={onSubscribe} type="button">
                 subscribe

@@ -111,6 +111,19 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     @fastapi_app.post("/v1/sessions")
     def create_live_session(request: Request) -> dict[str, object]:
         caller = _caller_from_request_if_configured(request)
+        if not _caller_is_entitled(caller):
+            # Voice/live is gated hard for now: fail closed so a lapsed account
+            # cannot start a live session. The text path (/v1/message) returns
+            # the softer sleeping wave-away; a matching sleeping handshake for
+            # the live path is a tracked follow-up in the trial-access plan.
+            from fastapi import HTTPException
+
+            from .personality import DEFAULT_VOICE_PROFILE
+
+            raise HTTPException(
+                status_code=402,
+                detail=DEFAULT_VOICE_PROFILE.locked_sleep_line,
+            )
         runtime_factory = (
             lambda: application.runtime_for_user(caller.user_id)
             if caller.user_id is not None
@@ -240,6 +253,10 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     @fastapi_app.post("/v1/message")
     async def send_message(request: Request) -> dict[str, object]:
         caller = _caller_from_request_if_configured(request)
+        if not _caller_is_entitled(caller):
+            response = _sleeping_wave_away_response(caller)
+            chat_logger.log_response("http.locked.sleep", response)
+            return assistant_response_to_dict(response)
         runtime = _runtime_for_caller(application, caller)
         try:
             body = await request.json()
@@ -552,6 +569,7 @@ def assistant_response_to_dict(response: Any) -> dict[str, object]:
         "caption": response.caption,
         "speech": response.speech,
         "content": getattr(response, "content", None),
+        "blocks": getattr(response, "blocks", None),
         "user_id": response.user_id,
         "session_id": response.session_id,
         "needs_connect": getattr(response, "needs_connect", None),
@@ -891,6 +909,59 @@ def _caller_from_request_if_configured(request: Any) -> CallerContext:
     except (AuthProviderError, Exception):
         raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
     return CallerContext(user_id=user.id, email=user.email)
+
+
+def _caller_is_entitled(caller: CallerContext) -> bool:
+    """Whether an authenticated caller may use Blob right now.
+
+    The gate only bites for authenticated callers on the hosted path (Supabase
+    + Postgres configured). Local/offline callers have no ``user_id`` and are
+    always entitled, so nothing here runs in the terminal/dev path. Reads fail
+    OPEN on an infrastructure error (DB down, missing driver) so a transient
+    outage never locks paying users out — the trial/subscription truth still
+    gates once the read works again.
+    """
+    if caller.user_id is None:
+        return True
+
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if not database_url:
+        return True
+
+    try:
+        from server.storage.postgres import (
+            PostgresAssistantRepository,
+            connect_postgres,
+        )
+
+        connection = connect_postgres(database_url)
+        try:
+            return PostgresAssistantRepository(connection).is_entitled(
+                caller.user_id
+            )
+        finally:
+            connection.close()
+    except Exception:
+        # Fail OPEN on any infra error (DB down, driver missing, function not
+        # deployed yet) so a transient outage never locks paying users out.
+        return True
+
+
+def _sleeping_wave_away_response(caller: CallerContext) -> Any:
+    """Blob's forced-sleep reply for a lapsed, unpaid account.
+
+    Blob will not work for free: he shows the sleeping face and points the user
+    at the website for more time. Payments are web-only, so this never implies
+    an in-app purchase.
+    """
+    from .personality import DEFAULT_VOICE_PROFILE
+
+    return AssistantResponse(
+        face_state=FaceState.SLEEPING,
+        caption="Asleep",
+        speech=DEFAULT_VOICE_PROFILE.locked_sleep_line,
+        user_id=caller.user_id,
+    )
 
 
 def main() -> None:

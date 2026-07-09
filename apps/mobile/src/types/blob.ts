@@ -129,6 +129,114 @@ function visualStringValue(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+// Structured cards from the server's `blocks` response channel. Additive to
+// `content`: a client that never calls `blocksFromPayload` still works off
+// `content`/`speech` alone.
+export type BlobNewsCard = {
+  expandedBody: string;
+  kind: "news_card";
+  publishedAt: string | null;
+  source: string;
+  summary: string;
+  thumbnail: string | null;
+  title: string;
+  url: string | null;
+};
+
+export type BlobMeterBlock = {
+  kind: "meter";
+  label: string;
+  max: number;
+  unit: string | null;
+  value: number;
+};
+
+export type BlobStatBlock = {
+  kind: "stat";
+  label: string;
+  trend: string | null;
+  value: string;
+};
+
+export type BlobFeedBlock = {
+  children: BlobBlock[];
+  kind: "feed";
+  title: string | null;
+};
+
+export type BlobBlock = BlobNewsCard | BlobMeterBlock | BlobStatBlock | BlobFeedBlock;
+
+// One server-payload → block-list mapping, mirroring `faceVisualsFromPayload`
+// above: shared by the live WebSocket events and REST turn responses. Unknown
+// or malformed entries are dropped rather than surfaced, so one bad card
+// never blanks the whole feed.
+export function blocksFromPayload(payload: Record<string, unknown>): BlobBlock[] {
+  const raw = Array.isArray(payload.blocks) ? payload.blocks : [];
+  return raw
+    .map(parseBlock)
+    .filter((block): block is BlobBlock => block !== null);
+}
+
+function parseBlock(value: unknown): BlobBlock | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+
+  switch (record.type) {
+    case "news_card":
+      return {
+        expandedBody: blockText(record.expanded_body),
+        kind: "news_card",
+        publishedAt: optionalBlockText(record.published_at),
+        source: blockText(record.source),
+        summary: blockText(record.summary),
+        thumbnail: optionalBlockText(record.thumbnail),
+        title: blockText(record.title),
+        url: optionalBlockText(record.url)
+      };
+    case "meter":
+      return {
+        kind: "meter",
+        label: blockText(record.label),
+        max: blockNumber(record.max),
+        unit: optionalBlockText(record.unit),
+        value: blockNumber(record.value)
+      };
+    case "stat":
+      return {
+        kind: "stat",
+        label: blockText(record.label),
+        trend: optionalBlockText(record.trend),
+        value: blockText(record.value)
+      };
+    case "feed":
+      return {
+        children: Array.isArray(record.children)
+          ? record.children
+              .map(parseBlock)
+              .filter((block): block is BlobBlock => block !== null)
+          : [],
+        kind: "feed",
+        title: optionalBlockText(record.title)
+      };
+    default:
+      return null;
+  }
+}
+
+function blockText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function optionalBlockText(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function blockNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 // Temporary Blob-summoned prompt surface: a connector card when Blob needs a
 // connection, or a muted status pill when it can't reach its server.
 // `label`, `authType`, and `keyUrl` are server-owned metadata from

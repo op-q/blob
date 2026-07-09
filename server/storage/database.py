@@ -17,6 +17,18 @@ SCHEMA_STATEMENTS = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS account_access (
+        user_id TEXT PRIMARY KEY,
+        role TEXT NOT NULL DEFAULT 'user',
+        trial_ends_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS connector_definitions (
         name TEXT PRIMARY KEY,
         display_name TEXT NOT NULL,

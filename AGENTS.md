@@ -261,6 +261,11 @@ Every assistant response currently includes:
 - optional `content` — structured data shown alongside speech (lists, results,
   tables); voice-free. Keep data here, never in `speech`, so the personality
   stays intact and the model never garbles data it should not have written.
+- optional `blocks` — a tuple of already-serialized card dicts (`NewsCard`,
+  `MeterBlock`, `StatBlock`, `FeedBlock` from `server/ui`, each via its own
+  `as_dict()`) for clients that render structured cards. Additive to
+  `content`, not a replacement: clients that don't know about `blocks` ignore
+  it and keep working off `content`/`speech` alone.
 - optional `user_id`
 - optional `session_id`
 - optional Rive visual controls: `energy`, `prop`, `face_variant`,
@@ -393,6 +398,7 @@ Run and check the web app:
 corepack prepare pnpm@11.7.0 --activate
 pnpm --dir apps/web dev
 pnpm --dir apps/web typecheck
+pnpm --dir apps/web test
 pnpm --dir apps/web build
 ```
 

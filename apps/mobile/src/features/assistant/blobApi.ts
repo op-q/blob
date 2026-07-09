@@ -1,6 +1,8 @@
 import {
+  blocksFromPayload,
   faceVisualsFromPayload,
   toBlobFaceState,
+  type BlobBlock,
   type BlobFaceState,
   type BlobFaceVisuals
 } from "../../types/blob";
@@ -18,6 +20,7 @@ export type BlobSpeechAudioStatus = {
 };
 
 export type BlobTurnResult = {
+  blocks: BlobBlock[];
   content: string | null;
   currentProject: string | null;
   error: string | null;
@@ -306,6 +309,7 @@ function parseTurnResult(
   const speechAudio = parseSpeechAudio(apiUrl, speechAudioPayload);
 
   return {
+    blocks: blocksFromPayload(data),
     content: stringOrNull(data.content),
     currentProject: stringOrNull(data.current_project),
     error,

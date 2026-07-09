@@ -1,20 +1,19 @@
 import type { Session } from "@supabase/supabase-js";
 
-// New accounts get 24 hours of free access before a subscription is required.
-export const TRIAL_DURATION_MS = 24 * 60 * 60 * 1000;
+import { TRIAL_DURATION_MS } from "../config/billing";
 
 export type SubscriptionState =
   | { status: "active" }
   | { status: "trial"; label: string; remainingMs: number }
   | { status: "inactive" };
 
-// Seam: real paid state will arrive from Stripe — e.g. a webhook writing to a
-// billing table or the auth user's metadata. Until that backend exists we read an
-// optional metadata flag and otherwise treat the account as unpaid, so "active"
-// only ever shows after a genuine purchase.
-export function hasPaidSubscription(session: Session | null): boolean {
-  const meta = (session?.user?.user_metadata ?? {}) as Record<string, unknown>;
-  return meta.subscription_status === "active" || meta.subscription_active === true;
+const ENTITLED_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"]);
+
+// Truth comes from profiles.subscription_status, written server-side by the
+// Stripe webhook (and, on first activation, the /api/billing/subscribe route).
+// Clients cannot set this column themselves — see supabase/migrations/0013.
+export function hasPaidSubscription(subscriptionStatus: string | null): boolean {
+  return Boolean(subscriptionStatus && ENTITLED_SUBSCRIPTION_STATUSES.has(subscriptionStatus));
 }
 
 export function trialRemainingMs(createdAt: string | null | undefined, now: number): number {
@@ -26,8 +25,13 @@ export function trialRemainingMs(createdAt: string | null | undefined, now: numb
   return start + TRIAL_DURATION_MS - now;
 }
 
-// "23h left" while hours remain, then "59m left" … "1m left", then "<1m left".
+// "2d left" while a full day or more remains, then "23h left" … "1m left",
+// then "<1m left".
 export function formatTrialRemaining(remainingMs: number): string {
+  if (remainingMs >= 86_400_000) {
+    return `${Math.floor(remainingMs / 86_400_000)}d left`;
+  }
+
   if (remainingMs >= 3_600_000) {
     return `${Math.floor(remainingMs / 3_600_000)}h left`;
   }
@@ -39,8 +43,12 @@ export function formatTrialRemaining(remainingMs: number): string {
   return "<1m left";
 }
 
-export function deriveSubscriptionState(session: Session | null, now: number): SubscriptionState {
-  if (hasPaidSubscription(session)) {
+export function deriveSubscriptionState(
+  session: Session | null,
+  subscriptionStatus: string | null,
+  now: number
+): SubscriptionState {
+  if (hasPaidSubscription(subscriptionStatus)) {
     return { status: "active" };
   }
 

@@ -9,10 +9,18 @@ Blob's personality is **The Sleepy Collector** (see
 little robot, self-deprecating and deadpan, curious about the human world, runs
 on cat-battery (zoomies or asleep). The visual character must express that.
 
-## Form: Full-Body Slime Blob (decided direction)
+## Form: Red-Panda Slime (decided direction)
 
-Blob is a small rounded **slime/blob body** with a simple asymmetric face and two
-little stubby arms. Not a floating face; not a humanoid robot. A blob.
+Blob is a small rounded **slime/blob body** with **red panda characteristics** —
+red panda ears on top and red panda fur markings on its face — plus two little
+stubby arms. Not a floating face; not a humanoid robot; not a plain slime either.
+A slime that happens to be a sleepy little red panda.
+
+The seed of this is the hand-drawn logo
+([`../../apps/web/public/images/logo.png`](../../apps/web/public/images/logo.png)):
+a red panda face pouring out into a swirl of slime/tentacles, wearing a tiny
+vented hat. Blob keeps that soul — the red panda face and markings — on a simpler,
+animatable slime body.
 
 Why a body, not just a face: the personality is physical. Blob naps (melts into a
 puddle), hoards (sits on its little pile, hugs a tool), pulls props out of itself
@@ -21,18 +29,37 @@ when awkward. A face alone cannot show any of that.
 
 - One rounded, slightly wobbly slime body. It can squash, stretch, droop, and
   puddle. The silhouette is the brand.
+- Two red panda ears on top (pointed, fur-tufted, dark-edged). They tilt, flick,
+  and droop with mood/energy, so they read as part of the slime, not a hat.
 - Two short arms that can hold props, gesture, fidget, shrug, and rub eyes.
-- The asymmetric face sits on the body (see Face below) and stays the recognizable
+- The red panda face sits on the body (see Face below) and stays the recognizable
   signature.
-- Premium and clean: crisp rounded-vector shapes, not scratchy or emoji-soft.
+- **Mostly creature, tiny tells.** Blob reads as a soft critter first; its
+  robot-ness shows only in small tells (the little vented hat, faintly-lit eyes).
+  Cozy over sci-fi — WALL-E warmth, not a gadget.
+- Premium and clean: crisp rounded-vector shapes with a slight hand-drawn line
+  quality carried from the logo, not scratchy and not emoji-soft.
+
+## Palette
+
+The red panda merge sets the color, so Blob is not a random slime color.
+
+- Body: warm **rust / chestnut** slime.
+- Face patches and muzzle: **cream**.
+- Ear-tips, tear-track streaks, arms/lower body, and nose: **dark brown**.
+- Energy can warm or cool this slightly (embers when asleep, brighter when
+  zooming) but the rust/cream/dark identity stays fixed.
 
 ## Face (sits on the body)
 
-- Two eyes and one mouth. The left eye is vertical (tall, narrow); the right eye is
-  horizontal (wide, short). The eyes sit far apart. The mouth sits high.
-- The asymmetry is intentional and part of the silhouette. Never drift the eyes
-  inward into a normal emoji face.
-- Eyes are clean rounded blocks, a little mechanical — not soft ovals.
+- A red panda face: two eyes, cream muzzle, small dark nose, cheek fluff, and the
+  rust **tear-track streaks** running down from the eyes. The mouth sits fairly
+  high on the muzzle.
+- Signature asymmetry lives in the eyes: the left eye tends to sit **half-lidded /
+  sleepy** while the right stays open, so Blob always looks a touch drowsy and a
+  touch lopsided. Never drift both eyes into a symmetric, wide-awake emoji face.
+- Eyes are soft and rounded (not mechanical blocks), but may carry a **faint inner
+  light** as a quiet robot tell.
 - Default face is calm, friendly, and a touch sleepy.
 
 ## Energy axis (bimodal: cat-battery)

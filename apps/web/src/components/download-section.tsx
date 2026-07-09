@@ -4,46 +4,73 @@ import { useState } from "react";
 import type { ComponentType } from "react";
 
 import { Modal } from "./ui/modal";
-import {
-  AndroidIcon,
-  AppleIcon,
-  LinuxIcon,
-  TerminalIcon,
-  WindowsIcon
-} from "./ui/platform-icons";
+import { AndroidIcon, AppleIcon, LinuxIcon, WindowsIcon } from "./ui/platform-icons";
 
-const linuxInstallCommand = "curl -fsSL https://blob.lifbom.com/install.sh | sh";
-const linuxCliCommand = "pip install blob-assistant";
+const curlInstallCommand = "curl -fsSL https://blob.ponchii.com/install.sh | sh";
 
-type DownloadStatus = "live" | "beta" | "soon";
+type PlatformId = "iphone" | "android" | "linux" | "macos" | "windows";
+type PlatformStatus = "live" | "beta" | "soon";
 
-type Download = {
+type Platform = {
+  id: PlatformId;
   Icon: ComponentType<{ className?: string }>;
-  command?: string;
-  detail: string;
   label: string;
-  status: DownloadStatus;
-  highlight?: boolean;
+  status: PlatformStatus;
 };
 
-// Phone apps lead — they are the headline experience right now.
-const downloads: Download[] = [
-  { Icon: AppleIcon, detail: "Full voice companion in your pocket", label: "iPhone", status: "beta", highlight: true },
-  { Icon: AndroidIcon, detail: "Full voice companion in your pocket", label: "Android", status: "beta", highlight: true },
-  { Icon: LinuxIcon, command: linuxInstallCommand, detail: "Desktop app · voice", label: "Linux", status: "live" },
-  { Icon: TerminalIcon, command: linuxCliCommand, detail: "CLI · terminal chat", label: "Linux CLI", status: "live" },
-  { Icon: AppleIcon, detail: "Universal .dmg", label: "macOS", status: "soon" },
-  { Icon: WindowsIcon, detail: "x64 installer", label: "Windows", status: "soon" }
+const platforms: Platform[] = [
+  { id: "iphone", Icon: AppleIcon, label: "iPhone", status: "beta" },
+  { id: "android", Icon: AndroidIcon, label: "Android", status: "beta" },
+  { id: "linux", Icon: LinuxIcon, label: "Linux", status: "live" },
+  { id: "macos", Icon: AppleIcon, label: "macOS", status: "soon" },
+  { id: "windows", Icon: WindowsIcon, label: "Windows", status: "soon" }
 ];
 
-const actionLabels: Record<DownloadStatus, string> = {
-  live: "Download",
-  beta: "Get early access",
+const commands: Partial<Record<PlatformId, string>> = {
+  linux: curlInstallCommand
+};
+
+const primaryActionLabels: Partial<Record<PlatformId, string>> = {
+  iphone: "Get early access",
+  android: "Get early access",
+  macos: "Download",
+  windows: "Download"
+};
+
+const statusBadges: Partial<Record<PlatformStatus, string>> = {
+  beta: "Beta",
   soon: "Soon"
 };
 
 export function DownloadSection() {
   const [isOpen, setIsOpen] = useState(false);
+  const [selected, setSelected] = useState<PlatformId>("linux");
+  const [copied, setCopied] = useState(false);
+
+  const active = platforms.find((platform) => platform.id === selected) ?? platforms[0];
+  const command = commands[active.id];
+  const primaryLabel = primaryActionLabels[active.id];
+  const ActiveIcon = active.Icon;
+
+  const select = (id: PlatformId) => {
+    setSelected(id);
+    setCopied(false);
+  };
+
+  const close = () => {
+    setIsOpen(false);
+    setCopied(false);
+  };
+
+  const copyCommand = () => {
+    if (!command) {
+      return;
+    }
+    navigator.clipboard.writeText(command).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
+  };
 
   return (
     <>
@@ -51,38 +78,49 @@ export function DownloadSection() {
         <span className="download-cta__label">Download</span>
       </button>
 
-      <Modal
-        isOpen={isOpen}
-        onClose={() => setIsOpen(false)}
-        subtitle="Your voice companion, everywhere you are."
-        title="Get Blob"
-      >
-        <div className="platform-list">
-          {downloads.map((download) => {
-            const Icon = download.Icon;
+      <Modal isOpen={isOpen} onClose={close} title="Get Blob">
+        <div className="download-stage">
+          <span className="download-stage__icon" aria-hidden="true">
+            <ActiveIcon />
+          </span>
+          <strong className="download-stage__label">{active.label}</strong>
+
+          <div className="download-stage__slot">
+            {command ? (
+              <button className="download-stage__command" onClick={copyCommand} type="button">
+                <code>{command}</code>
+                <span>{copied ? "Copied" : "Copy"}</span>
+              </button>
+            ) : (
+              <button className="download-stage__action" disabled={active.status === "soon"} type="button">
+                {active.status === "soon" ? "Coming soon" : primaryLabel}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="platform-picker">
+          {platforms.map((platform) => {
+            const Icon = platform.Icon;
+            const badge = statusBadges[platform.status];
+            const pillClass = [
+              "platform-pill",
+              platform.id === selected ? "platform-pill--active" : null,
+              platform.status === "soon" ? "platform-pill--soon" : null
+            ]
+              .filter(Boolean)
+              .join(" ");
             return (
-              <article
-                className={download.highlight ? "platform-row platform-row--hero" : "platform-row"}
-                key={`${download.label}-${download.detail}`}
+              <button
+                className={pillClass}
+                key={platform.id}
+                onClick={() => select(platform.id)}
+                type="button"
               >
-                <span className="platform-row__icon" aria-hidden="true">
-                  <Icon />
-                </span>
-                <span className="platform-row__text">
-                  <strong>{download.label}</strong>
-                  <small>{download.detail}</small>
-                  {download.command ? <code>{download.command}</code> : null}
-                </span>
-                <button
-                  className={
-                    download.highlight ? "platform-action platform-action--hero" : "platform-action"
-                  }
-                  disabled={download.status === "soon"}
-                  type="button"
-                >
-                  {actionLabels[download.status]}
-                </button>
-              </article>
+                {badge ? <span className={`platform-pill__badge platform-pill__badge--${platform.status}`}>{badge}</span> : null}
+                <Icon />
+                <span>{platform.label}</span>
+              </button>
             );
           })}
         </div>

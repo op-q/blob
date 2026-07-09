@@ -19,6 +19,7 @@ import { useBlobVoice } from "../voice/useBlobVoice";
 import {
   faceVisualsFromPayload,
   toBlobFaceState,
+  type BlobBlock,
   type BlobFaceState,
   type BlobFaceVisuals,
   type BlobPrompt
@@ -47,6 +48,7 @@ export type BlobSessionState = {
 
 export type BlobLastTurn = {
   blobText: string;
+  blocks: BlobBlock[];
   content: string | null;
   responseSource: string | null;
   userText: string | null;
@@ -378,6 +380,7 @@ export function useBlobSession({
     setCurrentProject(result.currentProject);
     setLastTurn({
       blobText: result.speech ?? result.error ?? "",
+      blocks: result.blocks,
       content: result.content,
       responseSource: result.responseSource,
       userText,
