@@ -22,3 +22,8 @@ __pycache__
 .pytest_cache
 .venv
 *.egg-info
+
+# Synced mascot sprites — edit the masters in assets/mascot/, run npm run mascot:sync
+apps/mobile/assets/images/mascot/
+apps/web/public/images/mascot/
+apps/desktop/public/mascot/

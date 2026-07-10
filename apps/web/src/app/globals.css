@@ -104,7 +104,7 @@ a {
   justify-content: center;
   margin: 0 auto;
   min-height: 100vh;
-  padding: 36px 18px 40px;
+  padding: 0 18px 40px;
   width: 100%;
 }
 
@@ -151,6 +151,7 @@ a {
   gap: 12px;
   justify-content: center;
   width: 100%;
+  position: relative;
 }
 
 .content-section {
@@ -162,12 +163,22 @@ a {
   width: min(100%, 320px);
 }
 
+.mascot-hero {
+  height: auto;
+  width: min(100%, 480px);
+}
+
 .hero-pricing {
   align-items: center;
   display: flex;
   flex-direction: column;
   gap: 3px;
   text-align: center;
+  /* Anchored to .face-section (its positioned parent), horizontally centered. */
+  position: absolute;
+  bottom: 2.5rem;
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 .hero-pricing__kicker {
@@ -1250,7 +1261,7 @@ a {
 @media (max-width: 390px) {
   .web-shell {
     gap: 20px;
-    padding: 28px 14px 28px;
+    padding: 0 14px 28px;
   }
 
   .logo-mark {
@@ -1288,8 +1299,8 @@ a {
     grid-template-areas:
       "face login"
       "below below";
-    grid-template-columns: minmax(0, var(--web-column-width)) minmax(0, var(--web-column-width));
-    padding: 40px clamp(18px, 4vw, 48px) 56px;
+    grid-template-columns: minmax(0, 560px) minmax(0, var(--web-column-width));
+    padding: 0 clamp(18px, 4vw, 48px) 56px;
     row-gap: 44px;
   }
 
@@ -1304,6 +1315,11 @@ a {
   .blob-face {
     height: min(46vh, 340px);
     width: min(100%, 360px);
+  }
+
+  .mascot-hero {
+    height: auto;
+    width: min(100%, 720px);
   }
 
   .content-section {

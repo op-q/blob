@@ -52,7 +52,7 @@ Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: 
 
 ## Consistency workflow
 
-Image models drift across separate calls. Generate the **idle / calm** sprite
+Image models drift across separate calls. Generate the **idle / regular** sprite
 (`03-idle.md`) first, then reuse it as a **reference image** while generating the
 others so the body, ears, and palette stay identical. Keep `face_variant 0`
 (the "regular"/default) of each state locked before making the fancier variants.
@@ -63,10 +63,10 @@ others so the body, ears, and palette stay identical. Keep `face_variant 0`
 
 | state | face_state | variants (face_variant order) | doc |
 |---|---|---|---|
-| sleeping | 0 | quiet, snoring, dreaming | [00-sleeping.md](00-sleeping.md) |
-| waking | 1 | groggy, one-eye-crack, big-stretch | [01-waking.md](01-waking.md) |
-| knocked_out | 2 | dazed, dizzy-spiral, reboot-glitch | [02-knocked-out.md](02-knocked-out.md) |
-| idle | 3 | calm, drowsy-droop, curious-glance | [03-idle.md](03-idle.md) |
+| sleeping | 0 | regular, snoring, dreaming | [00-sleeping.md](00-sleeping.md) |
+| waking | 1 | regular, one-eye-crack, big-stretch | [01-waking.md](01-waking.md) |
+| knocked_out | 2 | regular, dizzy-spiral, reboot-glitch | [02-knocked-out.md](02-knocked-out.md) |
+| idle | 3 | regular, drowsy-droop, curious-glance | [03-idle.md](03-idle.md) |
 | listening | 4 | regular, leaning-in, ear-cupped | [04-listening.md](04-listening.md) |
 | thinking | 5 | regular, lightbulb, searching, loading | [05-thinking.md](05-thinking.md) |
 | speaking | 6 | regular, explaining, deadpan, excited | [06-speaking.md](06-speaking.md) |
@@ -79,7 +79,9 @@ others so the body, ears, and palette stay identical. Keep `face_variant 0`
 | done | 13 | regular, hat-tip, proud-puff | [13-done.md](13-done.md) |
 | error | 14 | regular, glitch-shudder, dizzy-spiral | [14-error.md](14-error.md) |
 
-Filename convention: `blob_<state>_<variant>.png` (e.g. `blob_sleeping_quiet.png`).
+Filename convention: `<state>_<variant>.png` (e.g. `sleeping_quiet.png`), placed
+in the matching per-state folder under `assets/mascot/` (e.g.
+`assets/mascot/00-sleeping/sleeping_quiet.png`).
 
 ## Global negative prompt (append to any generation)
 

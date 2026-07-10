@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { AnimatePresence, motion } from "framer-motion";
-import Image from "next/image";
 
 import { AuthPanel } from "./auth-panel";
-import { BlobFace } from "./blob-face";
 import { DeleteAccountForm, DeleteAccountTrigger } from "./delete-account-control";
 import { DownloadSection } from "./download-section";
 import { LogoMark } from "./logo-mark";
+import { MascotHero } from "./mascot-hero";
 import { ProfileCard } from "./profile-card";
 import { PurchaseModal } from "./purchase-modal";
 import { Modal } from "./ui/modal";
@@ -62,6 +61,7 @@ export function BlobWebApp() {
   const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
   const [billingError, setBillingError] = useState<string | null>(null);
   const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
+  const [trialEndsAt, setTrialEndsAt] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const code = useMemo(() => codeDigits.join(""), [codeDigits]);
@@ -71,8 +71,8 @@ export function BlobWebApp() {
   const userId = session?.user.id ?? null;
   const accessToken = session?.access_token ?? null;
   const subscription = useMemo(
-    () => deriveSubscriptionState(session, subscriptionStatus, now),
-    [session, subscriptionStatus, now]
+    () => deriveSubscriptionState(subscriptionStatus, trialEndsAt, now),
+    [subscriptionStatus, trialEndsAt, now]
   );
 
   useEffect(() => {
@@ -142,7 +142,7 @@ export function BlobWebApp() {
     let timer = 0;
 
     const schedule = () => {
-      const remaining = trialRemainingMs(session?.user.created_at, Date.now());
+      const remaining = trialRemainingMs(trialEndsAt, Date.now());
       timer = window.setTimeout(() => {
         setNow(Date.now());
         schedule();
@@ -152,27 +152,33 @@ export function BlobWebApp() {
     schedule();
 
     return () => window.clearTimeout(timer);
-  }, [isSignedIn, session]);
+  }, [isSignedIn, trialEndsAt]);
 
   useEffect(() => {
     if (!userId) {
       setSubscriptionStatus(null);
+      setTrialEndsAt(null);
       return;
     }
 
     let cancelled = false;
     const client = getSupabaseClient();
 
-    client
-      ?.from("profiles")
-      .select("subscription_status")
-      .eq("id", userId)
-      .maybeSingle()
-      .then(({ data }: { data: { subscription_status?: string } | null }) => {
-        if (!cancelled) {
-          setSubscriptionStatus(data?.subscription_status ?? null);
-        }
-      });
+    if (!client) {
+      setSubscriptionStatus(null);
+      setTrialEndsAt(null);
+      return;
+    }
+
+    Promise.all([
+      client.from("profiles").select("subscription_status").eq("id", userId).maybeSingle(),
+      client.from("account_access").select("trial_ends_at").eq("user_id", userId).maybeSingle()
+    ]).then(([profileResult, accessResult]) => {
+      if (!cancelled) {
+        setSubscriptionStatus(profileResult.data?.subscription_status ?? null);
+        setTrialEndsAt(accessResult.data?.trial_ends_at ?? null);
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -463,8 +469,7 @@ export function BlobWebApp() {
       <LogoMark />
 
       <section className="face-section" aria-label="Blob">
-        {/* <BlobFace /> */}
-        <Image src="/images/blob.png" alt="Blob" width={1536 / 2} height={1024 / 2} />
+        <MascotHero />
         <div className="hero-pricing">
           <span className="hero-pricing__kicker">{TRIAL_DURATION_DAYS} days free</span>
           <span className="hero-pricing__price">then {PRICE_LABEL}/mo</span>
