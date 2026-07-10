@@ -73,7 +73,9 @@ export default function App() {
       ) : (
         <View style={styles.signedInTools}>
           <BlobTurnPanel turn={blob.lastTurn} />
-          <BlobTextComposer onSend={blob.sendTextMessage} />
+          {blob.prompt?.kind !== "subscription" ? (
+            <BlobTextComposer onSend={blob.sendTextMessage} />
+          ) : null}
           <ConnectPrompt
             onAdmitMcp={blob.triggerMcpAdmit}
             onConnect={blob.triggerConnect}

@@ -238,7 +238,8 @@ function blockNumber(value: unknown): number {
 }
 
 // Temporary Blob-summoned prompt surface: a connector card when Blob needs a
-// connection, or a muted status pill when it can't reach its server.
+// connection, an account-access card when Blob is forced asleep, or a muted
+// status pill when it can't reach its server.
 // `label`, `authType`, and `keyUrl` are server-owned metadata from
 // GET /v1/connectors; the card renders a key field only for api_key auth.
 export type BlobPrompt =
@@ -249,6 +250,7 @@ export type BlobPrompt =
       authType?: string | null;
       keyUrl?: string | null;
     }
+  | { kind: "subscription"; label: string }
   | { kind: "offline"; label: string };
 
 export type ButtonTone = "grey" | "green" | "red";

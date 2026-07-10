@@ -23,6 +23,14 @@ inside the signed-in Blob surface. Those live on the web product surface. If the
 user asks, Blob can pull up a temporary read-only reference component backed by
 that web content.
 
+When the server returns `response_source=server-access-gate`, the app keeps
+Blob asleep, closes the mic, hides the composer, and shows a temporary
+subscription-required card. The card has no external checkout link by default;
+Play-distributed builds must not steer to website payment without enrollment in
+the applicable Google Play program. Returning the app to the foreground clears
+the local card long enough to recheck the server, so a subscription activated
+elsewhere takes effect without signing out.
+
 The app is light-mode only for now. `app.json` pins `userInterfaceStyle` to
 `light`, and `src/theme/theme.ts` is the single light palette. Keep it aligned
 with the web account surface: pure white background, `#252525` for dark cards

@@ -31,6 +31,13 @@ privacy, terms, help, billing, docs, or settings links to the signed-in Blob
 screen. Those live on the web product surface or appear as temporary
 Blob-summoned reference components when the user asks.
 
+An expired trial is a narrow account-access exception, not permanent
+navigation. The server forces Blob asleep and the app shows one temporary
+subscription-required card, disables the mic and composer, and rechecks access
+when the app returns to the foreground. Store builds do not include an external
+payment link or checkout call to action unless the owner has enrolled in the
+applicable storefront program and implemented its required APIs.
+
 ## Visual Mode
 
 The mobile app is light-mode only for now. It should not offer a dark-mode
@@ -185,6 +192,7 @@ Examples:
 - file summary
 - code task status
 - auth or permission prompt
+- subscription-required access prompt
 
 Temporary components that accept user input, files, drafts, or approvals must
 be lossless. They should track dirty/saving/error state, retry failed saves with

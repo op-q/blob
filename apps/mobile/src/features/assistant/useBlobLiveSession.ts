@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { ACCESS_GATE_RESPONSE_SOURCE } from "./blobApi";
+
 export type LiveConnectionState =
   | "disabled"
   | "missing_config"
   | "connecting"
   | "connected"
+  | "access_required"
   | "error";
 
 export type LiveEvent = {
@@ -142,6 +145,12 @@ export function useBlobLiveSession({
           return;
         }
 
+        if (nextError instanceof BlobAccessRequiredError) {
+          setConnectionState("access_required");
+          setError(nextError.message);
+          return;
+        }
+
         setConnectionState("error");
         setError(errorMessage(nextError));
       });
@@ -180,12 +189,22 @@ async function createLiveSession(apiUrl: string, accessToken?: string | null) {
     method: "POST"
   });
 
+  const data = (await response.json().catch(() => ({}))) as CreateLiveSessionResponse &
+    Record<string, unknown>;
+
   if (!response.ok) {
+    if (stringValue(data.response_source) === ACCESS_GATE_RESPONSE_SOURCE) {
+      throw new BlobAccessRequiredError(
+        stringValue(data.speech) ?? "An active subscription is required."
+      );
+    }
     throw new Error(`Blob API returned ${response.status}.`);
   }
 
-  return (await response.json()) as CreateLiveSessionResponse;
+  return data;
 }
+
+class BlobAccessRequiredError extends Error {}
 
 function normalizeApiUrl(value: string | undefined) {
   const url = value?.trim();
