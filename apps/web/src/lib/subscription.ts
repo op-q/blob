@@ -21,6 +21,24 @@ export function trialRemainingMs(trialEndsAt: string | null | undefined, now: nu
   return end - now;
 }
 
+// Subscribing during the trial keeps the free days: /api/billing/subscribe
+// creates the Stripe subscription with trial_end = account_access.trial_ends_at
+// (as unix seconds), so the saved card is charged only when the free window
+// closes. Stripe rejects a trial_end that is not comfortably in the future, so
+// below this margin we return null and the subscription charges immediately.
+const STRIPE_TRIAL_END_MIN_REMAINING_MS = 5 * 60 * 1000;
+
+export function stripeTrialEndSeconds(
+  trialEndsAt: string | null | undefined,
+  now: number
+): number | null {
+  if (trialRemainingMs(trialEndsAt, now) < STRIPE_TRIAL_END_MIN_REMAINING_MS) {
+    return null;
+  }
+
+  return Math.floor(Date.parse(trialEndsAt as string) / 1000);
+}
+
 // "2d left" while a full day or more remains, then "23h left" … "1m left",
 // then "<1m left".
 export function formatTrialRemaining(remainingMs: number): string {

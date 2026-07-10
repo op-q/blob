@@ -6,6 +6,7 @@ import type Stripe from "stripe";
 import { errorResponse, jsonError } from "../../../../lib/server/http";
 import { getStripeClient, requireStripePriceId } from "../../../../lib/server/stripe";
 import { getSupabaseAdminClient, requireAuthenticatedUser } from "../../../../lib/server/supabase-admin";
+import { stripeTrialEndSeconds } from "../../../../lib/subscription";
 
 type Body = { setupIntentId?: string };
 
@@ -71,11 +72,31 @@ export async function POST(request: Request) {
       invoice_settings: { default_payment_method: paymentMethodId }
     });
 
+    // Subscribing early keeps the free days: while account_access.trial_ends_at
+    // is still ahead, the subscription starts as `trialing` and the card is
+    // charged only when the free window closes. Past (or missing) window means
+    // no trial_end and Stripe charges immediately.
+    const { data: access, error: accessError } = await admin
+      .from("account_access")
+      .select("trial_ends_at")
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (accessError) {
+      return jsonError(accessError.message, 500);
+    }
+
+    const trialEnd = stripeTrialEndSeconds(
+      (access?.trial_ends_at as string | null) ?? null,
+      Date.now()
+    );
+
     const subscription = await stripe.subscriptions.create({
       customer: customerId,
       items: [{ price: requireStripePriceId() }],
       default_payment_method: paymentMethodId,
-      metadata: { supabase_user_id: user.id }
+      metadata: { supabase_user_id: user.id },
+      ...(trialEnd !== null ? { trial_end: trialEnd } : {})
     });
 
     const { error: updateError } = await admin

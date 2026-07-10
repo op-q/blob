@@ -26,6 +26,13 @@ fills the window only when `trial_started_at` is still null, so changing or
 re-verifying an email cannot reset the trial. During the trial the user can try
 every feature in the current product.
 
+Subscribing early keeps the free days. `/api/billing/subscribe` creates the
+Stripe subscription with `trial_end = account_access.trial_ends_at` while that
+window is still ahead, so the saved card is charged only when the free period
+closes (status `trialing` → `active`, both entitled). An expired or missing
+window charges immediately — which is also the paid-recovery path after a
+forced sleep.
+
 ## Access Enforcement
 
 Blob only runs on the mobile/desktop apps (never the web — the web is the

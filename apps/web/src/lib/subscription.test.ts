@@ -5,6 +5,7 @@ import {
   formatTrialRemaining,
   hasPaidSubscription,
   nextTrialTickMs,
+  stripeTrialEndSeconds,
   trialRemainingMs
 } from "./subscription";
 
@@ -42,6 +43,37 @@ describe("trialRemainingMs", () => {
     const end = Date.parse("2026-01-04T00:00:00.000Z");
     const remaining = trialRemainingMs("2026-01-04T00:00:00.000Z", end + 1000);
     expect(remaining).toBe(-1000);
+  });
+});
+
+describe("stripeTrialEndSeconds", () => {
+  const now = Date.parse("2026-07-10T12:00:00Z");
+
+  it("returns the trial end as unix seconds while free days remain", () => {
+    const end = "2026-07-12T12:00:00Z";
+    expect(stripeTrialEndSeconds(end, now)).toBe(Date.parse(end) / 1000);
+  });
+
+  it("floors fractional seconds", () => {
+    const end = "2026-07-12T12:00:00.900Z";
+    expect(stripeTrialEndSeconds(end, now)).toBe(Math.floor(Date.parse(end) / 1000));
+  });
+
+  it("returns null for an expired or missing window (charge immediately)", () => {
+    expect(stripeTrialEndSeconds("2026-07-09T12:00:00Z", now)).toBeNull();
+    expect(stripeTrialEndSeconds(null, now)).toBeNull();
+    expect(stripeTrialEndSeconds(undefined, now)).toBeNull();
+    expect(stripeTrialEndSeconds("not a date", now)).toBeNull();
+  });
+
+  it("returns null inside the safety margin Stripe would reject", () => {
+    const fourMinutesLeft = new Date(now + 4 * 60 * 1000).toISOString();
+    expect(stripeTrialEndSeconds(fourMinutesLeft, now)).toBeNull();
+  });
+
+  it("honors the window exactly at the margin boundary", () => {
+    const fiveMinutesLeft = new Date(now + 5 * 60 * 1000).toISOString();
+    expect(stripeTrialEndSeconds(fiveMinutesLeft, now)).toBe((now + 5 * 60 * 1000) / 1000);
   });
 });
 
