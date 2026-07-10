@@ -1,5 +1,8 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+import { teardownStripeBilling } from "../../../../lib/server/billing-teardown";
+import { getStripeClient } from "../../../../lib/server/stripe";
+
 export const runtime = "nodejs";
 
 const EMAIL_OTP_TYPES = ["email", "signup"] as const;
@@ -54,6 +57,30 @@ export async function POST(request: Request) {
 
     if (verifiedUserData.user.id !== currentUser.id) {
       return jsonError("That code does not match the signed-in account.", 403);
+    }
+
+    // Stripe must be cleaned up while the account still exists: an active
+    // subscription would otherwise keep charging a customer with no account.
+    // Deleting now forfeits any remaining paid time — no refund (see /terms).
+    const { data: profile, error: profileError } = await adminClient
+      .from("profiles")
+      .select("stripe_customer_id, subscription_id")
+      .eq("id", currentUser.id)
+      .maybeSingle();
+
+    if (profileError) {
+      return jsonError("Could not check billing for this account. Try again.", 502);
+    }
+
+    const stripeCustomerId = (profile?.stripe_customer_id as string | null) ?? null;
+    const subscriptionId = (profile?.subscription_id as string | null) ?? null;
+
+    if (stripeCustomerId || subscriptionId) {
+      try {
+        await teardownStripeBilling(getStripeClient(), { stripeCustomerId, subscriptionId });
+      } catch {
+        return jsonError("Could not end the subscription. Nothing was deleted — try again.", 502);
+      }
     }
 
     const { error: deleteError } = await adminClient.auth.admin.deleteUser(currentUser.id);

@@ -124,6 +124,10 @@ function CheckoutView({ cardReady, notice, priceLabel, onAddCard, onSubscribe }:
       </button>
 
       <p className="purchase-note">{notice ?? "You can cancel anytime from billing."}</p>
+      <p className="purchase-note purchase-note--terms">
+        By subscribing you agree to the <a href="/terms">terms</a>: Blob starts immediately
+        (waiving the EU 14-day withdrawal right) and started periods are not refunded.
+      </p>
     </div>
   );
 }

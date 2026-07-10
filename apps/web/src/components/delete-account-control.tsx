@@ -65,6 +65,11 @@ export function DeleteAccountForm({
         <p className="auth-context__value">{email ? maskEmail(email) : "your email"}</p>
       </div>
 
+      <p className="delete-account-form__warning">
+        Deleting ends any subscription immediately — remaining paid time is not refunded — and
+        removes your data.
+      </p>
+
       <OtpInput
         ariaLabel="Delete account code"
         autoFocus

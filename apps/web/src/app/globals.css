@@ -751,6 +751,13 @@ a {
   margin-bottom: 2px;
 }
 
+.delete-account-form__warning {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: -4px 0 0;
+}
+
 .delete-account-form__resend {
   align-self: flex-start;
   background: transparent;
@@ -955,9 +962,80 @@ a {
   text-align: center;
 }
 
+.purchase-note--terms {
+  font-size: 11px;
+  margin-top: -6px;
+  opacity: 0.85;
+}
+
+.purchase-note--terms a {
+  color: inherit;
+  text-decoration: underline;
+}
+
 .purchase-actions {
   display: flex;
   gap: 10px;
+}
+
+/* ---- Legal pages ---- */
+.legal-page {
+  margin: 0 auto;
+  max-width: 620px;
+  padding: 56px 24px 80px;
+}
+
+.legal-page__eyebrow {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  margin: 0 0 6px;
+  text-transform: uppercase;
+}
+
+.legal-page h1 {
+  color: var(--text-strong);
+  font-size: 28px;
+  margin: 0 0 4px;
+}
+
+.legal-page__updated {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 28px;
+}
+
+.legal-page section {
+  margin-bottom: 24px;
+}
+
+.legal-page h2 {
+  color: var(--text-strong);
+  font-size: 16px;
+  margin: 0 0 6px;
+}
+
+.legal-page p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+  margin: 0;
+}
+
+.legal-page__back {
+  margin-top: 36px;
+}
+
+.legal-page__back a {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.legal-page__back a:hover {
+  color: var(--text-strong);
 }
 
 .purchase-ghost {
