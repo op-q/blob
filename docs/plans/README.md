@@ -30,6 +30,32 @@ is here.
    active handoff path at a time. Mark abandoned plans instead of deleting
    them, with one line saying why.
 
+## Significant Cross-Model Handoffs
+
+Use the existing plan as the coordination record when Codex Sol and Claude
+Fable both work on a significant task. Do not create a parallel AI task or RFC
+system, and do not paste full conversations into the plan.
+
+Add only the sections the task needs:
+
+- goal and current behavior
+- constraints, invariants, non-goals, and relevant repository evidence
+- decisions required and acceptance criteria
+- Fable architecture decision and rejected alternatives
+- Codex implementation plan and implementation report
+- material deviations from the architecture, with reasons
+- verification performed and validation gaps
+- final review findings, dispositions, and verdict
+
+Keep temporary coordination concise. Promote durable system decisions into the
+appropriate `docs/architecture/` source of truth, then mark the plan done or
+abandoned.
+
+Material changes to model ownership, safety, approvals, or expected token spend
+use a `Workflow Change Proposal` section in a plan and require explicit owner
+review. The proposal fields and evaluation rules live in
+`docs/dev/autonomous-agent-workflow.md`.
+
 ## Active
 
 - [`mobile-first-mvp-plan-2026-07-07.md`](./mobile-first-mvp-plan-2026-07-07.md)

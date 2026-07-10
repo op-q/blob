@@ -142,8 +142,9 @@ Local setup notes for specific tools.
 - `agent-preflight.md` — the one-command end-of-session gate every agent
   runs (`scripts/agent_preflight.py`): never-touch guard on the diff,
   paired-file duties, suite + skip trap, typecheck nudge.
-- `autonomous-agent-workflow.md` — dev-first workflow and prompt templates for
-  coordinating Codex, Claude, or future coding workers.
+- `autonomous-agent-workflow.md` — the Codex Sol/Claude Fable division of work,
+  architecture escalation, selective review, durable handoffs, reusable
+  prompts, and controlled workflow evolution.
 - `deploy-fly.md` — Fly.io deploy steps for the hosted API at
   api.ponchii.com, with owner-only moments marked.
 - `email-templates/` — source of truth for every email Blob sends: one folder
