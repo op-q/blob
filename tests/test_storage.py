@@ -52,6 +52,7 @@ class StorageTests(unittest.TestCase):
 
         self.assertIn("trial_started_at", columns)
         self.assertIn("trial_ends_at", columns)
+        self.assertIn("dormancy_warned_at", columns)
 
     def test_existing_account_access_table_gets_trial_start_column(self) -> None:
         connection = sqlite3.connect(":memory:")
@@ -74,6 +75,7 @@ class StorageTests(unittest.TestCase):
             for row in connection.execute("PRAGMA table_info(account_access)")
         }
         self.assertIn("trial_started_at", columns)
+        self.assertIn("dormancy_warned_at", columns)
 
     def test_connector_repository_seeds_default_connectors(self) -> None:
         registry = ServiceRegistry()

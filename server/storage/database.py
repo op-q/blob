@@ -22,6 +22,7 @@ SCHEMA_STATEMENTS = (
         role TEXT NOT NULL DEFAULT 'user',
         trial_started_at TEXT,
         trial_ends_at TEXT,
+        dormancy_warned_at TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id)
@@ -325,6 +326,12 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             connection,
             table_name="account_access",
             column_name="trial_started_at",
+            definition="TEXT",
+        )
+        ensure_column(
+            connection,
+            table_name="account_access",
+            column_name="dormancy_warned_at",
             definition="TEXT",
         )
         ensure_column(
