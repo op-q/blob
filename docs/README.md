@@ -139,6 +139,10 @@ Exploratory test reports and repeatable test recipes.
 
 Local setup notes for specific tools.
 
+- `local-development.md` — the full "run Blob locally, tune its brain, and talk
+  to the live API" guide; the deep companion to the root `README.md` quick
+  start (reasoning-provider tuning, voice, terminal behavior, memory env, the
+  HTTP/WebSocket surface, clients, and hosted setup links).
 - `agent-preflight.md` — the one-command end-of-session gate every agent
   runs (`scripts/agent_preflight.py`): never-touch guard on the diff,
   paired-file duties, suite + skip trap, typecheck nudge.
