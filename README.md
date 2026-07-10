@@ -2,7 +2,7 @@
 
 <img src="assets/mascot/00-sleeping/sleeping_regular.png" alt="Blob, a sleepy red-panda slime" width="200" />
 
-# B.L.O.B
+# BLOB
 
 **The Sleepy Collector**
 
