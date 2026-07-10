@@ -127,3 +127,16 @@ still needs a live Postgres integration test.
   live account (owner operation).
 - Add a Play-compliant outside-payment link only after program enrollment,
   required API integration, and regional handling exist.
+- RLS audit 2026-07-10 (all tables verified owner-scoped; two accepted items):
+  1. `is_entitled(uuid)` is granted to `authenticated` and takes an arbitrary
+     uuid, so any signed-in user can probe another uuid's entitled boolean.
+     One-bit leak, no data or writes. Tighten (self-only guard or revoke the
+     grant until RLS-backed policies need it) when P8 happens.
+  2. The Python server's `DATABASE_URL` role bypasses RLS entirely, so RLS
+     protects only the supabase-js client path today; server + `is_entitled`
+     are the real data-layer enforcement. This is the deferred P8 decision
+     (owner, 2026-07-09), restated here so nobody mistakes RLS for the gate.
+- Hosted push done 2026-07-10 (versions 0001–0017 recorded; 0011 duplicate
+  renumbered to 0017). Found afterward: the pre-existing owner auth user
+  predates the signup trigger and has no `profiles`/`account_access` rows, so
+  the fail-closed gate locks it out until rows are inserted (see rehearsal).
