@@ -4,6 +4,7 @@ from server.assistant_api.personality import (
     BLOB_PERSONALITY,
     PERSONALITY_PROMPT,
     RESPONSE_STYLE_PROMPT,
+    TOOL_CALL_PROMPT,
     WORK_MODEL_PROMPT,
     VoiceProfile,
     compact_conversation_speech,
@@ -71,6 +72,13 @@ class VoiceProfileTests(unittest.TestCase):
         self.assertIn("Do not suggest tasks unless the user asks", WORK_MODEL_PROMPT)
         self.assertIn("Do not recommend a project every time", WORK_MODEL_PROMPT)
         self.assertIn("global routines, not projects", WORK_MODEL_PROMPT)
+
+    def test_tool_call_prompt_keeps_execution_server_owned(self) -> None:
+        self.assertIn("```blob-tool", TOOL_CALL_PROMPT)
+        self.assertIn('"connector"', TOOL_CALL_PROMPT)
+        self.assertIn("at most one listed action", TOOL_CALL_PROMPT)
+        self.assertIn("server validation", TOOL_CALL_PROMPT)
+        self.assertIn("Never ask for or place credentials", TOOL_CALL_PROMPT)
 
     def test_compact_conversation_speech_keeps_short_turns(self) -> None:
         speech = (

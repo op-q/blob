@@ -42,6 +42,14 @@ an in-memory rate-limit fallback, optional origin allowlists, and optional
 internal-header enforcement. Redis or platform rate limits can replace the
 in-memory limiter once traffic or multi-worker deployment requires it.
 
+Production live surfaces need a second hardening layer before they scale:
+signed session/join tokens or a verified bearer session, exact WebSocket origin
+allow-lists, connection-attempt and active-connection caps, per-user work/thread
+caps, heartbeat pings, idle timeouts, bounded history replay, and stable error
+codes. Live fanout may use Redis, but durable state should be stored before
+broadcast; Redis Pub/Sub is not the source of truth for messages, work results,
+approvals, or presence recovery.
+
 The mobile direction is a continuous live session. While Blob is awake, the
 client keeps the mic open and the WebSocket connected. When Blob sleeps, the
 server emits a stopped-listening event and the client closes the mic.
@@ -67,6 +75,13 @@ and confirmed barge-ins cancel speech before a final user turn reaches runtime.
 Live sessions are still process-local in the prototype, but they are bounded by
 TTL and max-session pruning. Before a multi-worker deployment, presence/session
 state should move to Redis or Postgres.
+
+Caching rules follow the same server-owned boundary. Private account,
+connector, approval, signed-URL, and user-state responses should be `no-store`
+or short-lived private cache only. Public immutable assets may use long cache
+lifetimes only when the URL is versioned or content-addressed. Signed URL
+client caches must expire before the signed URL itself, include the user/scope
+target in the cache key, and update or invalidate on every mutation.
 
 Memory is also server-owned. Blob should not dump raw transcripts into model
 context. The server stores distilled memory items such as preferences, routines,

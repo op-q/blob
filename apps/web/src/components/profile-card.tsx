@@ -2,14 +2,24 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { CardIcon, HistoryIcon, LinkIcon, LogoutIcon } from "./ui/account-icons";
+import type { SubscriptionState } from "../lib/subscription";
+
 type ProfileCardProps = {
   connectorCount?: number;
+  deleteAccountError?: string | null;
+  deleteAccountNotice?: string | null;
   email: string | null;
   error?: string | null;
   footerAction?: ReactNode;
+  priceLabel: string;
+  subscription: SubscriptionState;
   userId: string;
   onDisconnectAllConnectors: () => void;
+  onManageBilling: () => void;
+  onRevokeMemory: () => void;
   onSignOut: () => void;
+  onSubscribe: () => void;
 };
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -17,25 +27,30 @@ const MESSAGE_TIMEOUT_MS = 5000;
 
 export function ProfileCard({
   connectorCount = 0,
+  deleteAccountError = null,
+  deleteAccountNotice = null,
   email,
   error = null,
   footerAction = null,
+  priceLabel,
+  subscription,
   userId,
   onDisconnectAllConnectors,
-  onSignOut
+  onManageBilling,
+  onRevokeMemory,
+  onSignOut,
+  onSubscribe
 }: ProfileCardProps) {
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState<string | null>(null);
-  const [avatarNotice, setAvatarNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [isLogoutConfirming, setIsLogoutConfirming] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const storageKey = `blob:web:profile-image:${userId}`;
   const initial = email?.trim().slice(0, 1).toUpperCase() || "B";
-  const connectorSummary =
-    connectorCount === 1 ? "1 connector connected" : `${connectorCount} connectors`;
   const hasConnectors = connectorCount > 0;
-  const status = avatarError ?? error ?? avatarNotice;
-  const isError = Boolean(avatarError ?? error);
+  const status = avatarError ?? error ?? deleteAccountError ?? notice ?? deleteAccountNotice;
+  const isError = Boolean(avatarError ?? error ?? deleteAccountError);
 
   useEffect(() => {
     try {
@@ -44,21 +59,21 @@ export function ProfileCard({
       setAvatarDataUrl(null);
     }
     setAvatarError(null);
-    setAvatarNotice(null);
+    setNotice(null);
   }, [storageKey]);
 
   useEffect(() => {
-    if (!avatarError && !avatarNotice) {
+    if (!avatarError && !notice) {
       return;
     }
 
     const timer = window.setTimeout(() => {
       setAvatarError(null);
-      setAvatarNotice(null);
+      setNotice(null);
     }, MESSAGE_TIMEOUT_MS);
 
     return () => window.clearTimeout(timer);
-  }, [avatarError, avatarNotice]);
+  }, [avatarError, notice]);
 
   useEffect(() => {
     if (!isLogoutConfirming) {
@@ -79,13 +94,13 @@ export function ProfileCard({
 
     if (!file.type.startsWith("image/")) {
       setAvatarError("choose an image file");
-      setAvatarNotice(null);
+      setNotice(null);
       return;
     }
 
     if (file.size > MAX_AVATAR_BYTES) {
       setAvatarError("image must be under 2 MB");
-      setAvatarNotice(null);
+      setNotice(null);
       return;
     }
 
@@ -95,7 +110,7 @@ export function ProfileCard({
 
       if (!nextAvatar) {
         setAvatarError("could not read image");
-        setAvatarNotice(null);
+        setNotice(null);
         return;
       }
 
@@ -103,15 +118,15 @@ export function ProfileCard({
         window.localStorage.setItem(storageKey, nextAvatar);
         setAvatarDataUrl(nextAvatar);
         setAvatarError(null);
-        setAvatarNotice("photo updated");
+        setNotice("photo updated");
       } catch {
         setAvatarError("browser storage rejected the image");
-        setAvatarNotice(null);
+        setNotice(null);
       }
     };
     reader.onerror = () => {
       setAvatarError("could not read image");
-      setAvatarNotice(null);
+      setNotice(null);
     };
     reader.readAsDataURL(file);
   }
@@ -124,6 +139,12 @@ export function ProfileCard({
 
     setIsLogoutConfirming(false);
     onSignOut();
+  }
+
+  function handleRevokeMemory() {
+    onRevokeMemory();
+    setAvatarError(null);
+    setNotice("memory cleared");
   }
 
   return (
@@ -148,24 +169,80 @@ export function ProfileCard({
         </div>
       </div>
 
-      <div className="profile-card__signals" aria-label="Connector status">
-        <div className="profile-signal profile-signal--connector">
-          <span>{connectorSummary}</span>
-          <button
-            disabled={!hasConnectors}
-            onClick={onDisconnectAllConnectors}
-            type="button"
-          >
-            disconnect all
-          </button>
+      <div className="profile-card__list" aria-label="Account status">
+        <div className="profile-row">
+          <span className="profile-row__icon" aria-hidden="true">
+            <CardIcon />
+          </span>
+          <div className="profile-row__body">
+            <span className="profile-row__label">{priceLabel}</span>
+          </div>
+          <div className="profile-row__trailing">
+            <span className={`profile-row__status profile-row__status--${subscription.status}`}>
+              {subscription.status === "active"
+                ? "active"
+                : subscription.status === "trial"
+                  ? subscription.label
+                  : "inactive"}
+            </span>
+            {subscription.status === "active" ? (
+              <button className="profile-row__link" onClick={onManageBilling} type="button">
+                manage
+              </button>
+            ) : (
+              <button className="profile-row__link profile-row__link--accent" onClick={onSubscribe} type="button">
+                subscribe
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="profile-row">
+          <span className="profile-row__icon" aria-hidden="true">
+            <LinkIcon />
+          </span>
+          <div className="profile-row__body">
+            <span className="profile-row__label">connectors</span>
+          </div>
+          <div className="profile-row__trailing">
+            {hasConnectors ? <span className="profile-row__meta">{connectorCount}</span> : null}
+            <button
+              className="profile-row__link profile-row__link--danger"
+              disabled={!hasConnectors}
+              onClick={onDisconnectAllConnectors}
+              type="button"
+            >
+              revoke
+            </button>
+          </div>
+        </div>
+
+        <div className="profile-row">
+          <span className="profile-row__icon" aria-hidden="true">
+            <HistoryIcon />
+          </span>
+          <div className="profile-row__body">
+            <span className="profile-row__label">memory &amp; history</span>
+          </div>
+          <div className="profile-row__trailing">
+            <button
+              className="profile-row__link profile-row__link--danger"
+              onClick={handleRevokeMemory}
+              type="button"
+            >
+              revoke
+            </button>
+          </div>
         </div>
       </div>
 
-      <button className="profile-card__logout" onClick={handleLogoutPress} type="button">
-        {isLogoutConfirming ? "confirm" : "logout"}
-      </button>
-
-      {footerAction ? <div className="profile-card__footer-action">{footerAction}</div> : null}
+      <div className="profile-card__actions">
+        <button className="profile-card__ghost-action" onClick={handleLogoutPress} type="button">
+          <LogoutIcon />
+          {isLogoutConfirming ? "confirm" : "logout"}
+        </button>
+        {footerAction}
+      </div>
 
       <div className="form-status-slot profile-card__status">
         {status ? (

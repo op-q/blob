@@ -17,6 +17,20 @@ SCHEMA_STATEMENTS = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS account_access (
+        user_id TEXT PRIMARY KEY,
+        role TEXT NOT NULL DEFAULT 'user',
+        trial_started_at TEXT,
+        trial_ends_at TEXT,
+        dormancy_warned_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS connector_definitions (
         name TEXT PRIMARY KEY,
         display_name TEXT NOT NULL,
@@ -306,6 +320,18 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             connection,
             table_name="users",
             column_name="current_project_id",
+            definition="TEXT",
+        )
+        ensure_column(
+            connection,
+            table_name="account_access",
+            column_name="trial_started_at",
+            definition="TEXT",
+        )
+        ensure_column(
+            connection,
+            table_name="account_access",
+            column_name="dormancy_warned_at",
             definition="TEXT",
         )
         ensure_column(

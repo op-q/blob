@@ -13,6 +13,7 @@ from .execution import (
 )
 from .notes import InMemoryNotesStore, NoteRecord, NotesConnector, NotesStore
 from .services import (
+    ActionParameter,
     ServiceAction,
     ServiceActivityEvent,
     ServiceConnector,
@@ -24,6 +25,7 @@ from .services import (
 from .web_search import BraveSearchConnector, WebSearchResult
 
 __all__ = [
+    "ActionParameter",
     "BraveSearchConnector",
     "ApprovalRequest",
     "CalendarEvent",

@@ -181,6 +181,22 @@ WORK_MODEL_PROMPT = "\n".join(
 )
 
 
+TOOL_CALL_PROMPT = "\n".join(
+    [
+        "Tool Proposal Rules:",
+        "- When the user's request needs one action from the callable-tool list, propose that action instead of claiming it already happened.",
+        "- Propose at most one listed action. Never invent a connector, action, parameter, connection, permission, or result.",
+        "- Put the proposal in one standalone fenced block with this exact grammar:",
+        "```blob-tool",
+        '{"connector":"<listed connector>","action":"<listed action>","parameters":{"<listed parameter>":"<value>"}}',
+        "```",
+        "- The block is a proposal for server validation, never user-facing speech. The server alone decides whether to connect, approve, execute, or refuse it.",
+        "- Never ask for or place credentials in the block or in conversation.",
+        "- If no listed action fits, answer normally without a block and state the real gap.",
+    ]
+)
+
+
 @dataclass(frozen=True)
 class VoiceProfile:
     name: str = "calm_operator"
@@ -188,6 +204,13 @@ class VoiceProfile:
     uncertainty_prefix: str = "I do not have that yet."
     sleep_line: str = "Finally. Going back to sleep."
     wake_line: str = "Mn. Morning already? I was three naps deep."
+    # Shown when a trial has lapsed with no subscription. Blob will not work for
+    # free; he curls back into the pile. Keep this payment-neutral because app
+    # store builds cannot steer users to an outside checkout by default.
+    locked_sleep_line: str = (
+        "The free stretch is over, so I'm back in the pile for a nap. "
+        "I need an active account before I can wake up again."
+    )
 
     def shape(self, response: AssistantResponse) -> AssistantResponse:
         return replace(response, speech=self.shape_speech(response))

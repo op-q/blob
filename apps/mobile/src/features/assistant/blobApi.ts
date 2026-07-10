@@ -1,4 +1,11 @@
-import { toBlobFaceState, type BlobFaceState } from "../../types/blob";
+import {
+  blocksFromPayload,
+  faceVisualsFromPayload,
+  toBlobFaceState,
+  type BlobBlock,
+  type BlobFaceState,
+  type BlobFaceVisuals
+} from "../../types/blob";
 
 export type BlobSpeechAudio = {
   mimeType: string | null;
@@ -13,10 +20,13 @@ export type BlobSpeechAudioStatus = {
 };
 
 export type BlobTurnResult = {
+  accessRequired: boolean;
+  blocks: BlobBlock[];
   content: string | null;
   currentProject: string | null;
   error: string | null;
   faceState: BlobFaceState | null;
+  faceVisuals: BlobFaceVisuals;
   needsConnect: string | null;
   responseSource: string | null;
   speech: string | null;
@@ -25,6 +35,8 @@ export type BlobTurnResult = {
   transcript: string | null;
   workRun: BlobWorkRun | null;
 };
+
+export const ACCESS_GATE_RESPONSE_SOURCE = "server-access-gate";
 
 export type BlobWorkRun = {
   error: string | null;
@@ -142,11 +154,21 @@ export async function fetchWorkRun(
     method: "GET"
   });
 
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+
   if (!response.ok) {
+    if (isAccessRequiredPayload(data)) {
+      return {
+        error: stringOrNull(data.speech),
+        id: runId,
+        latestEvent: null,
+        response: parseTurnResult(apiUrl, data, { transcript: null }),
+        status: "failed"
+      };
+    }
     throw new Error(`Blob API returned ${response.status}.`);
   }
 
-  const data = (await response.json()) as Record<string, unknown>;
   const workRun = parseWorkRun(apiUrl, data);
   if (!workRun) {
     throw new Error("Blob API returned an empty work run.");
@@ -245,6 +267,12 @@ export async function admitMcpConnector(
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (!response.ok) {
+    if (isAccessRequiredPayload(data)) {
+      return {
+        status: "access_required",
+        turn: parseTurnResult(apiUrl, data, { transcript: null })
+      };
+    }
     const detail = stringOrNull(data.detail) ?? `Blob API returned ${response.status}.`;
     throw new Error(detail);
   }
@@ -281,6 +309,9 @@ export async function connectConnector(
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (!response.ok) {
+    if (isAccessRequiredPayload(data)) {
+      return parseTurnResult(apiUrl, data, { transcript: null });
+    }
     const detail = stringOrNull(data.detail) ?? `Blob API returned ${response.status}.`;
     throw new Error(detail);
   }
@@ -298,20 +329,28 @@ function parseTurnResult(
   const error = stringOrNull(data.error);
   const speechAudioPayload = objectOrNull(data.speech_audio);
   const speechAudio = parseSpeechAudio(apiUrl, speechAudioPayload);
+  const responseSource = stringOrNull(data.response_source);
 
   return {
+    accessRequired: responseSource === ACCESS_GATE_RESPONSE_SOURCE,
+    blocks: blocksFromPayload(data),
     content: stringOrNull(data.content),
     currentProject: stringOrNull(data.current_project),
     error,
     faceState: toBlobFaceState(data.face_state),
+    faceVisuals: faceVisualsFromPayload(data),
     needsConnect: detectNeedsConnect(data, error, speechAudioPayload),
-    responseSource: stringOrNull(data.response_source),
+    responseSource,
     speech: stringOrNull(data.speech),
     speechAudio,
     speechAudioStatus: parseSpeechAudioStatus(speechAudioPayload),
     transcript: options.transcript,
     workRun: parseWorkRun(apiUrl, objectOrNull(data.work_run))
   };
+}
+
+function isAccessRequiredPayload(data: Record<string, unknown>) {
+  return stringOrNull(data.response_source) === ACCESS_GATE_RESPONSE_SOURCE;
 }
 
 function parseWorkRun(

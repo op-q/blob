@@ -40,6 +40,20 @@ export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptPr
     return null;
   }
 
+  if (prompt.kind === "subscription") {
+    return (
+      <View style={styles.card}>
+        <View style={styles.copy}>
+          <Text style={styles.title}>Subscription required</Text>
+          <Text style={styles.body}>{prompt.label}</Text>
+          <Text style={styles.body}>
+            Blob will recheck when the app returns to the foreground.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   if (prompt.kind === "connect" && prompt.authType === "mcp") {
     const setMcpField = (field: keyof BlobMcpAdmitFields) => (value: string) =>
       setMcpFields((current) => ({ ...current, [field]: value }));

@@ -9,7 +9,13 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-from .services import ServiceAction, ServiceRequest, ServiceResult, ServiceResultStatus
+from .services import (
+    ActionParameter,
+    ServiceAction,
+    ServiceRequest,
+    ServiceResult,
+    ServiceResultStatus,
+)
 
 
 BRAVE_WEB_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
@@ -43,6 +49,21 @@ class BraveSearchConnector:
         ServiceAction(
             name="search_pages",
             description="Search public web pages with Brave Search.",
+            parameters=(
+                ActionParameter("query", "string", True, "Public web search query."),
+                ActionParameter(
+                    "count",
+                    "integer",
+                    False,
+                    "Number of results from 1 to 5.",
+                ),
+                ActionParameter(
+                    "freshness",
+                    "string",
+                    False,
+                    "Optional Brave freshness filter.",
+                ),
+            ),
         ),
     )
 

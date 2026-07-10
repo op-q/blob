@@ -17,10 +17,29 @@ continuation.
   failure marking.
 - [ ] Phase 3 phone rehearsal: physical-phone LAN check.
 - [x] Phase 4 code path: self-hosted local TTS adapter and provider selection.
-- [ ] Phase 4 live proof: Piper installed with a real voice model and playable
-  `speech_audio.provider == "local_tts"` audio.
-- [ ] Phase 5: Rive / static mascot policy and REST visual parity.
-- [ ] Phase 6: deprecate web connector setup after mobile parity.
+- [x] Phase 4 live proof (server side, 2026-07-07): Piper 1.4.2 installed in
+  `.venv` with the real `en_US-lessac-medium` voice
+  (`~/.local/share/blob/tts/`); `synthesize_speech_audio` through the real
+  runtime seam selected `local_tts` keyless-first and produced playable 3.0s
+  `audio/wav` (`status=ready`, `/v1/audio/replies/<id>`). On-phone playback of
+  that WAV folds into the Phase 3 LAN rehearsal. Owner step: add
+  `BLOB_LOCAL_TTS_MODEL=/home/user/.local/share/blob/tts/en_US-lessac-medium.onnx`
+  to `.env` (owner-gated file).
+- [x] Phase 5 code + policy (2026-07-07): mascot fallback flag and REST visual
+  parity landed; docs updated in the same change. Still open inside Phase 5:
+  test `.riv` placeholder wired on an EAS dev build (needs owner/designer
+  art + device).
+- [x] Phase 6 (2026-07-08): web connector setup removed — `connect-panel.tsx`
+  deleted, `?connect=` param flow and connect branch removed from
+  `blob-web-app.tsx`, panel CSS removed from `globals.css`; connector status
+  row + disconnect-all kept. Copy swept: AGENTS.md connect-intent note
+  (owner-gated file — flagged for review), `.env.example`
+  `BLOB_ENCRYPTION_KEY` comment, connector-authoring skill (both `.claude`
+  and `.codex` mirrors). Server speech already pointed at the connector UI /
+  `/connect` (mobile-prompts commit), so no server copy changed. Scope note:
+  the owner chose to land Phase 6 ahead of the Phase 3 phone rehearsal, so
+  the "Phases 1-3 proven on a physical phone" precondition was waived; the
+  rehearsal remains the last open phase.
 
 ## Recovery Notes
 
@@ -481,6 +500,21 @@ Run over LAN with `ASSISTANT_API_HOST=0.0.0.0`.
   server-generated audio.
 - [ ] Uninstall/disable local TTS -> `expo-speech` still works.
 
+**Server-side live proof (done 2026-07-07)**
+
+- Piper 1.4.2 installed via `.venv/bin/python -m pip install -e ".[local-tts]"`.
+- Voice `en_US-lessac-medium` downloaded with
+  `python -m piper.download_voices` to `~/.local/share/blob/tts/`.
+- With `BLOB_LOCAL_TTS_MODEL` set, `speech_audio_provider()` selected
+  `local_tts` with no `BLOB_TTS_PROVIDER` override, and
+  `synthesize_speech_audio` (the exact `/v1/message` turn path, real runtime,
+  real `ConnectorExecutor`) returned `status=ready`, `provider=local_tts`,
+  `mime_type=audio/wav`, and a cached `/v1/audio/replies/<id>` URL; the WAV
+  decodes as 3.02s at 22050 Hz. No dev server was started.
+- Remaining for the box above: the phone playing that WAV over LAN (joins the
+  Phase 3 rehearsal) and the `.env` line, which is owner-gated:
+  `BLOB_LOCAL_TTS_MODEL=/home/user/.local/share/blob/tts/en_US-lessac-medium.onnx`.
+
 **Acceptance**
 
 - Blob has a working voice with zero paid keys.
@@ -488,23 +522,28 @@ Run over LAN with `ASSISTANT_API_HOST=0.0.0.0`.
 
 ### Phase 5 — Rive / Pixel-Art Presence Polish
 
-- [ ] Implement mascot policy:
-  - `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot`
-  - approved static asset only
-  - reserved face space
-  - plain `Image`
-  - no states
-  - default stays blank
-- [ ] Close REST visual parity gap:
-  - apply `energy`, `prop`, and `face_intensity` from REST turn responses to
-    `faceVisuals`
-  - real `.riv` reacts on every turn even if socket drops
+- [x] Implement mascot policy (2026-07-07):
+  - `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot` read in `BlobFaceSurface`
+  - approved static asset only: the `MASCOT_ASSET` slot in
+    `BlobFaceSurface.tsx` stays `null` until the owner approves art, so the
+    flag renders blank today (no unapproved asset ships)
+  - reserved face space, plain `Image`, no states, default stays blank
+- [x] Close REST visual parity gap (2026-07-07):
+  - `faceVisualsFromPayload` moved to `types/blob.ts` as the one shared
+    payload→visuals mapping; `parseTurnResult` now parses `energy`, `prop`,
+    `face_intensity`, and `face_variant` into `BlobTurnResult.faceVisuals`;
+    `showTurnResult` applies them, so text turns, voice turns, work-run
+    finals, and idle nudges drive the face even if the socket drops
 - [ ] Wire a test `.riv` placeholder honoring the input contract end to end
-  on the dev build before final art.
-- [ ] Update docs in the same change:
-  - `AGENTS.md`
+  on the dev build before final art. (Open: needs a `.riv` authored in the
+  Rive editor and an EAS dev build on a device — owner/designer step.)
+- [x] Update docs in the same change (2026-07-07):
+  - `AGENTS.md` (Rive-only rule gained the approved static-mascot exception —
+    flagged for owner review; AGENTS.md edits are owner-gated)
   - `docs/product/mobile-app.md`
-  - `docs/product/blob-face-language.md`
+  - `docs/product/blob-face-language.md` (new Static Mascot Fallback Policy)
+  - plus `apps/mobile/.env.example`, `env.d.ts`, and both config-catalog
+    skill references
 
 **Files**
 
@@ -543,19 +582,24 @@ Run over LAN with `ASSISTANT_API_HOST=0.0.0.0`.
 
 ### Phase 6 — Deprecate Web Connector Setup
 
-Precondition: Phases 1-3 proven on a physical phone.
+Precondition: Phases 1-3 proven on a physical phone. (Waived by the owner
+2026-07-08 — landed ahead of the rehearsal.)
 
-- [ ] Remove `apps/web/src/components/connect-panel.tsx`.
-- [ ] Remove `?connect=` param flow in `blob-web-app.tsx`.
-- [ ] Keep connector status row + disconnect-all. That remains an account
+- [x] Remove `apps/web/src/components/connect-panel.tsx`.
+- [x] Remove `?connect=` param flow in `blob-web-app.tsx`.
+- [x] Keep connector status row + disconnect-all. That remains an account
   surface duty.
-- [ ] Sweep remaining "web connect form" copy:
-  - server speech/prompts
-  - docs
-  - `docs/services/*`
-  - validation docs
-  - `AGENTS.md` command notes
-  - `.codex/skills` references
+- [x] Sweep remaining "web connect form" copy (2026-07-08):
+  - server speech/prompts — already clean (mobile-prompts commit)
+  - docs — `.env.example` comment updated; `apps/web/README.md` already
+    describes only status/disconnect-all
+  - `docs/services/*` — no references found
+  - validation docs — dated historical records, left as-is by design
+  - `AGENTS.md` command notes — connect-intent line updated (owner-gated,
+    flagged for review)
+  - `.codex/skills` references — connector-authoring skill updated in both
+    `.claude` and `.codex` mirrors; debugging-playbook incident history
+    left as historical record
 
 **Files**
 
@@ -609,7 +653,7 @@ Original first task summary:
 ## Exact Codex Prompt From Original Plan
 
 ```text
-Read AGENTS.md, then docs/saves/blob-version-history.md. Work on the dev
+Read AGENTS.md, then docs/saves/current-handoff.md. Work on the dev
 branch only; do not create branches, do not push, do not start dev servers.
 
 Task: make the mobile connector prompt server-informed and truthful.
@@ -652,8 +696,8 @@ Validation: .venv/bin/python -m unittest discover -s tests (expect the full
 suite green; it was 395 OK), npm run mobile:typecheck, npm run check.
 
 Docs: check the connector-prompt boxes / add a row in docs/checklist.md
-(Current Sprint item 10 area) and append a Message Log row to
-docs/saves/blob-version-history.md describing the change and test counts.
+(Current Sprint item 10 area) and append a Recent Message Log row to
+docs/saves/current-handoff.md describing the change and test counts.
 Do not touch .env files, migrations, or AGENTS.md. Do not commit unless the
 owner asks.
 ```
@@ -674,5 +718,5 @@ owner asks.
   - no OpenAI key
   - no ElevenLabs key
   - voice loop still works with local STT + device/self-hosted TTS
-- Update `docs/checklist.md` and `docs/saves/blob-version-history.md` after
+- Update `docs/checklist.md` and `docs/saves/current-handoff.md` after
   each landed phase.

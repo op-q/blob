@@ -3,6 +3,7 @@ import time
 import unittest
 import importlib.util
 import sqlite3
+from unittest import mock
 
 from server.assistant_api.app import create_app
 from server.assistant_api.http import assistant_response_to_dict, create_fastapi_app
@@ -32,6 +33,17 @@ from server.reasoning.models import ReasoningRequest, ReasoningResponse
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "FastAPI is optional")
 class HttpApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Route/serialization tests isolate themselves from hosted billing.
+        # Entitlement behavior, including fail-closed infra cases, is covered
+        # in tests/test_http_entitlement_gate.py.
+        patcher = mock.patch(
+            "server.assistant_api.http._caller_is_entitled",
+            return_value=True,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_response_serializer_omits_or_includes_optional_face_controls(self) -> None:
         minimal = assistant_response_to_dict(
             AssistantResponse(
@@ -63,6 +75,41 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(rich["prop"], 1)
         self.assertEqual(rich["face_variant"], "squint")
         self.assertEqual(rich["face_intensity"], 0.85)
+
+    def test_response_serializer_blocks_channel_is_additive_to_content(self) -> None:
+        from server.ui import NewsCard
+
+        text_only = assistant_response_to_dict(
+            AssistantResponse(
+                face_state=FaceState.IDLE,
+                caption="Ready",
+                speech="Here.",
+                content="plain string content, unchanged",
+            )
+        )
+        with_blocks = assistant_response_to_dict(
+            AssistantResponse(
+                face_state=FaceState.IDLE,
+                caption="Ready",
+                speech="Here's your briefing.",
+                content="fallback text for clients that ignore blocks",
+                blocks=(NewsCard(
+                    title="Headline",
+                    source="src",
+                    summary="sum",
+                    expanded_body="body",
+                ).as_dict(),),
+            )
+        )
+
+        # Old/thin clients that only know `content` keep working untouched.
+        self.assertIsNone(text_only["blocks"])
+        self.assertEqual(text_only["content"], "plain string content, unchanged")
+
+        self.assertEqual(with_blocks["content"], "fallback text for clients that ignore blocks")
+        self.assertEqual(len(with_blocks["blocks"]), 1)
+        self.assertEqual(with_blocks["blocks"][0]["type"], "news_card")
+        self.assertEqual(with_blocks["blocks"][0]["title"], "Headline")
 
     def test_health_route_serializes_server_owned_status(self) -> None:
         app = create_fastapi_app(create_app(runtime=AssistantRuntime()))

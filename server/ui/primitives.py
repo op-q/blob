@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Protocol, runtime_checkable
 
 
 class ActionStyle(StrEnum):
@@ -46,6 +47,83 @@ class UIBlock:
                 }
                 for button in self.buttons
             ],
+        }
+
+
+@runtime_checkable
+class Block(Protocol):
+    """Anything that can serialize itself into the `blocks` response channel."""
+
+    def as_dict(self) -> dict[str, object]: ...
+
+
+@dataclass(frozen=True)
+class NewsCard:
+    title: str
+    source: str
+    summary: str
+    expanded_body: str
+    url: str | None = None
+    thumbnail: str | None = None
+    published_at: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "type": "news_card",
+            "title": self.title,
+            "source": self.source,
+            "summary": self.summary,
+            "expanded_body": self.expanded_body,
+            "url": self.url,
+            "thumbnail": self.thumbnail,
+            "published_at": self.published_at,
+        }
+
+
+@dataclass(frozen=True)
+class MeterBlock:
+    label: str
+    value: float
+    max: float
+    unit: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "type": "meter",
+            "label": self.label,
+            "value": self.value,
+            "max": self.max,
+            "unit": self.unit,
+        }
+
+
+@dataclass(frozen=True)
+class StatBlock:
+    label: str
+    value: str
+    trend: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "type": "stat",
+            "label": self.label,
+            "value": self.value,
+            "trend": self.trend,
+        }
+
+
+@dataclass(frozen=True)
+class FeedBlock:
+    """Container that stacks child blocks into one scrollable feed/section."""
+
+    children: tuple[Block, ...]
+    title: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "type": "feed",
+            "title": self.title,
+            "children": [child.as_dict() for child in self.children],
         }
 
 

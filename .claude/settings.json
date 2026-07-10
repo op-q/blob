@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Blob repo end-of-session gate: before finishing any work session, run .venv/bin/python scripts/agent_preflight.py and put its paste block in the docs/saves/current-handoff.md save row. Details: docs/dev/agent-preflight.md.\"}}'"
+          }
+        ]
+      }
+    ]
+  }
+}

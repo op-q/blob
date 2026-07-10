@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign in to Blob</title>
+  </head>
+  <body
+    style="
+      margin: 0;
+      padding: 0;
+      background-color: #efefef;
+      font-family: Arial, Helvetica, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    "
+  >
+    <div style="display: none; max-height: 0; overflow: hidden; opacity: 0;">
+      {{ .Token }} is your Blob sign-in code.
+    </div>
+
+    <table
+      role="presentation"
+      width="100%"
+      cellspacing="0"
+      cellpadding="0"
+      border="0"
+      style="width: 100%; background-color: #efefef; padding: 32px 16px;"
+    >
+      <tr>
+        <td align="center">
+          <table
+            role="presentation"
+            width="100%"
+            cellspacing="0"
+            cellpadding="0"
+            border="0"
+            style="
+              width: 100%;
+              max-width: 560px;
+              background-color: #ffffff;
+              border: 1px solid #dddddd;
+              border-radius: 12px;
+              overflow: hidden;
+            "
+          >
+            <tr>
+              <td
+                align="center"
+                style="
+                  padding: 28px 24px 6px 24px;
+                  color: #77756f;
+                  font-size: 13px;
+                  line-height: 1.2;
+                  font-weight: 700;
+                  letter-spacing: 0.16em;
+                  text-transform: uppercase;
+                  font-family: Arial, Helvetica, sans-serif;
+                "
+              >
+                blob
+              </td>
+            </tr>
+
+            <tr>
+              <td
+                align="center"
+                style="
+                  padding: 6px 32px 8px 32px;
+                  color: #202020;
+                  font-size: 24px;
+                  line-height: 1.2;
+                  font-weight: 700;
+                  letter-spacing: -0.02em;
+                  text-align: center;
+                  font-family: Arial, Helvetica, sans-serif;
+                "
+              >
+                Sign in to Blob
+              </td>
+            </tr>
+
+            <tr>
+              <td
+                align="center"
+                style="
+                  padding: 8px 32px 0 32px;
+                  color: #4a4a46;
+                  font-size: 15px;
+                  line-height: 1.65;
+                  text-align: center;
+                  font-family: Arial, Helvetica, sans-serif;
+                "
+              >
+                Hi. Blob here. Type this code where you were signing in.
+              </td>
+            </tr>
+
+            <tr>
+              <td align="center" style="padding: 24px 32px 8px 32px;">
+                <span
+                  style="
+                    display: inline-block;
+                    background-color: #efefef;
+                    border-radius: 12px;
+                    padding: 16px 24px;
+                    color: #202020;
+                    font-size: 32px;
+                    line-height: 1.2;
+                    font-weight: 700;
+                    letter-spacing: 0.3em;
+                    font-family: 'Courier New', Courier, monospace;
+                  "
+                  >{{ .Token }}</span
+                >
+              </td>
+            </tr>
+
+            <tr>
+              <td
+                align="center"
+                style="
+                  padding: 8px 32px 28px 32px;
+                  color: #77756f;
+                  font-size: 13px;
+                  line-height: 1.6;
+                  text-align: center;
+                  font-family: Arial, Helvetica, sans-serif;
+                "
+              >
+                It expires soon, so don&rsquo;t nap on it. I would.
+              </td>
+            </tr>
+
+            <tr>
+              <td
+                align="center"
+                style="
+                  padding: 16px 24px 24px 24px;
+                  border-top: 1px solid #eeeeee;
+                  color: #77756f;
+                  font-size: 12px;
+                  line-height: 1.6;
+                  font-family: Arial, Helvetica, sans-serif;
+                "
+              >
+                Didn&rsquo;t try to sign in? Ignore this email &mdash; nothing
+                happens without the code.
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

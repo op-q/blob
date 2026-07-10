@@ -1,0 +1,24 @@
+# Blob Sprites — Working (`face_state 8`)
+
+Sleeves-up busy energy: small busy bounce, a tool cartridge being slotted, arms
+active. Default variant: **regular**.
+
+See [README.md](README.md) for shared rules. Each block is self-contained.
+
+## regular — `face_variant 0` (default) → `working_regular.png`
+
+```
+Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: one rounded, slightly wobbly rust/chestnut slime with two short stubby arms and two pointed dark-tipped red panda ears on top. Face markings: cream muzzle patch, small dark-brown nose, cheek fluff, and rust tear-track streaks running down under each eye. Eyes are soft and rounded (never mechanical blocks) with a faint inner glow that acts as a status light; the left eye sits half-lidded and sleepy while the right eye is more open (signature lopsided look). Mostly a soft critter — only tiny robot tells. Strict palette: rust/chestnut body, cream face patches, dark-brown outline and markings, nothing else. Crisp pixel art, chunky visible pixels, no anti-aliasing, no blur, no smoothing, clean dark-brown outline around the whole silhouette. One character only, centered, fully transparent background — no scene, no floor, no UI, no text, no glow or shadow behind the character. 256x256 transparent PNG, character fills ~70-85% of the canvas with even padding. Keep the same body silhouette, ear shape/position, arm style, face layout and palette as every other Blob sprite. THIS SPRITE — working, regular: busy sleeves-up energy, body in a small mid-task bounce; both stubby arms active as if handling a task; ears up and alert; a small focused-busy mouth; eye-glow steady. Productive and content. Avoid here: no specific tool prop for this default, keep the pose readable as "busy".
+```
+
+## tool-slotting — `face_variant 1` → `working_tool-slotting.png`
+
+```
+Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: one rounded, slightly wobbly rust/chestnut slime with two short stubby arms and two pointed dark-tipped red panda ears on top. Face markings: cream muzzle patch, small dark-brown nose, cheek fluff, and rust tear-track streaks running down under each eye. Eyes are soft and rounded (never mechanical blocks) with a faint inner glow that acts as a status light; the left eye sits half-lidded and sleepy while the right eye is more open (signature lopsided look). Mostly a soft critter — only tiny robot tells. Strict palette: rust/chestnut body, cream face patches, dark-brown outline and markings, nothing else. Crisp pixel art, chunky visible pixels, no anti-aliasing, no blur, no smoothing, clean dark-brown outline around the whole silhouette. One character only, centered, fully transparent background — no scene, no floor, no UI, no text, no glow or shadow behind the character. 256x256 transparent PNG, character fills ~70-85% of the canvas with even padding. Keep the same body silhouette, ear shape/position, arm style, face layout and palette as every other Blob sprite. THIS SPRITE — working, tool-slotting: holding a small software cartridge in both arms and slotting it into its own body like a treasure being installed; pleased collector expression; ears up; small happy-busy mouth. The cartridge is the only prop. Avoid here: no other tools, keep it to the one cartridge.
+```
+
+## sleeves-up — `face_variant 2` → `working_sleeves-up.png`
+
+```
+Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: one rounded, slightly wobbly rust/chestnut slime with two short stubby arms and two pointed dark-tipped red panda ears on top. Face markings: cream muzzle patch, small dark-brown nose, cheek fluff, and rust tear-track streaks running down under each eye. Eyes are soft and rounded (never mechanical blocks) with a faint inner glow that acts as a status light; the left eye sits half-lidded and sleepy while the right eye is more open (signature lopsided look). Mostly a soft critter — only tiny robot tells. Strict palette: rust/chestnut body, cream face patches, dark-brown outline and markings, nothing else. Crisp pixel art, chunky visible pixels, no anti-aliasing, no blur, no smoothing, clean dark-brown outline around the whole silhouette. One character only, centered, fully transparent background — no scene, no floor, no UI, no text, no glow or shadow behind the character. 256x256 transparent PNG, character fills ~70-85% of the canvas with even padding. Keep the same body silhouette, ear shape/position, arm style, face layout and palette as every other Blob sprite. THIS SPRITE — working, sleeves-up: both arms raised and mid-motion in an energetic "getting it done" pose, body leaning into the task, small determined mouth, ears up, eyes focused (glasses optional). Avoid here: no visible tool prop, convey busy through the arms and posture.
+```

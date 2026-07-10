@@ -2,13 +2,18 @@
   "name": "blob",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
   "workspaces": [
     "apps/mobile",
     "apps/desktop"
   ],
   "scripts": {
-    "check": "npm run server:test && npm run mobile:typecheck --if-present && npm run desktop:typecheck --if-present && npm run web:typecheck --if-present",
+    "check": "npm run server:test:venv && npm run mobile:typecheck --if-present && npm run desktop:typecheck --if-present && npm run web:typecheck --if-present && npm run web:test --if-present",
     "doctor": "python3 -m server.assistant_api.doctor",
+    "env:sync": "node scripts/sync-env.mjs",
+    "env:watch": "node scripts/sync-env.mjs --watch",
+    "env:check": "node scripts/sync-env.mjs --check",
+    "mascot:sync": "node scripts/sync-mascot.mjs",
     "server:test": "python3 -m unittest discover -s tests",
     "server:test:venv": ".venv/bin/python -m unittest discover -s tests",
     "server:api": "python3 -m server.assistant_api.http",
@@ -19,6 +24,7 @@
     "mobile:typecheck": "npm --workspace apps/mobile run typecheck",
     "web:build": "pnpm --dir apps/web run build",
     "web:dev": "pnpm --dir apps/web run dev",
+    "web:test": "pnpm --dir apps/web run test",
     "web:typecheck": "pnpm --dir apps/web run typecheck"
   },
   "engines": {

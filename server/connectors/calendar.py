@@ -7,7 +7,13 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-from .services import ServiceAction, ServiceRequest, ServiceResult, ServiceResultStatus
+from .services import (
+    ActionParameter,
+    ServiceAction,
+    ServiceRequest,
+    ServiceResult,
+    ServiceResultStatus,
+)
 
 
 GOOGLE_CALENDAR_API_BASE_URL = "https://www.googleapis.com/calendar/v3"
@@ -39,21 +45,73 @@ class GoogleCalendarConnector:
         ServiceAction(
             name="list_events",
             description="Read upcoming calendar events.",
+            parameters=(
+                ActionParameter(
+                    "calendar_id",
+                    "string",
+                    False,
+                    'Calendar id; defaults to "primary".',
+                ),
+                ActionParameter(
+                    "max_results",
+                    "integer",
+                    False,
+                    "Maximum events to return, from 1 to 50.",
+                ),
+            ),
         ),
         ServiceAction(
             name="create_event",
             description="Create a new calendar event.",
             requires_approval=True,
+            parameters=(
+                ActionParameter("summary", "string", True, "Event title."),
+                ActionParameter("start", "string", True, "ISO date or date-time."),
+                ActionParameter("end", "string", True, "ISO date or date-time."),
+                ActionParameter("calendar_id", "string", False, "Target calendar id."),
+                ActionParameter("location", "string", False, "Event location."),
+                ActionParameter("description", "string", False, "Event description."),
+                ActionParameter(
+                    "time_zone",
+                    "string",
+                    False,
+                    "IANA time zone for date-time values.",
+                ),
+            ),
         ),
         ServiceAction(
             name="update_event",
             description="Update an existing calendar event.",
             requires_approval=True,
+            parameters=(
+                ActionParameter("event_id", "string", True, "Event id to update."),
+                ActionParameter("calendar_id", "string", False, "Target calendar id."),
+                ActionParameter("summary", "string", False, "Replacement event title."),
+                ActionParameter("start", "string", False, "Replacement ISO start."),
+                ActionParameter("end", "string", False, "Replacement ISO end."),
+                ActionParameter("location", "string", False, "Replacement location."),
+                ActionParameter(
+                    "description",
+                    "string",
+                    False,
+                    "Replacement description.",
+                ),
+                ActionParameter(
+                    "time_zone",
+                    "string",
+                    False,
+                    "IANA time zone for date-time values.",
+                ),
+            ),
         ),
         ServiceAction(
             name="delete_event",
             description="Delete an existing calendar event.",
             requires_approval=True,
+            parameters=(
+                ActionParameter("event_id", "string", True, "Event id to delete."),
+                ActionParameter("calendar_id", "string", False, "Target calendar id."),
+            ),
         ),
     )
 

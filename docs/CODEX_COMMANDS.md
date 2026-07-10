@@ -2,6 +2,17 @@
 
 Short commands for humans and agents working on Blob.
 
+## Session Preflight (run before finishing any work session)
+
+```bash
+.venv/bin/python scripts/agent_preflight.py
+```
+
+The end-of-session gate for every agent: never-touch guard over the working
+diff, branch/worktree hygiene, paired-file duties, the server suite with
+skip-trap awareness, and a paste-ready save-row line. Add `--full` for
+`npm run check`. See `docs/dev/agent-preflight.md`.
+
 ## Server Doctor
 
 ```bash

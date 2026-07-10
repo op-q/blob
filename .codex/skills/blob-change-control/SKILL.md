@@ -18,7 +18,7 @@ behind each rule. Facts dated 2026-07-03 unless noted.
 
 **Jargon:** "the owner" = the single human user of this personal project.
 "Never-touch list" = actions requiring explicit owner approval, defined in
-`docs/product/autopilot.md`. "Save file" = `docs/saves/blob-version-history.md`.
+`docs/product/autopilot.md`. "Save file" = `docs/saves/current-handoff.md`.
 
 ## When NOT to use this skill
 
@@ -87,7 +87,7 @@ messages; delegate to coding agents; auto-fix low-risk review findings.
 ## Post-change duties (every meaningful session)
 
 1. Update `docs/checklist.md` if work adds/completes a checkpoint (`AGENTS.md` Coding Rules).
-2. Append a row to the `Message Log` in `docs/saves/blob-version-history.md`;
+2. Append a row to the `Recent Message Log` in `docs/saves/current-handoff.md`;
    update its `Current Save` section if the focus changed (save file "Update Rules").
 3. Keep `AGENTS.md` in sync when architecture or commands change — but note
    editing `AGENTS.md` itself is on the never-touch list, so propose the edit
@@ -121,6 +121,10 @@ single-theme messages.
 | Delete temp branches immediately | `547ba03` gitlink cleanup |
 
 ## Decision checklist before you commit
+
+Mechanical items below are enforced by `.venv/bin/python
+scripts/agent_preflight.py` (added 2026-07-07; see
+docs/dev/agent-preflight.md) — run it first, then judge the rest.
 
 - [ ] On `dev` (or about to fast-forward a forced worktree onto `dev`)?
 - [ ] Nothing on the never-touch list touched without an owner grant?

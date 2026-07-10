@@ -52,6 +52,7 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | BLOB_AUTOPILOT_OWNER_USER_ID | "" (`ASSISTANT_OPERATOR_USER_ID` fallback) | runtime.py:5447 | User id allowed to grant/revoke standing autopilot permissions | experimental | yes |
 | BLOB_AUTOPILOT_CODEX_CMD | `codex exec --sandbox workspace-write` | server/autopilot/executor.py:86 | Delegate command for guarded autopilot execution | experimental | yes |
 | BLOB_AUTOPILOT_CHECK_CMD | repo `.venv/bin/python -m unittest discover -s tests`, else `python3 -m unittest discover -s tests` | server/autopilot/executor.py:93 | Validation command that must pass before autopilot commits | experimental | yes |
+| BLOB_AUTOPILOT_MAX_CYCLES | 1 (non-positive/unparseable → 1) | runtime.py `autopilot_max_cycles` | How many task cycles one autopilot session runs before stopping; loop→executor wiring means each cycle actually delegates→validates→commits. Only takes effect when `BLOB_AUTOPILOT_CODEX_CMD` is set (executor attached). | experimental | no |
 
 ## Server — connectors / auth / hosted
 
@@ -86,6 +87,7 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | EXPO_PUBLIC_BLOB_API_URL | http://127.0.0.1:8000 | useBlobLiveSession.ts:34 | Server URL; eas.json preview/production bake https://api.ponchii.com | yes |
 | EXPO_PUBLIC_BLOB_IDLE_NUDGE_MS | 45000 (min 10000) | useBlobSession.ts | Idle nudge timing (0/absent-safe) | yes |
 | EXPO_PUBLIC_BLOB_FACE_RENDERER | rive | BlobFaceSurface/metro.config.js | `none` swaps in a Rive shim | yes |
+| EXPO_PUBLIC_BLOB_FACE_FALLBACK | blank | BlobFaceSurface.tsx | `mascot` shows the one approved static image when Rive is off/missing/fails; blank until that asset is approved and checked in (added 2026-07-07) | yes |
 | EXPO_PUBLIC_BLOB_RIVE_URL / _ARTBOARD / _STATE_MACHINE | "" / Blob / BlobFace | BlobRiveFace.tsx | Rive asset + contract | yes |
 | EXPO_PUBLIC_SUPABASE_URL / _PUBLISHABLE_KEY / _ANON_KEY | none | lib/supabase.ts | Mobile auth | yes (not ANON) |
 

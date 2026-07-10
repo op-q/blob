@@ -5,14 +5,16 @@ import type { Session } from "@supabase/supabase-js";
 import { AnimatePresence, motion } from "framer-motion";
 
 import { AuthPanel } from "./auth-panel";
-import { BlobFace } from "./blob-face";
-import { ConnectPanel } from "./connect-panel";
-import { DeleteAccountControl } from "./delete-account-control";
-import { DownloadPanel } from "./download-panel";
+import { DeleteAccountForm, DeleteAccountTrigger } from "./delete-account-control";
+import { DownloadSection } from "./download-section";
 import { LogoMark } from "./logo-mark";
+import { MascotHero } from "./mascot-hero";
 import { ProfileCard } from "./profile-card";
-import { PricingCard } from "./pricing-card";
-import { PublicReference } from "./public-reference";
+import { PurchaseModal } from "./purchase-modal";
+import { Modal } from "./ui/modal";
+import { openBillingPortal, subscribeWithSetupIntent } from "../lib/billing";
+import { PRICE_LABEL, TRIAL_DURATION_DAYS } from "../config/billing";
+import { deriveSubscriptionState, nextTrialTickMs, trialRemainingMs } from "../lib/subscription";
 import {
   createEmptyCodeDigits,
   deleteAccountWithCode,
@@ -28,26 +30,17 @@ import {
 } from "../lib/auth";
 
 type AuthStep = "email" | "code";
-type AccountUtilityPanel = "download" | "policies";
 type DeleteAccountStep = "idle" | "code";
 type ConnectorConnection = {
   id: string;
 };
 
 const MESSAGE_TIMEOUT_MS = 5000;
-const billingPortalUrl = process.env.NEXT_PUBLIC_STRIPE_BILLING_PORTAL_URL?.trim() ?? "";
 const initialConnectorConnections: ConnectorConnection[] = [];
 
-function readConnectParam(): string | null {
-  if (typeof window === "undefined") return null;
-  return new URLSearchParams(window.location.search).get("connect");
-}
-
 export function BlobWebApp() {
-  const [connectTarget, setConnectTarget] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authStep, setAuthStep] = useState<AuthStep>("email");
-  const [openUtilityPanel, setOpenUtilityPanel] = useState<AccountUtilityPanel | null>(null);
   const [codeDigits, setCodeDigits] = useState(createEmptyCodeDigits);
   const [codeCooldown, setCodeCooldown] = useState(0);
   const [deleteAccountCode, setDeleteAccountCode] = useState("");
@@ -64,6 +57,12 @@ export function BlobWebApp() {
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isAuthReady, setIsAuthReady] = useState(!hasSupabaseConfig);
   const [session, setSession] = useState<Session | null>(null);
+  const [isPurchaseOpen, setIsPurchaseOpen] = useState(false);
+  const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
+  const [billingError, setBillingError] = useState<string | null>(null);
+  const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
+  const [trialEndsAt, setTrialEndsAt] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const code = useMemo(() => codeDigits.join(""), [codeDigits]);
   const isSignedIn = Boolean(session);
@@ -71,6 +70,10 @@ export function BlobWebApp() {
   const sessionEmail = session?.user.email ?? null;
   const userId = session?.user.id ?? null;
   const accessToken = session?.access_token ?? null;
+  const subscription = useMemo(
+    () => deriveSubscriptionState(subscriptionStatus, trialEndsAt, now),
+    [subscriptionStatus, trialEndsAt, now]
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -106,10 +109,6 @@ export function BlobWebApp() {
   }, []);
 
   useEffect(() => {
-    setConnectTarget(readConnectParam());
-  }, []);
-
-  useEffect(() => {
     if (codeCooldown <= 0) {
       return;
     }
@@ -133,6 +132,59 @@ export function BlobWebApp() {
     return () => window.clearInterval(timer);
   }, [deleteAccountCooldown]);
 
+  // Drive the free-trial countdown. Re-tick at a self-adjusting cadence: every
+  // 30s while hours remain, every second in the final hour.
+  useEffect(() => {
+    if (!isSignedIn) {
+      return;
+    }
+
+    let timer = 0;
+
+    const schedule = () => {
+      const remaining = trialRemainingMs(trialEndsAt, Date.now());
+      timer = window.setTimeout(() => {
+        setNow(Date.now());
+        schedule();
+      }, nextTrialTickMs(remaining));
+    };
+
+    schedule();
+
+    return () => window.clearTimeout(timer);
+  }, [isSignedIn, trialEndsAt]);
+
+  useEffect(() => {
+    if (!userId) {
+      setSubscriptionStatus(null);
+      setTrialEndsAt(null);
+      return;
+    }
+
+    let cancelled = false;
+    const client = getSupabaseClient();
+
+    if (!client) {
+      setSubscriptionStatus(null);
+      setTrialEndsAt(null);
+      return;
+    }
+
+    Promise.all([
+      client.from("profiles").select("subscription_status").eq("id", userId).maybeSingle(),
+      client.from("account_access").select("trial_ends_at").eq("user_id", userId).maybeSingle()
+    ]).then(([profileResult, accessResult]) => {
+      if (!cancelled) {
+        setSubscriptionStatus(profileResult.data?.subscription_status ?? null);
+        setTrialEndsAt(accessResult.data?.trial_ends_at ?? null);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
   useEffect(() => {
     if (!authError) {
       return;
@@ -142,6 +194,16 @@ export function BlobWebApp() {
 
     return () => window.clearTimeout(timer);
   }, [authError]);
+
+  useEffect(() => {
+    if (!billingError) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => setBillingError(null), MESSAGE_TIMEOUT_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [billingError]);
 
   useEffect(() => {
     if (!loginPrompt) {
@@ -238,28 +300,59 @@ export function BlobWebApp() {
     void startEmailCode();
   }, [codeCooldown, isSubmitting, startEmailCode]);
 
-  const promptLoginForBilling = useCallback(() => {
-    setAuthError(null);
-    setAuthStep("email");
-    setLoginPrompt("log in to activate Blob");
-  }, []);
-
   const disconnectAllConnectors = useCallback(() => {
     setConnectorConnections([]);
   }, []);
 
-  const handleUtilityPanelOpenChange = useCallback(
-    (panel: AccountUtilityPanel, isOpen: boolean) => {
-      setOpenUtilityPanel((current) => {
-        if (isOpen) {
-          return panel;
-        }
+  // No memory-wipe endpoint exists yet; this stub mirrors disconnectAllConnectors
+  // until the server exposes one.
+  const revokeMemory = useCallback(() => {}, []);
 
-        return current === panel ? null : current;
-      });
+  const openPurchase = useCallback(() => {
+    setPurchaseNotice(null);
+    setIsPurchaseOpen(true);
+  }, []);
+
+  const closePurchase = useCallback(() => {
+    setIsPurchaseOpen(false);
+    setPurchaseNotice(null);
+  }, []);
+
+  const confirmSubscribe = useCallback(
+    async (setupIntentId: string) => {
+      if (!accessToken) {
+        setPurchaseNotice("Sign in again before subscribing.");
+        return;
+      }
+
+      setPurchaseNotice("Confirming subscription…");
+
+      try {
+        const status = await subscribeWithSetupIntent(accessToken, setupIntentId);
+        setSubscriptionStatus(status);
+        setIsPurchaseOpen(false);
+        setPurchaseNotice(null);
+      } catch (error) {
+        setPurchaseNotice(
+          error instanceof Error ? error.message : "Could not confirm the subscription."
+        );
+      }
     },
-    []
+    [accessToken]
   );
+
+  const manageBilling = useCallback(async () => {
+    if (!accessToken) {
+      setBillingError("Sign in again before managing billing.");
+      return;
+    }
+
+    const errorMessage = await openBillingPortal(accessToken);
+
+    if (errorMessage) {
+      setBillingError(errorMessage);
+    }
+  }, [accessToken]);
 
   const cancelDeleteAccount = useCallback(() => {
     setDeleteAccountStep("idle");
@@ -358,13 +451,6 @@ export function BlobWebApp() {
     }
   }, [accessToken, deleteAccountCode, sessionEmail, userId]);
 
-  const clearConnectTarget = useCallback(() => {
-    setConnectTarget(null);
-    const url = new URL(window.location.href);
-    url.searchParams.delete("connect");
-    window.history.replaceState(null, "", url.toString());
-  }, []);
-
   const handleSignOut = useCallback(async () => {
     setAuthError(null);
     setLoginPrompt(null);
@@ -383,7 +469,11 @@ export function BlobWebApp() {
       <LogoMark />
 
       <section className="face-section" aria-label="Blob">
-        <BlobFace />
+        <MascotHero />
+        <div className="hero-pricing">
+          <span className="hero-pricing__kicker">{TRIAL_DURATION_DAYS} days free</span>
+          <span className="hero-pricing__price">then {PRICE_LABEL}/mo</span>
+        </div>
       </section>
 
       <section className="content-section" aria-busy={!isAuthReady} aria-label="Account">
@@ -391,22 +481,7 @@ export function BlobWebApp() {
           {isAuthReady ? (
             <>
               <AnimatePresence initial={false} mode="wait">
-                {connectTarget && isSignedIn ? (
-                  <motion.div
-                    animate={{ opacity: 1, y: 0 }}
-                    className="account-state"
-                    exit={{ opacity: 0, y: -8 }}
-                    initial={{ opacity: 0, y: 10 }}
-                    key={`connect-${connectTarget}`}
-                    transition={{ duration: 0.24, ease: "easeOut" }}
-                  >
-                    <ConnectPanel
-                      accessToken={accessToken}
-                      connector={connectTarget}
-                      onDone={clearConnectTarget}
-                    />
-                  </motion.div>
-                ) : isSignedIn && userId ? (
+                {isSignedIn && userId ? (
                   <motion.div
                     animate={{ opacity: 1, y: 0 }}
                     className="account-state"
@@ -417,25 +492,22 @@ export function BlobWebApp() {
                   >
                     <ProfileCard
                       connectorCount={connectedConnectorCount}
+                      deleteAccountError={deleteAccountStep === "idle" ? deleteAccountError : null}
+                      deleteAccountNotice={deleteAccountStep === "idle" ? deleteAccountNotice : null}
                       email={sessionEmail}
-                      error={authError}
+                      error={authError ?? billingError}
+                      priceLabel={PRICE_LABEL}
+                      subscription={subscription}
                       onDisconnectAllConnectors={disconnectAllConnectors}
+                      onManageBilling={manageBilling}
+                      onRevokeMemory={revokeMemory}
                       onSignOut={handleSignOut}
+                      onSubscribe={openPurchase}
                       userId={userId}
                       footerAction={
-                        <DeleteAccountControl
-                          code={deleteAccountCode}
-                          cooldownSeconds={deleteAccountCooldown}
-                          email={sessionEmail}
-                          error={deleteAccountError}
-                          isCodeSent={deleteAccountStep === "code"}
+                        <DeleteAccountTrigger
                           isSubmitting={isDeletingAccount}
-                          notice={deleteAccountNotice}
-                          onCancel={cancelDeleteAccount}
-                          onChangeCode={(value) => setDeleteAccountCode(value.slice(0, 6))}
                           onRequestCode={requestDeleteAccountCode}
-                          onResend={resendDeleteAccountCode}
-                          onSubmit={submitDeleteAccount}
                         />
                       }
                     />
@@ -457,7 +529,7 @@ export function BlobWebApp() {
                       error={authError}
                       hasSupabaseConfig={hasSupabaseConfig}
                       isSubmitting={isSubmitting}
-                      prompt={connectTarget ? "sign in to connect" : loginPrompt}
+                      prompt={loginPrompt}
                       onBack={() => {
                         setAuthError(null);
                         setLoginPrompt(null);
@@ -475,24 +547,47 @@ export function BlobWebApp() {
                 )}
               </AnimatePresence>
 
-              <PricingCard
-                billingPortalUrl={billingPortalUrl}
-                isSignedIn={isSignedIn}
-                onRequireLogin={promptLoginForBilling}
+              <PurchaseModal
+                accessToken={accessToken}
+                isOpen={isPurchaseOpen}
+                notice={purchaseNotice}
+                priceLabel={PRICE_LABEL}
+                onClose={closePurchase}
+                onSubscribe={confirmSubscribe}
               />
-              <DownloadPanel
-                isOpen={openUtilityPanel === "download"}
-                onOpenChange={(isOpen) => handleUtilityPanelOpenChange("download", isOpen)}
-              />
-              <PublicReference
-                isOpen={openUtilityPanel === "policies"}
-                onOpenChange={(isOpen) => handleUtilityPanelOpenChange("policies", isOpen)}
-              />
+
+              <Modal
+                isOpen={deleteAccountStep === "code"}
+                onClose={cancelDeleteAccount}
+                subtitle="This can't be undone."
+                title="Delete account"
+              >
+                <DeleteAccountForm
+                  code={deleteAccountCode}
+                  cooldownSeconds={deleteAccountCooldown}
+                  email={sessionEmail}
+                  error={deleteAccountError}
+                  isSubmitting={isDeletingAccount}
+                  notice={deleteAccountNotice}
+                  onCancel={cancelDeleteAccount}
+                  onChangeCode={(value) => setDeleteAccountCode(value.slice(0, 6))}
+                  onResend={resendDeleteAccountCode}
+                  onSubmit={submitDeleteAccount}
+                />
+              </Modal>
             </>
           ) : (
             <div className="account-hydration-shell" aria-hidden="true" />
           )}
         </div>
+      </section>
+
+      <section className="below-section" aria-label="Get Blob">
+        {isAuthReady ? (
+          <div className="below-stack">
+            <DownloadSection />
+          </div>
+        ) : null}
       </section>
     </main>
   );

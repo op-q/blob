@@ -32,7 +32,7 @@ component backed by the same canonical web content.
   click-to-upload avatar, account email, and one connector status row.
 - The connector status row owns the web `disconnect all` action. Individual
   connect/disconnect flows belong in the Blob apps through conversation.
-- One pricing box at EUR 20/month
+- One pricing box (price set in `apps/web/src/config/billing.ts`)
 - The pricing card owns subscription management:
   - signed out: the card shows `inactive` and prompts login
   - signed in: the card shows `active` and opens Stripe billing when configured
@@ -58,7 +58,8 @@ pnpm --dir apps/web install
 ```
 
 `pnpm-workspace.yaml` is intentionally scoped to this app. It keeps pnpm v11
-settings here and explicitly allows Next's `sharp` install script.
+settings here and explicitly allows the `sharp` (Next image optimization) and
+`unrs-resolver` (Jest's native module resolver) install scripts.
 
 Run the web app:
 
@@ -69,6 +70,23 @@ pnpm --dir apps/web dev
 The dev script uses Webpack because the current Next 16.2/Turbopack dev path can
 hang on local requests in this app. Production builds still use the normal Next
 build path.
+
+Test:
+
+```bash
+pnpm --dir apps/web test
+pnpm --dir apps/web test:watch
+```
+
+Jest via `next/jest` (`apps/web/jest.config.js`), for pure logic (`*.test.ts`
+co-located with the file it tests) — no component/DOM testing set up yet. Pin
+`jest` to an exact version in `package.json` (currently `30.2.0`): 30.4.1 and
+30.4.2 both ship a real upstream bug (`jest-runtime` calls
+`this._moduleMocker.clearMocksOnScope`, which the paired `jest-mock` release
+doesn't implement, so every suite fails at startup) — check before bumping.
+New test files need `/// <reference types="jest" />` at the top; pnpm's
+node_modules layout does not make tsc pick up `@types/jest` globals
+automatically the way a flat `node_modules` would.
 
 Build:
 
@@ -104,6 +122,18 @@ real surface area to justify it.
 
 Typography is Space Grotesk. Web uses the five static `.woff2` files under
 `public/fonts/space-grotesk/` and loads them from `src/app/globals.css`.
+
+## Caching
+
+Account, connector, billing, approval, and private assistant responses should
+default to `no-store`. If a response contains user-owned state, credentials,
+signed URLs, approval state, or connector results, do not let framework caching
+make it stale or visible across users.
+
+Public immutable assets may be cached for a long time only when the URL is
+versioned or content-addressed. Signed URLs should be cached only on the client,
+with a TTL shorter than the server-issued expiry, and the cache key must include
+the user/account/scope that authorized the URL.
 
 ## Profile Images
 
@@ -149,12 +179,15 @@ browser may detect the visitor's OS and place the matching build first.
 
 ## Billing
 
-- EUR 20/month
-- The signed-in pricing card opens `NEXT_PUBLIC_STRIPE_BILLING_PORTAL_URL` when
-  the URL is configured.
-- Production Stripe billing should create a customer-specific Customer Portal
-  session server-side. The public URL is a temporary account-surface entry point
-  until customer IDs and entitlements are wired.
+- Price and trial length live in one place: `apps/web/src/config/billing.ts`.
+- Real Stripe wiring: embedded SetupIntent + PaymentElement checkout, a
+  webhook that keeps `profiles.subscription_status` in sync, and a
+  server-created Customer Portal session for the signed-in user's real Stripe
+  customer (the "manage" link). See `docs/services/stripe.md` for the full
+  flow, required env vars, and security rules.
+- Billing state renders from `profiles.subscription_status`, written
+  server-side only (webhook + `/api/billing/subscribe`) — never from client
+  assumptions or cached account UI.
 
 ## Account
 
@@ -172,6 +205,11 @@ then deletes the Supabase Auth user through the server-only
 This is the auth-account delete path. Before production, define the wider data
 cleanup policy for billing records, connector grants, memory, notes, and any
 audit records that must be retained.
+
+Account deletion and other account-lifecycle flows should be request-driven,
+retryable, and reversible within the stated grace window: mark pending first,
+disable new risky activity, wait for billing/connector obligations to settle,
+then purge through a logged background job.
 
 ## Public Reference
 

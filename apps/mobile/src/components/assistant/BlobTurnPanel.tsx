@@ -8,6 +8,7 @@ import {
 
 import { borders, colors, radius, spacing, typography } from "../../theme/theme";
 import type { BlobLastTurn } from "../../features/assistant/useBlobSession";
+import { BlobBlockFeed } from "./BlobBlocks";
 
 type BlobTurnPanelProps = {
   turn: BlobLastTurn | null;
@@ -16,7 +17,7 @@ type BlobTurnPanelProps = {
 export function BlobTurnPanel({ turn }: BlobTurnPanelProps) {
   const { height } = useWindowDimensions();
 
-  if (!turn || (!turn.userText && !turn.blobText && !turn.content)) {
+  if (!turn || (!turn.userText && !turn.blobText && !turn.content && turn.blocks.length === 0)) {
     return null;
   }
 
@@ -51,6 +52,7 @@ export function BlobTurnPanel({ turn }: BlobTurnPanelProps) {
             </Text>
           </ScrollView>
         ) : null}
+        {turn.blocks.length > 0 ? <BlobBlockFeed blocks={turn.blocks} /> : null}
         {turn.workStatus ? (
           <Text numberOfLines={2} style={styles.workText}>
             {turn.workStatus}

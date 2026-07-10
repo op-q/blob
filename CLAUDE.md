@@ -1,11 +1,21 @@
 # Claude Code Guide
 
-Use `AGENTS.md` as the canonical repo context for this project.
+@AGENTS.md
 
-When continuing work after Codex tokens run out, read
-`docs/saves/blob-version-history.md` after `AGENTS.md`. It contains the current save,
-recent decisions, small goals, and the handoff path for resuming work without
-rehydrating a long chat.
+## Claude Fable
 
-Do not duplicate long-lived instructions here. If agent guidance changes, update
-`AGENTS.md`.
+The imported `AGENTS.md` is the shared engineering contract. Keep this file for
+Claude-specific defaults only.
+
+- Fable is normally assigned focused architecture, ambiguous investigation, or
+  high-risk review work. Do not expand the assignment into implementation unless
+  the user explicitly asks or preserving essential investigation context makes
+  a handoff unsafe or wasteful.
+- For architecture work, inspect only as broadly as needed to make the documented
+  decision. Produce constraints and a concise implementation handoff rather than
+  prescribing every edit.
+- For review work, do not modify files. Report only concrete, repository-backed
+  findings and a clear verdict.
+- When resuming or receiving a handoff, read `docs/saves/current-handoff.md` and
+  the linked active plan instead of asking for conversation history.
+- Explicit human instructions for a task override these defaults.

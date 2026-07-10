@@ -1,79 +1,185 @@
 # Autonomous Agent Workflow
 
-This document defines the dev-first workflow for using Blob to coordinate AI
-coding agents. It is not the whole product direction. It is the first practical
-arena for Blob as a general attention-preserving operator.
+This document is the detailed workflow for Codex Sol, Claude Fable, and future
+coding workers in the Blob repository. `AGENTS.md` remains the canonical shared
+engineering contract. This file explains how to divide work, transfer context,
+and evolve the workflow without expanding the always-loaded instructions.
 
-## Goal
+It also defines the development-worker flow Blob is building toward as an
+attention-preserving operator. The repository workflow is usable now; product
+automation may implement the same rules incrementally.
 
-The user should not need to write a new prompt after every small development
-task.
+## Two-Model Defaults
 
-Blob should hold the project intent, prepare bounded task packets, coordinate
-Codex or Claude, run validation when appropriate, update handoff state, and
-continue until it reaches a real decision, risk, blocker, or budget limit.
+Explicit human instructions for a task always win. Model roles are defaults for
+focus and token cost, not permissions or capability limits.
+
+| Work shape | Default flow |
+| --- | --- |
+| Routine or well-specified | Codex investigates, plans, implements, verifies, and reports. |
+| Architecturally important or materially ambiguous | Fable makes the focused architecture decision; Codex independently inspects, plans, implements, and verifies; Fable reviews only when the residual risk justifies it. |
+| Deeply coupled or unresolved | Fable may retain ownership through investigation or implementation when transferring accumulated context would be unsafe or wasteful; Codex independently reviews, tests, or stress-tests the result. |
+
+Codex does not blindly execute another model's plan. It verifies the decision
+against current code and records any material contradiction or deviation in the
+active plan or implementation report.
+
+## Working Method
+
+Before changing code, the assigned implementer should:
+
+1. Read the applicable instructions and relevant source-of-truth docs.
+2. Inspect the implementation, tests, configuration, and nearby conventions.
+3. Verify important assumptions against the repository.
+4. State expected behavior and acceptance criteria.
+5. Make a concise plan for meaningful multi-file work.
+6. Surface unresolved architectural decisions before starting a large change.
+
+During implementation:
+
+- make the smallest coherent change that satisfies the task
+- do not add unrequested features or unrelated cleanup
+- avoid speculative abstractions and hypothetical future-proofing
+- reuse established repository patterns unless evidence supports a deviation
+- preserve public behavior unless the task explicitly changes it
+- add or update focused tests for behavior changes
+- run the checks that cover the changed boundary
+- fix failures caused by the change
+- inspect the final diff and report exact verification evidence
+
+Codex normally owns this full loop. Passing implementation to another model
+does not transfer responsibility for validating the result.
+
+## When To Use Fable
+
+Consider a focused Fable architecture pass before implementation when a task
+materially affects:
+
+- service, application, or package boundaries
+- persistent data models or migrations
+- authentication, authorization, security, or privacy boundaries
+- concurrency, queues, retries, idempotency, or background execution
+- synchronization between clients, servers, workers, or devices
+- public APIs, compatibility, or data migration
+- substantial cross-package or cross-repository behavior
+- ambiguous product or system decisions with several reasonable solutions
+
+This is a judgment call, not a mandatory checklist. A narrow change can touch a
+sensitive file without needing Fable; a deceptively small change can justify
+Fable when its failure modes are serious.
+
+### Fable Architecture Output
+
+Give Fable a decision or risk objective, not a vague request to inspect the
+entire repository. The result should contain only what Codex and the human need:
+
+- recommended decision
+- verified repository evidence
+- assumptions, constraints, and invariants
+- scope and explicit non-goals
+- affected boundaries
+- important failure modes
+- migration, security, data, concurrency, and compatibility implications where
+  relevant
+- acceptance criteria
+- realistic rejected alternatives
+- unresolved human decisions
+- concise implementation handoff
+
+Fable should not prescribe every file edit unless exact placement protects an
+architectural boundary.
+
+### Fable Token Discipline
+
+Do not use Fable by default for simple CRUD, straightforward UI components,
+already-designed routes, obvious type errors, lint or formatting repair,
+mechanical renames, repetitive test fixes, routine CI repair, or implementation
+with clear requirements and established patterns.
+
+Prefer passing a compact task brief, relevant files, a focused diff, a Codex
+implementation report, known constraints, and unresolved decisions. Do not pass
+full conversations when the plan and save file can carry the needed state.
+
+## Selective Fable Review
+
+Use Fable review when an independent second pass has meaningful expected value,
+especially for:
+
+- architectural correctness or violated invariants
+- security, privacy, authentication, or authorization
+- data loss, schema changes, or migrations
+- concurrency, retries, idempotency, or recovery behavior
+- missed requirements or compatibility problems
+- unnecessary complexity or overbuilding
+- missing high-value tests
+
+Fable reviews do not modify files. Findings must be concrete, actionable, and
+supported by the diff and surrounding repository evidence. Rank each finding as
+Blocker, High, Medium, or Low, include file and line references when possible,
+and omit speculative commentary that would not change the implementation.
+
+End with one verdict:
+
+- Approve
+- Approve with minor changes
+- Request changes
+
+Codex evaluates each finding, applies valid fixes, reruns affected checks, and
+records any rejected finding with a brief repository-backed rationale.
 
 ## Startup Loop
 
 When asked to continue work on this repository, the acting agent should:
 
 1. Read `AGENTS.md`.
-2. Read `docs/saves/blob-version-history.md`.
-3. Read `docs/product/blob-v1-goals.md`.
-4. Read `docs/product/attention-operator.md`.
-5. Read `docs/checklist.md`.
-6. Run `git status --short`.
-7. Preserve all user or other-agent changes.
-8. Pick the most relevant bounded checkpoint unless the user gave a specific
-   task.
-9. Make one coherent slice.
-10. Validate the slice.
-11. Update `docs/checklist.md` and `docs/saves/blob-version-history.md` after
-    meaningful work.
+2. Read `docs/saves/current-handoff.md`.
+3. Read the active plan linked from the handoff, when one exists.
+4. Read `docs/product/blob-v1-goals.md`, `docs/product/attention-operator.md`,
+   and `docs/checklist.md` when choosing autonomous product work.
+5. Run `git status --short` and preserve all user or other-agent changes.
+6. Follow a direct user task first; otherwise choose one bounded checkpoint from
+   the current save and checklist.
+7. Implement one coherent slice and validate it.
+8. Update the active plan, checklist, and save file as required by `AGENTS.md`.
+9. Run the end-of-session gate before finishing:
+   `.venv/bin/python scripts/agent_preflight.py` (see
+   `docs/dev/agent-preflight.md`).
 
-If the user gave a direct task, follow that task first. Use the checklist only
-to choose the next step when the user asks Blob to continue autonomously.
+## Autonomy And Stop Conditions
 
-## Autonomy Levels
-
-Blob should treat autonomy as a mode attached to a task, not as a vague
-personality trait.
+Blob treats autonomy as a mode attached to a task:
 
 - Discuss: explain, compare, or plan only.
-- Draft: write docs, prompts, notes, or proposed code without applying risky
-  external actions.
-- Implement: edit local files, add tests, and run local validation inside the
-  repository.
-- Continue: keep choosing the next bounded local checkpoint until blocked or
-  the budget ends.
-- Delegated routine: scheduled or repeated work. This requires durable task
-  records, run logs, pause/stop controls, and approval policy before production
-  use.
+- Draft: prepare docs, prompts, notes, or proposed code without risky external
+  actions.
+- Implement: edit local files, add tests, and run local validation.
+- Continue: choose the next bounded local checkpoint until blocked or the
+  assigned budget ends.
+- Delegated routine: scheduled or repeated work with durable task records, run
+  logs, pause/stop controls, and approval policy.
 
-Early agents may simulate these modes through prompts and handoff notes. Blob's
-server should eventually store them as durable task/routine state.
+Stop and ask the human when the next step changes product direction, requires a
+material unresolved choice, needs credentials or expanded permissions, affects
+hosted infrastructure, would be destructive, conflicts with user changes in a
+file that must be edited, or reaches an owner-gated path without a grant.
 
-## Stop Conditions
+Do not stop merely because another model could help. Escalate only when the
+decision or risk objective is concrete.
 
-The agent should stop and ask the user when:
+## Task Packets And Durable Handoffs
 
-- the next step changes product direction
-- there are multiple reasonable paths with meaningful tradeoffs
-- the work requires credentials, scopes, paid resources, or external account
-  access
-- a command would be destructive or affect hosted infrastructure
-- tests fail for reasons outside the current slice
-- the repo has conflicting user changes in files that must be edited
-- the task budget is exhausted
+Blob already has two useful coordination layers:
 
-The question should be concrete and small. Avoid asking "what next?" when the
-checklist or save file already gives the next safe move.
+- A task capsule and `/task packet [codex|claude]` are enough for small, bounded
+  work.
+- A full file under `docs/plans/` is the durable record for multi-phase, risky,
+  cross-cutting, owner-gated, or cross-model work likely to outlive a session.
 
-## Task Packet
+Do not create a plan for every small task. Do not create a separate AI task or
+RFC hierarchy. The optional cross-model sections defined in
+`docs/plans/README.md` belong inside the existing active plan.
 
-Blob should hand coding agents a compact task packet instead of a loose prompt.
-The same task capsule can produce a generic packet or a target-specific packet
-for Codex or Claude.
+Current packet commands:
 
 ```text
 /task packet
@@ -83,15 +189,17 @@ for Codex or Claude.
 /task handoff claude
 ```
 
+Base packet shape:
+
 ```text
 Objective:
 <one concrete outcome>
 
 Why:
-<how this serves Blob's current product direction>
+<how this serves the current product or repository goal>
 
 Scope:
-<files, modules, or docs likely involved>
+<relevant files, modules, docs, or diff>
 
 Constraints:
 <architecture, safety, style, and product rules that matter>
@@ -102,134 +210,159 @@ Allowed actions:
 Approval required:
 <push, deploy, external service, destructive command, credentials>
 
-Validation:
-<commands or checks expected before handoff>
+Acceptance and validation:
+<observable behavior and checks expected before handoff>
+
+Unresolved decisions:
+<the exact decision requested from Fable or the human, if any>
 
 Handoff:
-<what to update in checklist/save and what to report>
+<which plan/checklist/save sections and reports must be updated>
 ```
 
-## Project To Coding-Agent Flow
+For significant cross-model work, the plan should preserve the task brief,
+Fable architecture decision, Codex implementation plan and report, deviations,
+verification evidence, and final review findings/verdict. Reports should name
+what changed, what passed, what was not tested, and what remains owner-gated.
 
-The MVP target is one conversation that can drive a real code change from a
-Blob project:
+## Project-To-Coding-Agent Product Flow
 
-1. Blob enters or confirms the current project.
-2. Blob records the objective, scope, constraints, and validation target.
-3. Blob produces or dispatches a Codex task packet.
-4. Codex returns a result with either a real diff/proposed files, validation
-   output, or a blocker.
-5. Blob stores the result in task/activity state.
-6. Blob routes "open a PR" through GitHub only when a real diff is available
-   and approval is satisfied.
-7. Blob can produce a Claude review/handoff packet for the same project state.
+The Blob product should reuse this repository workflow rather than inventing a
+second one:
 
-Codex web/cloud is a valid no-local-computer path when the user has connected
-GitHub in Codex and configured the repository environment. In that mode Codex
-works in a hosted container, checks out the repository, edits files, runs
-checks, shows a diff, and can open a pull request through its GitHub
-integration. Blob still needs to track this as project work and must not claim
-success without a real Codex/GitHub result.
+1. Blob enters or confirms the current project and task capsule.
+2. Blob records the objective, scope, constraints, acceptance criteria, and
+   validation target.
+3. Routine implementation produces or dispatches a Codex packet.
+4. Architectural escalation produces a focused Fable packet first, then a
+   Codex implementation packet containing the decision rather than the chat.
+5. The worker returns a real diff/result, verification report, or blocker.
+6. Blob stores the result in task/activity state and updates durable handoff
+   state.
+7. GitHub actions occur only when a real diff exists and approval is satisfied.
+8. Fable review is dispatched only when the task's risk justifies it.
 
-Current repair checkpoints from the 2026-07-06 terminal chat shakeout:
+Codex cloud is a valid no-local-computer path when the user connected it and
+configured repository access. Blob must never claim implementation, review,
+validation, or GitHub success without a real connector result.
 
-- Route natural project mutations such as "create a project called X",
-  "enter it", and "enter X" through server-owned project logic.
-- Route "use Codex for this task" from current project state to Codex packet
-  creation or real dispatch.
-- Route Codex status/key-health questions deterministically.
-- Stop leaking internal connector ids such as `codex_cloud` in user-facing
-  speech.
-- Accept a real Codex diff/result into Blob state before GitHub PR creation.
-- Route "ask Claude to review" to a Claude task packet or an honest manual
-  handoff.
-- Route natural current-task and connector-inventory questions to server state.
+## Reusable Prompts
 
-## Start Prompt For Codex Or Claude
+Use these as focused task bodies after the packet. Do not repeat the whole
+repository guide in each prompt.
 
-Use this when starting a fresh coding-agent session for Blob:
+### Fable Architecture
 
 ```text
-You are working in /home/user/code/blob.
+Act as the architecture owner for this task.
 
-Read AGENTS.md first. Then read:
-- docs/saves/blob-version-history.md
-- docs/product/blob-v1-goals.md
-- docs/product/attention-operator.md
-- docs/checklist.md
+Read AGENTS.md, the task brief, and only the repository context needed to
+resolve the documented decisions. Do not implement code unless explicitly
+assigned implementation.
 
-Run git status --short before changing files. Preserve user and other-agent
-changes.
+Produce a decisive recommendation grounded in repository evidence. Identify
+assumptions, invariants, boundaries, non-goals, failure modes, relevant
+migration/security/data/concurrency/compatibility implications, acceptance
+criteria, and realistic rejected alternatives. End with a concise
+implementation handoff and any unresolved human decision.
 
-Work as a bounded autonomous implementer. If I gave a specific task, do that
-task. If I asked you to continue Blob work, pick the highest-value unchecked
-checkpoint that fits the current focus and make one coherent slice.
-
-Keep Blob server-first. Do not turn it into a generic model wrapper. Do not use
-external services unless the user has connected or approved them. Add tests for
-behavior changes. Update docs/checklist.md and docs/saves/blob-version-history.md
-after meaningful work.
-
-Stop only for real blockers, risky choices, credentials, destructive commands,
-or product-direction decisions.
+Optimize for the smallest coherent design that fits the existing system.
 ```
 
-## Worker Prompt Template
-
-Use this when Blob is delegating one bounded slice:
+### Codex Implementation
 
 ```text
-Objective:
+Implement the approved task.
 
-Why:
+Read AGENTS.md, the task brief, and the active plan. Inspect the relevant code,
+tests, configuration, and nearby conventions, then translate the architectural
+guidance into a concrete implementation plan.
 
-Scope:
+Implement, test, and verify the smallest coherent change. Do not blindly follow
+assumptions contradicted by the repository; record material deviations and why
+they were necessary. Avoid unrelated cleanup.
 
-Constraints:
-
-Allowed actions:
-
-Approval required:
-
-Validation:
-
-Handoff:
+Finish with the changed behavior, files, exact checks and results, untested or
+owner-gated items, and final diff assessment.
 ```
 
-## Review Prompt Template
-
-Use this when asking another agent to inspect finished work:
+### Fable Review
 
 ```text
-Review the current changes in /home/user/code/blob.
+Review the completed implementation against the task brief, architecture
+decision, Codex implementation report, complete diff, and relevant surrounding
+code. Do not modify files.
 
-Read AGENTS.md and the relevant docs for the touched area. Take a code-review
-stance: find bugs, regressions, policy violations, missing tests, and unclear
-handoff state. Do not rewrite the implementation unless asked.
+Report only concrete, actionable findings involving correctness, architecture,
+security, migration/data safety, concurrency/retries/idempotency,
+compatibility, missed requirements, unnecessary complexity, or missing
+high-value tests. Support findings with repository evidence and file/line
+references. Rank them Blocker, High, Medium, or Low.
 
-Report findings first with file and line references. If there are no findings,
-say so and name any remaining validation gap.
+End with Approve, Approve with minor changes, or Request changes, and name any
+remaining validation gap.
 ```
 
-## First Linux Prototype Slice
+## Changing This Workflow
 
-The first runnable local prototype should not try to automate every agent
-surface at once.
+Neither model may silently expand its own role. Recommendations from Codex,
+Fable, skills, or external guidance are proposals; explicit human decisions are
+authoritative.
 
-Build toward this sequence:
+Minor clarifications may be edited directly when they do not change ownership,
+safety, approval policy, or expected token spend. Material changes use a
+`Workflow Change Proposal` section in an existing or dedicated `docs/plans/`
+file and require explicit owner review before changing `AGENTS.md`, model
+responsibilities, or autonomy policy.
 
-1. A durable task capsule model for one active objective.
-2. A terminal command that shows current objective, status, next action,
-   blocker, and recent run log.
-3. A command that drafts a task packet for Codex or Claude from the current
-   objective and repo docs.
-4. A local run-log entry after validation.
-5. A pause/stop state that the user can trigger at any time.
+Record the equivalent of:
 
-This gives Blob the first useful operator loop without needing hidden
-background execution, paid APIs, or brittle desktop automation.
+- proposed change and current rule
+- recommendation source and reason for reconsideration
+- repository evidence and observed examples
+- benefits, risks, and tradeoffs
+- proposed exact wording and affected files
+- trial plan and success criteria
+- disagreement between models, stated plainly rather than blended away
+- decision, owner rationale, and review date when useful
 
-Current terminal command shape:
+Accepted changes must be propagated to every relevant instruction, workflow,
+skill, prompt, or enforcement point in the same change. Rejected material
+proposals should keep a brief rationale in the plan when it would prevent the
+same debate from recurring. Promote durable architecture decisions into
+`docs/architecture/`; archive or mark the coordination plan done/abandoned so
+temporary material does not become a second source of truth.
+
+Revisit model responsibilities when observed outcomes, model capability,
+subscription availability, or token cost changes. Periodically remove obsolete,
+duplicated, unenforceable, or ineffective guidance.
+
+## Reviewing The Rules
+
+A future workflow audit should:
+
+1. Read every applicable `AGENTS.md`, `CLAUDE.md`, `.claude/` rule/skill, and
+   `.codex/` skill.
+2. Check contradictions, duplication, length, and unclear ownership.
+3. Verify paths, commands, branch rules, and validation expectations against the
+   current repository.
+4. Compare the documented process with actual plans, diffs, checks, and handoff
+   history.
+5. Identify rules that cannot be enforced or verified and either add a narrow
+   enforcement point or stop presenting them as guarantees.
+6. Reassess whether model-specific responsibilities still earn their token and
+   coordination cost.
+7. Prefer targeted edits over broad rewrites and preserve Blob-specific rules.
+8. Remove obsolete or redundant guidance rather than layering exceptions.
+9. Confirm shared rules have one practical source of truth and model-specific
+   files contain only real differences.
+10. Report what changed, why, what evidence supports it, and what remains a
+    human decision.
+
+Optimize for clarity, brevity, enforceability, repository relevance, low context
+overhead, clear ownership, and minimal duplication.
+
+## Current Task Commands
 
 ```text
 /task

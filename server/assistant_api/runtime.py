@@ -2,17 +2,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+import json
 import os
 import re
 import sys
 
 from server.autopilot import (
+    AutopilotExecutor,
     AutopilotLoopState,
+    CycleResult,
     DEFAULT_LOOP_NEXT_ACTION,
     DEFAULT_LOOP_SCOPE,
+    is_affirmative,
+    is_autopilot_grant_request,
+    is_autopilot_grants_list_phrase,
+    is_autopilot_revoke_request,
     is_autopilot_start_phrase,
     is_autopilot_stop_phrase,
     is_autopilot_summary_phrase,
+    is_negative,
     read_repo_backlog,
     requested_permission_for_autopilot,
     select_autopilot_candidate,
@@ -73,6 +81,7 @@ from server.connectors.services import (
     ServiceRegistry,
     ServiceRequest,
     ServiceResult,
+    ServiceResultStatus,
 )
 
 from .components import (
@@ -92,6 +101,7 @@ from .memory import (
 from .personality import (
     PERSONALITY_PROMPT,
     RESPONSE_STYLE_PROMPT,
+    TOOL_CALL_PROMPT,
     WORK_MODEL_PROMPT,
     compact_conversation_speech,
 )
@@ -102,6 +112,7 @@ from .reflexes import (
     respond_to_conversation_reflex,
 )
 from .session import AssistantResponse, FaceState, TerminalMessage
+from .tool_calls import ToolCall, parse_tool_call, tool_call_proposal_count
 
 MAX_REASONING_HISTORY_MESSAGES = 8
 EMPTY_REASONING_MARKERS = (
@@ -143,6 +154,11 @@ class AssistantRuntime:
     autopilot_permission_repository: AutopilotPermissionRepository | None = None
     autopilot_permission_user_id: str | None = None
     autopilot_repo_root: str = "."
+    # When attached, the autopilot loop actually delegates → validates → commits
+    # a chosen task through the guarded executor. When None, the loop stays in
+    # packet-only mode (chooses a task and writes the handoff packet, but never
+    # executes) — the safe default until a delegate is configured.
+    autopilot_executor: AutopilotExecutor | None = None
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -151,6 +167,7 @@ class AssistantRuntime:
     reply_cache: dict[str, list[CachedReply]] = field(default_factory=dict)
     seen_speech_counts: dict[str, int] = field(default_factory=dict)
     pending_approvals: dict[str, ServiceRequest] = field(default_factory=dict)
+    pending_tool_approval_ids: set[str] = field(default_factory=set)
     activity_events: list[ServiceActivityEvent] = field(default_factory=list)
     current_project_id: str | None = None
     idle_nudge_count: int = 0
@@ -218,13 +235,6 @@ class AssistantRuntime:
         if name_response is not None:
             return self.finalize_response(text, command, name_response)
 
-        # Weather is a real global connector, so route weather requests straight
-        # to it (and capture a follow-up location) before the old "routine draft"
-        # reflex can intercept them with a canned over-explanation.
-        weather_response = self.respond_to_weather_intent(text, command)
-        if weather_response is not None:
-            return self.finalize_response(text, command, weather_response)
-
         autopilot_response = self.respond_to_autopilot_conversation(text, command)
         if autopilot_response is not None:
             return self.finalize_response(
@@ -283,7 +293,7 @@ class AssistantRuntime:
         # If we asked the user for a Codex task last turn, capture this message
         # as that task before the connect/status intents below can claim it
         # (coding tasks often contain words like "connect"). Note the earlier
-        # intercepts above — commands, name flow, weather, reflexes — still run
+        # intercepts above — commands, name flow, reflexes — still run
         # first by design.
         codex_capture = self.capture_codex_prompt(text, command)
         if codex_capture is not None:
@@ -328,18 +338,20 @@ class AssistantRuntime:
                 ConversationMessage(
                     role=MessageRole.SYSTEM,
                     content="\n\n".join(
-                            [
-                                PERSONALITY_PROMPT,
-                                "Server intent analysis:",
-                                *intent.context_lines(),
-                                *self.user_profile_context_lines(),
-                                *memory_context_lines(memory_lines),
-                                *self.identity_context_lines(),
-                                *time_context_lines(),
-                                *task_context_lines(self.current_task()),
-                                *self.current_project_context_lines(),
-                                "The server owns connector execution and approval policy.",
-                                *self.connector_grounding_lines(),
+                        [
+                            PERSONALITY_PROMPT,
+                            "Server intent analysis:",
+                            *intent.context_lines(),
+                            *self.user_profile_context_lines(),
+                            *memory_context_lines(memory_lines),
+                            *self.identity_context_lines(),
+                            *time_context_lines(),
+                            *task_context_lines(self.current_task()),
+                            *self.current_project_context_lines(),
+                            "The server owns connector execution and approval policy.",
+                            *self.connector_grounding_lines(),
+                            *self.callable_tool_grounding_lines(),
+                            TOOL_CALL_PROMPT,
                             RESPONSE_STYLE_PROMPT,
                             WORK_MODEL_PROMPT,
                         ]
@@ -355,10 +367,31 @@ class AssistantRuntime:
             explicit_work_capture=intent.explicit_work_capture,
         )
         model_response = self.generate_with_offline_fallback(request)
+        model_speech, tool_call = parse_tool_call(model_response.speech)
+        if tool_call_proposal_count(model_response.speech) > 1:
+            return self.finalize_response(
+                text,
+                command,
+                AssistantResponse(
+                    face_state=FaceState.CONCERNED,
+                    caption="One tool at a time",
+                    speech=(
+                        "One thing at a time. I refused both tool calls, so nothing ran."
+                    ),
+                ),
+                source=f"model-tool-refused:{self.reasoning_provider.name}",
+            )
+        if tool_call is not None:
+            return self.finalize_response(
+                text,
+                command,
+                self.respond_to_tool_call(tool_call),
+                source=f"model-tool:{self.reasoning_provider.name}",
+            )
         speech = guard_product_boundary_speech(
             guard_generic_dead_end_speech(
                 guard_unsupported_tool_claim(
-                    compact_conversation_speech(model_response.speech)
+                    compact_conversation_speech(model_speech)
                 ),
                 user_text=text,
                 history=self.history,
@@ -1977,6 +2010,29 @@ class AssistantRuntime:
             del self.activity_events[:-50]
         return execution
 
+    def respond_to_tool_call(self, tool_call: ToolCall) -> AssistantResponse:
+        """Validate and execute one fresh model proposal through the server spine."""
+        request = ServiceRequest(
+            service_name=tool_call.connector,
+            action_name=tool_call.action,
+            parameters=dict(tool_call.parameters),
+        )
+        execution = self.execute_connector(request)
+        if execution.approval_request is not None:
+            self.pending_approvals[execution.approval_request.id] = request
+            self.pending_tool_approval_ids.add(execution.approval_request.id)
+        if execution.result is None:
+            return response_for_tool_execution(
+                execution,
+                request,
+            )
+
+        return response_for_tool_result(
+            request,
+            execution.result,
+            caption=connector_label(tool_call.connector),
+        )
+
     def persist_connector_admission(
         self,
         candidate: ConnectorAdmissionRequest,
@@ -2052,6 +2108,7 @@ class AssistantRuntime:
 
         request = self.pending_approvals.pop(approval_id, None)
         if request is None:
+            self.pending_tool_approval_ids.discard(approval_id)
             return AssistantResponse(
                 face_state=FaceState.CONFUSED,
                 caption="Approval missing",
@@ -2064,6 +2121,16 @@ class AssistantRuntime:
             parameters=request.parameters,
             approved=True,
         )
+        if approval_id in self.pending_tool_approval_ids:
+            self.pending_tool_approval_ids.discard(approval_id)
+            execution = self.execute_connector(approved_request)
+            if execution.result is None:
+                return response_for_connector_execution(execution, caption="Approval")
+            return response_for_tool_result(
+                approved_request,
+                execution.result,
+                caption=connector_label(approved_request.service_name),
+            )
         if request.service_name == "calendar":
             return self.respond_with_calendar(approved_request)
         if request.service_name == "codex_cloud":
@@ -2234,6 +2301,43 @@ class AssistantRuntime:
             "for non-coding tasks like weather, email, or search; use the matching "
             "connector instead (e.g. weather for weather)."
         )
+        return lines
+
+    def callable_tool_grounding_lines(self) -> list[str]:
+        """Describe only actions the current user can ask the model to propose."""
+        statuses = {
+            str(status["name"]): str(status["status"])
+            for status in self.connector_statuses()
+        }
+        lines = [
+            "Callable tools (ONLY these connected or internal actions may be proposed):"
+        ]
+        for connector in self.service_registry.all():
+            if statuses.get(connector.name) not in {"connected", "internal"}:
+                continue
+            for action in connector.actions:
+                if action.policy_status != "allowed":
+                    continue
+                parameter_text = ", ".join(
+                    (
+                        f"{parameter.name}:{parameter.type} "
+                        f"{'required' if parameter.required else 'optional'}"
+                    )
+                    for parameter in action.parameters
+                ) or "no parameters"
+                approval_mode = action.approval_mode or (
+                    "per_call" if action.requires_approval else "none"
+                )
+                risk_level = action.risk_level or (
+                    "write" if action.requires_approval else "read"
+                )
+                lines.append(
+                    f"- {connector.name}.{action.name}({parameter_text}) — "
+                    f"approval={approval_mode}; risk={risk_level}; "
+                    f"{action.description}"
+                )
+        if len(lines) == 1:
+            return []
         return lines
 
     def guard_casual_connector_name_drop(self, speech: str, command: str) -> str:
@@ -2698,69 +2802,6 @@ class AssistantRuntime:
             content=format_task_packet(task, entries, agent="claude"),
         )
 
-    def respond_to_weather_intent(
-        self, text: str, command: str
-    ) -> AssistantResponse | None:
-        """Fetch real weather through the global weather connector.
-
-        Weather is a keyless public capability, so this is a one-shot 'doer' loop:
-        a request with a location fetches immediately; without one, Blob asks for a
-        place and captures the next message as the location.
-        """
-        state = self.reflex_state
-
-        if state.awaiting_weather_location:
-            location = text.strip()
-            if not location or _is_codex_cancel(command):
-                state.awaiting_weather_location = False
-                return AssistantResponse(
-                    face_state=FaceState.IDLE,
-                    caption="Weather",
-                    speech="No worries, dropped the weather check.",
-                )
-            state.awaiting_weather_location = False
-            return self._fetch_weather(location)
-
-        if not _is_weather_intent(command):
-            return None
-
-        location = _extract_weather_location(text, command)
-        if location:
-            return self._fetch_weather(location)
-
-        state.awaiting_weather_location = True
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Weather",
-            speech="Sure — which place?",
-        )
-
-    def _fetch_weather(self, location: str) -> AssistantResponse:
-        execution = self.execute_connector(
-            ServiceRequest(
-                service_name="weather",
-                action_name="current",
-                parameters={"location": location},
-            )
-        )
-        if execution.result is None:
-            return response_for_connector_execution(execution, caption="Weather")
-
-        result = execution.result
-        if not result.ok:
-            return AssistantResponse(
-                face_state=FaceState.CONCERNED,
-                caption="Weather",
-                speech="Couldn't grab that one.",
-                content=result.summary,
-            )
-        return AssistantResponse(
-            face_state=FaceState.HAPPY,
-            caption="Weather",
-            speech="Here's the sky right now —",
-            content=_format_weather(result),
-        )
-
     def respond_with_connector_catalog(self) -> AssistantResponse:
         if self.connector_repository is None:
             return AssistantResponse(
@@ -2877,7 +2918,13 @@ class AssistantRuntime:
         text: str,
         command: str,
     ) -> AssistantResponse | None:
+        grant_response = self.respond_to_autopilot_grant_conversation(text)
+        if grant_response is not None:
+            return grant_response
+
         if is_autopilot_summary_phrase(text):
+            if self.autopilot_owner_mismatch():
+                return self._autopilot_owner_refusal("read the autopilot log")
             if (
                 self.autopilot_activity_repository is None
                 or self.autopilot_activity_user_id is None
@@ -2926,6 +2973,9 @@ class AssistantRuntime:
         if not is_autopilot_start_phrase(text):
             return None
 
+        if self.autopilot_owner_mismatch():
+            return self._autopilot_owner_refusal("start an autopilot loop")
+
         requested_permission = requested_permission_for_autopilot(text)
         if requested_permission and not self.autopilot_permission_allowed(
             requested_permission
@@ -2957,15 +3007,16 @@ class AssistantRuntime:
         checklist_text, roadmap_text, save_text = read_repo_backlog(
             self.autopilot_repo_root
         )
+        allowed_permissions = {
+            permission
+            for permission in AUTOPILOT_PERMISSION_ACTIONS
+            if self.autopilot_permission_allowed(permission)
+        }
         selection = select_autopilot_candidate(
             checklist_text=checklist_text,
             roadmap_text=roadmap_text,
             save_text=save_text,
-            allowed_permissions={
-                permission
-                for permission in AUTOPILOT_PERMISSION_ACTIONS
-                if self.autopilot_permission_allowed(permission)
-            },
+            allowed_permissions=allowed_permissions,
         )
         if selection.candidate is None:
             skipped = "\n".join(f"- {item}" for item in selection.skipped)
@@ -2980,17 +3031,24 @@ class AssistantRuntime:
             )
 
         candidate = selection.candidate
-        task = self.task_repository.create_current(
-            user_id=self.task_user_id,
-            objective=candidate.task,
-            scope=DEFAULT_LOOP_SCOPE,
-            next_action=DEFAULT_LOOP_NEXT_ACTION,
-            budget="one supervised loop",
-        )
-        self.task_repository.add_run_entry(
+        task = self._create_autopilot_task(candidate)
+        self.autopilot_loop = AutopilotLoopState(
+            active=True,
             task_id=task.id,
-            summary=f"Autopilot chose this from {candidate.source}: {candidate.reason}",
+            task=candidate.task,
         )
+
+        # With a delegate attached the loop actually runs the choose → delegate
+        # → validate → commit → log cycle; without one it stays honest about
+        # only having chosen a task and written the handoff packet.
+        if self.autopilot_executor is not None:
+            return self.run_autopilot_cycles(
+                first_candidate=candidate,
+                first_task=task,
+                allowed_permissions=allowed_permissions,
+                skipped=selection.skipped,
+            )
+
         activity = self.autopilot_activity_repository.create(
             user_id=self.autopilot_activity_user_id,
             task=candidate.task,
@@ -2999,13 +3057,8 @@ class AssistantRuntime:
             review_result="pending: reviewer pass has not run yet",
             next_planned_task=DEFAULT_LOOP_NEXT_ACTION,
         )
+        self.autopilot_loop.activity_id = activity.id
         entries = self.task_repository.list_run_entries(task.id)
-        self.autopilot_loop = AutopilotLoopState(
-            active=True,
-            task_id=task.id,
-            activity_id=activity.id,
-            task=candidate.task,
-        )
         packet = format_task_packet(task, entries, agent="codex")
         if selection.skipped:
             packet = (
@@ -3022,6 +3075,197 @@ class AssistantRuntime:
                 "it into the durable log, and made the handoff packet."
             ),
             content=packet,
+        )
+
+    def _create_autopilot_task(self, candidate) -> object:
+        assert self.task_repository is not None and self.task_user_id is not None
+        task = self.task_repository.create_current(
+            user_id=self.task_user_id,
+            objective=candidate.task,
+            scope=DEFAULT_LOOP_SCOPE,
+            next_action=DEFAULT_LOOP_NEXT_ACTION,
+            budget="one supervised loop",
+        )
+        self.task_repository.add_run_entry(
+            task_id=task.id,
+            summary=f"Autopilot chose this from {candidate.source}: {candidate.reason}",
+        )
+        return task
+
+    def run_autopilot_cycles(
+        self,
+        *,
+        first_candidate,
+        first_task,
+        allowed_permissions: set[str] | None = None,
+        skipped: tuple[str, ...] = (),
+    ) -> AssistantResponse:
+        """Run guarded delegate cycles until stop, failure, or budget.
+
+        Each cycle builds the handoff packet, dispatches it through the guarded
+        executor, records one durable activity row from the real result, and
+        settles the task capsule. A committed cycle advances to the next
+        unattempted backlog task; anything else stops the loop without thrash.
+        A "stop" that lands while a cycle is in flight is honoured between
+        cycles: the in-flight cycle finishes and nothing new dispatches.
+        """
+        assert self.autopilot_executor is not None
+        assert (
+            self.autopilot_activity_repository is not None
+            and self.autopilot_activity_user_id is not None
+            and self.task_repository is not None
+        )
+        checklist_text, roadmap_text, save_text = read_repo_backlog(
+            self.autopilot_repo_root
+        )
+        max_cycles = autopilot_max_cycles()
+        visited: set[str] = set()
+        results: list[tuple[str, CycleResult]] = []
+        candidate = first_candidate
+        task = first_task
+        stop_reason = ""
+        cycles_run = 0
+
+        while True:
+            visited.add(candidate.task)
+            next_selection = select_autopilot_candidate(
+                checklist_text=checklist_text,
+                roadmap_text=roadmap_text,
+                save_text=save_text,
+                allowed_permissions=allowed_permissions or set(),
+                exclude=visited,
+            )
+            next_candidate = next_selection.candidate
+            next_planned = next_candidate.task if next_candidate is not None else ""
+
+            entries = self.task_repository.list_run_entries(task.id)
+            packet = format_task_packet(task, entries, agent="codex")
+            result = self.autopilot_executor.run_cycle(
+                task=candidate.task,
+                reason=candidate.reason,
+                packet=packet,
+                next_planned_task=next_planned,
+            )
+            cycles_run += 1
+            self._record_cycle_activity(candidate, result)
+            self._settle_autopilot_task(result)
+            results.append((candidate.task, result))
+
+            if not result.committed:
+                stop_reason = f"{result.status}: {result.detail}".strip(": ")
+                break
+            if cycles_run >= max_cycles:
+                stop_reason = "cycle budget reached"
+                break
+            # Honour a stop that arrived while this cycle was running before
+            # dispatching anything new.
+            if not self.autopilot_loop.active:
+                stop_reason = "stopped by request"
+                break
+            if next_candidate is None:
+                stop_reason = "backlog exhausted"
+                break
+            candidate = next_candidate
+            task = self._create_autopilot_task(candidate)
+            self.autopilot_loop = AutopilotLoopState(
+                active=True,
+                task_id=task.id,
+                task=candidate.task,
+            )
+
+        # The loop is no longer running: leave no active state behind so a later
+        # bare "stop" or restart reads a truthful, idle autopilot.
+        self.autopilot_loop = AutopilotLoopState()
+        return self._autopilot_cycle_summary(results, stop_reason, skipped)
+
+    def _record_cycle_activity(self, candidate, result: CycleResult):
+        assert (
+            self.autopilot_activity_repository is not None
+            and self.autopilot_activity_user_id is not None
+        )
+        review_result = result.review_result
+        if not result.committed:
+            # Truthful failure: no rubber-stamp review, say what went wrong and
+            # that the tree was returned to a clean state.
+            review_result = f"{result.status}: {result.detail}"
+        return self.autopilot_activity_repository.create(
+            user_id=self.autopilot_activity_user_id,
+            task=result.task or candidate.task,
+            reason=result.reason or candidate.reason,
+            files_changed=", ".join(result.files_changed),
+            checks_run=result.checks_run,
+            review_result=review_result,
+            commit_hash=result.commit_hash,
+            next_planned_task=result.next_planned_task,
+        )
+
+    def _settle_autopilot_task(self, result: CycleResult) -> None:
+        if self.task_repository is None or self.task_user_id is None:
+            return
+        if result.committed:
+            self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="done",
+                next_action=result.next_planned_task or "Autopilot loop complete.",
+            )
+        elif result.status == "no-changes":
+            self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="paused",
+                blocker="Delegate finished without changing any files.",
+            )
+        else:
+            self.task_repository.update_current(
+                user_id=self.task_user_id,
+                status="blocked",
+                blocker=result.detail or f"Autopilot cycle {result.status}.",
+            )
+
+    def _autopilot_cycle_summary(
+        self,
+        results: list[tuple[str, CycleResult]],
+        stop_reason: str,
+        skipped: tuple[str, ...] = (),
+    ) -> AssistantResponse:
+        committed = [task for task, result in results if result.committed]
+        last = results[-1][1] if results else None
+        content_lines: list[str] = []
+        if skipped:
+            content_lines.append("Skipped before choosing:")
+            content_lines.extend(f"- {item}" for item in skipped)
+            content_lines.append("")
+        content_lines.append("Autopilot cycles:")
+        for task, result in results:
+            detail = result.commit_hash if result.committed else result.detail
+            content_lines.append(f"- {result.status}: {task} ({detail})")
+        content = "\n".join(content_lines)
+
+        if last is not None and last.committed:
+            speech = (
+                f"Autopilot ran {len(results)} cycle(s) and committed "
+                f"{len(committed)} on dev. Stopped: {stop_reason}. Receipts are "
+                "in the durable log."
+            )
+            face_state = FaceState.DONE
+        elif committed:
+            speech = (
+                f"Autopilot committed {len(committed)} task(s), then a later "
+                f"cycle stopped ({stop_reason}). I reverted that one and kept "
+                "the log honest."
+            )
+            face_state = FaceState.CONCERNED
+        else:
+            speech = (
+                "Autopilot could not finish a clean cycle "
+                f"({stop_reason}). Nothing was committed and I put the tree "
+                "back the way I found it."
+            )
+            face_state = FaceState.CONCERNED
+        return AssistantResponse(
+            face_state=face_state,
+            caption="Autopilot ran",
+            speech=speech,
+            content=content,
         )
 
     def respond_to_autopilot_permission_command(
@@ -3131,6 +3375,149 @@ class AssistantRuntime:
             and self.autopilot_permission_user_id
             and self.autopilot_permission_user_id == owner_user_id
         )
+
+    def autopilot_owner_mismatch(self) -> bool:
+        """True only when an owner is configured and the caller is not it.
+
+        Starting the loop and reading the away log are gated by this: with no
+        owner configured the surface stays single-user (the long-standing loop
+        behavior), but once an owner id is set every other account is refused.
+        The stricter grant/revoke path still requires an explicit owner match
+        via ``current_user_is_autopilot_owner`` regardless of this.
+        """
+        owner_user_id = autopilot_owner_user_id()
+        if not owner_user_id:
+            return False
+        return self.autopilot_permission_user_id != owner_user_id
+
+    def _autopilot_owner_refusal(self, attempted: str) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Autopilot is owner-only",
+            speech=(
+                f"Only the configured owner can {attempted}. This account is "
+                "not the autopilot owner, so I am leaving the tools where they "
+                "are."
+            ),
+        )
+
+    def respond_to_autopilot_grant_conversation(
+        self,
+        text: str,
+    ) -> AssistantResponse | None:
+        """Standing-permission lifecycle over plain conversation.
+
+        The model never records a grant: a request is echoed back for the owner
+        to confirm, and only the confirmation turn writes the row. Revoking is
+        immediate (safe direction) and listing is read-only.
+        """
+        pending = self.reflex_state.awaiting_autopilot_grant
+        if pending:
+            self.reflex_state.awaiting_autopilot_grant = ""
+            if is_affirmative(text):
+                return self._commit_autopilot_grant(pending)
+            if is_negative(text):
+                return AssistantResponse(
+                    face_state=FaceState.DONE,
+                    caption="Autopilot permission",
+                    speech=(
+                        f"Okay — I did not record the {pending} grant. Autopilot "
+                        "stays without it."
+                    ),
+                )
+            # Neither yes nor no: drop the pending grant and let the message
+            # route normally (or be re-read as a fresh grant/revoke below).
+
+        list_requested = is_autopilot_grants_list_phrase(text)
+        revoke_permission = is_autopilot_revoke_request(text)
+        grant_permission = is_autopilot_grant_request(text)
+
+        if revoke_permission is not None:
+            if not self.current_user_is_autopilot_owner():
+                return self._autopilot_owner_refusal("change autopilot grants")
+            if (
+                self.autopilot_permission_repository is None
+                or self.autopilot_permission_user_id is None
+            ):
+                return self._autopilot_permission_storage_missing()
+            self.autopilot_permission_repository.revoke(
+                user_id=self.autopilot_permission_user_id,
+                action=revoke_permission,
+            )
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Autopilot permission revoked",
+                speech=f"Standing permission revoked: {revoke_permission}.",
+            )
+
+        if grant_permission is not None:
+            if not self.current_user_is_autopilot_owner():
+                return self._autopilot_owner_refusal("grant autopilot permissions")
+            if (
+                self.autopilot_permission_repository is None
+                or self.autopilot_permission_user_id is None
+            ):
+                return self._autopilot_permission_storage_missing()
+            self.reflex_state.awaiting_autopilot_grant = grant_permission
+            return AssistantResponse(
+                face_state=FaceState.WAITING_FOR_APPROVAL,
+                caption="Confirm autopilot grant",
+                speech=(
+                    f"You want to let autopilot {grant_permission} on its own. "
+                    "That is a standing grant I keep until you revoke it. "
+                    "Confirm and I will record it — yes or no?"
+                ),
+            )
+
+        if list_requested:
+            if self.autopilot_owner_mismatch():
+                return self._autopilot_owner_refusal("read autopilot grants")
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Autopilot grants",
+                speech="Here is what autopilot may do on its own right now.",
+                content=self._format_autopilot_grants(),
+            )
+
+        return None
+
+    def _commit_autopilot_grant(self, permission: str) -> AssistantResponse:
+        if (
+            self.autopilot_permission_repository is None
+            or self.autopilot_permission_user_id is None
+        ):
+            return self._autopilot_permission_storage_missing()
+        self.autopilot_permission_repository.grant(
+            user_id=self.autopilot_permission_user_id,
+            action=permission,
+        )
+        return AssistantResponse(
+            face_state=FaceState.DONE,
+            caption="Autopilot permission granted",
+            speech=f"Standing permission recorded: {permission}.",
+        )
+
+    def _autopilot_permission_storage_missing(self) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Autopilot permission",
+            speech="Autopilot permission storage is not attached.",
+        )
+
+    def _format_autopilot_grants(self) -> str:
+        active = [
+            action
+            for action in sorted(AUTOPILOT_PERMISSION_ACTIONS)
+            if self.autopilot_permission_allowed(action)
+        ]
+        if not active:
+            return (
+                "No standing autopilot grants. It commits locally on dev only "
+                "and asks before anything that leaves this machine."
+            )
+        lines = ["Standing autopilot grants:"]
+        lines.extend(f"- {action}" for action in active)
+        return "\n".join(lines)
 
     def respond_with_mcp_connect_prompt(self) -> AssistantResponse:
         """Summon the client MCP input card instead of collecting details in chat."""
@@ -4086,7 +4473,7 @@ def format_task_packet(
             "Run targeted tests for touched behavior, then broader checks when shared code changes.",
             "",
             "Handoff:",
-            "Update docs/checklist.md and docs/saves/blob-version-history.md after meaningful work.",
+            "Update docs/checklist.md and docs/saves/current-handoff.md after meaningful work.",
         ]
     )
 
@@ -4104,14 +4491,14 @@ def task_packet_agent_lines(agent: str) -> list[str]:
         return [
             "Agent target: Codex",
             "Start:",
-            "Read AGENTS.md, docs/saves/blob-version-history.md, and docs/checklist.md before edits.",
+            "Read AGENTS.md, docs/saves/current-handoff.md, and docs/checklist.md before edits.",
             "",
         ]
     if agent == "claude":
         return [
             "Agent target: Claude",
             "Start:",
-            "Read AGENTS.md, docs/saves/blob-version-history.md, and docs/checklist.md before edits.",
+            "Read AGENTS.md, docs/saves/current-handoff.md, and docs/checklist.md before edits.",
             "",
         ]
 
@@ -4654,6 +5041,122 @@ def response_for_connector_execution(
             f"returning a result: {decision.reason}"
         ),
     )
+
+
+def response_for_tool_result(
+    request: ServiceRequest,
+    result: ServiceResult,
+    *,
+    caption: str,
+) -> AssistantResponse:
+    return AssistantResponse(
+        face_state=face_state_for_tool_result(result),
+        caption=caption,
+        speech=tool_result_voice_line(result),
+        content=format_tool_result_content(request, result),
+    )
+
+
+def response_for_tool_execution(
+    execution: ConnectorExecution,
+    request: ServiceRequest,
+) -> AssistantResponse:
+    status = execution.decision.status
+    if status in {
+        ConnectorExecutionStatus.APPROVAL_REQUIRED,
+        ConnectorExecutionStatus.CONNECTION_REQUIRED,
+    }:
+        return response_for_connector_execution(
+            execution,
+            caption=connector_label(request.service_name),
+        )
+
+    if status == ConnectorExecutionStatus.CONNECTOR_NOT_FOUND:
+        speech = "That connector isn't in my real catalog. Nothing ran."
+        face_state = FaceState.CONFUSED
+    elif status == ConnectorExecutionStatus.ACTION_NOT_FOUND:
+        speech = "That action isn't registered for this connector. Nothing ran."
+        face_state = FaceState.CONFUSED
+    elif status == ConnectorExecutionStatus.ACTION_BLOCKED:
+        speech = "That action is blocked by server policy. Nothing ran."
+        face_state = FaceState.CONCERNED
+    else:
+        speech = "That tool failed before it returned anything. The exact error's below."
+        face_state = FaceState.ERROR
+
+    return AssistantResponse(
+        face_state=face_state,
+        caption=connector_label(request.service_name),
+        speech=speech,
+        content=json.dumps(
+            {
+                "tool": f"{request.service_name}.{request.action_name}",
+                "status": status.value,
+                "reason": execution.decision.reason,
+            },
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        ),
+    )
+
+
+def tool_result_voice_line(result: ServiceResult) -> str:
+    """Narrate only server-known state; exact connector data stays in content."""
+    if result.status == ServiceResultStatus.SUCCESS:
+        return "Done. The real result's below — one clean thing for the pile."
+    if result.status == ServiceResultStatus.NO_RESULTS:
+        return "Nothing came back. Kept the connector's exact answer below."
+    if result.status == ServiceResultStatus.MISSING_INPUT:
+        return "That tool needs one more piece before it can run. The exact gap's below."
+    if result.status == ServiceResultStatus.NEEDS_CONFIG:
+        return "That tool is missing server setup. The exact snag's below."
+    if result.status == ServiceResultStatus.UNSUPPORTED_ACTION:
+        return "That action isn't supported. Kept the connector's answer below."
+    return "That tool failed. Kept the real error below; no decorative success noises."
+
+
+def face_state_for_tool_result(result: ServiceResult) -> FaceState:
+    if result.status == ServiceResultStatus.SUCCESS:
+        return FaceState.DONE
+    if result.status == ServiceResultStatus.NO_RESULTS:
+        return FaceState.FOCUSED
+    if result.status in {
+        ServiceResultStatus.MISSING_INPUT,
+        ServiceResultStatus.NEEDS_CONFIG,
+        ServiceResultStatus.UNSUPPORTED_ACTION,
+    }:
+        return FaceState.CONFUSED
+    return FaceState.ERROR
+
+
+def format_tool_result_content(
+    request: ServiceRequest,
+    result: ServiceResult,
+) -> str:
+    return json.dumps(
+        {
+            "tool": f"{request.service_name}.{request.action_name}",
+            "status": result.status.value,
+            "summary": result.summary,
+            "data": tool_content_value(result.data),
+        },
+        ensure_ascii=False,
+        indent=2,
+        sort_keys=True,
+    )
+
+
+def tool_content_value(value: object) -> object:
+    if isinstance(value, bytes):
+        return f"<{len(value)} bytes>"
+    if isinstance(value, dict):
+        return {str(key): tool_content_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [tool_content_value(item) for item in value]
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
 
 
 def sanitize_directed_blob_speech(speech: str, fallback: str) -> str:
@@ -5451,63 +5954,6 @@ def _codex_request_for(prompt: str) -> ServiceRequest:
     )
 
 
-# --- Weather intent helpers ---------------------------------------------------
-
-_WEATHER_MARKERS = ("weather", "forecast", "temperature", "how hot", "how cold")
-_WEATHER_LOCATION_LEADS = (" in ", " for ", " at ", " near ")
-# Recurring phrasings are routines (a future scheduler feature), not a one-shot
-# lookup — leave those to the routine path instead of fetching once.
-_WEATHER_ROUTINE_MARKERS = (
-    "every",
-    "each",
-    "daily",
-    "morning",
-    "schedule",
-    "routine",
-    "recurring",
-    "weekly",
-    "hourly",
-)
-
-
-def _is_weather_intent(command: str) -> bool:
-    if not any(marker in command for marker in _WEATHER_MARKERS):
-        return False
-    return not any(marker in command for marker in _WEATHER_ROUTINE_MARKERS)
-
-
-def _extract_weather_location(text: str, command: str) -> str | None:
-    """Pull a location out of phrasings like 'weather in Stockholm'."""
-    for lead in _WEATHER_LOCATION_LEADS:
-        index = command.find(lead)
-        if index != -1:
-            location = text[index + len(lead):].strip(" ?.!")
-            if location:
-                return location
-    return None
-
-
-def _format_weather(result: ServiceResult) -> str:
-    data = result.data or {}
-    location = data.get("location") or "Unknown place"
-    lines = [str(location)]
-    description = data.get("description")
-    temperature = data.get("temperature_c")
-    if description is not None and temperature is not None:
-        lines.append(f"{description}, {temperature}°C")
-    elif description is not None:
-        lines.append(str(description))
-
-    extras = []
-    if data.get("wind_speed") is not None:
-        extras.append(f"wind {data['wind_speed']}")
-    if data.get("humidity") is not None:
-        extras.append(f"humidity {data['humidity']}%")
-    if extras:
-        lines.append(" · ".join(extras))
-    return "\n".join(lines)
-
-
 def _dev_loud_errors() -> bool:
     return os.environ.get("BLOB_DEV", "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -5836,6 +6282,23 @@ def autopilot_owner_user_id() -> str:
         os.environ.get("BLOB_AUTOPILOT_OWNER_USER_ID", "").strip()
         or os.environ.get("ASSISTANT_OPERATOR_USER_ID", "").strip()
     )
+
+
+def autopilot_max_cycles() -> int:
+    """How many task cycles one autopilot session may run.
+
+    Defaults to 1 — a single supervised cycle — until trust in the loop grows.
+    A non-positive or unparseable value falls back to 1 so the loop can never
+    be silently disabled or set to churn forever.
+    """
+    raw = os.environ.get("BLOB_AUTOPILOT_MAX_CYCLES", "").strip()
+    if not raw:
+        return 1
+    try:
+        value = int(raw)
+    except ValueError:
+        return 1
+    return value if value > 0 else 1
 
 
 def action_requires_approval(action_name: str) -> bool:

@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 
+from server.autopilot import AutopilotExecutor
 from server.auth.services import EmailOtpAuthService
 from server.auth.supabase import SupabaseAuthClient, SupabaseTerminalAuthService
 from server.connectors.builtin import default_connectors
@@ -82,7 +83,29 @@ def build_runtime_from_environment(user_id: str | None = None) -> AssistantRunti
     # configuration, else the deterministic offline provider.
     if reasoning_provider is not None:
         kwargs["reasoning_provider"] = reasoning_provider
+
+    autopilot_executor = build_autopilot_executor_from_environment()
+    if autopilot_executor is not None:
+        kwargs["autopilot_executor"] = autopilot_executor
+        kwargs["autopilot_repo_root"] = str(_repo_root())
     return AssistantRuntime(**kwargs)
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def build_autopilot_executor_from_environment() -> AutopilotExecutor | None:
+    """Attach a real autopilot delegate only when the owner opts in.
+
+    The executor is off by default: without an explicit delegate command the
+    autopilot loop stays in packet-only mode (choose a task, write the handoff
+    packet, do not execute). Setting ``BLOB_AUTOPILOT_CODEX_CMD`` turns on the
+    guarded choose → delegate → validate → commit cycle against the repo root.
+    """
+    if not os.environ.get("BLOB_AUTOPILOT_CODEX_CMD", "").strip():
+        return None
+    return AutopilotExecutor(_repo_root())
 
 
 def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str | None]:

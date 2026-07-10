@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import {
+  ACCESS_GATE_RESPONSE_SOURCE,
   admitMcpConnector,
   connectConnector,
   fetchConnectorInfo,
@@ -17,7 +18,9 @@ import {
 import { useBlobLiveSession, type LiveEvent } from "./useBlobLiveSession";
 import { useBlobVoice } from "../voice/useBlobVoice";
 import {
+  faceVisualsFromPayload,
   toBlobFaceState,
+  type BlobBlock,
   type BlobFaceState,
   type BlobFaceVisuals,
   type BlobPrompt
@@ -46,6 +49,7 @@ export type BlobSessionState = {
 
 export type BlobLastTurn = {
   blobText: string;
+  blocks: BlobBlock[];
   content: string | null;
   responseSource: string | null;
   userText: string | null;
@@ -140,6 +144,16 @@ export function useBlobSession({
   const handleLiveEvent = useCallback((event: LiveEvent) => {
     const payload = event.payload ?? {};
 
+    if (payload.response_source === ACCESS_GATE_RESPONSE_SOURCE) {
+      serverSleepingRef.current = true;
+      setPrompt({
+        kind: "subscription",
+        label: stringValue(payload.speech) ?? "An active subscription is required."
+      });
+      applyFaceState("sleeping", faceVisualsFromPayload(payload));
+      return;
+    }
+
     if (event.type === "session.created") {
       serverSleepingRef.current = payload.awake !== true;
       if (serverSleepingRef.current) {
@@ -222,7 +236,7 @@ export function useBlobSession({
 
   const live = useBlobLiveSession({
     accessToken,
-    enabled: isSignedIn && MIC_ENABLED,
+    enabled: isSignedIn && MIC_ENABLED && prompt?.kind !== "subscription",
     onEvent: handleLiveEvent
   });
   const {
@@ -235,7 +249,7 @@ export function useBlobSession({
   } = live;
 
   const voice = useBlobVoice({
-    enabled: isSignedIn,
+    enabled: isSignedIn && prompt?.kind !== "subscription",
     onKnockedOut: handleKnockedOut,
     onListening: handleListening,
     onProcessing: handleProcessing,
@@ -249,6 +263,22 @@ export function useBlobSession({
     voiceModeRef.current = mode;
   }, [mode]);
 
+  const forceAccessSleep = useCallback(async () => {
+    clearIdleTimer();
+    clearWorkPollTimer();
+    activeWorkRunIdRef.current = null;
+    serverSleepingRef.current = true;
+    sendLiveSleep();
+    await sleep();
+    applyFaceState("sleeping");
+  }, [
+    applyFaceState,
+    clearIdleTimer,
+    clearWorkPollTimer,
+    sendLiveSleep,
+    sleep
+  ]);
+
   const scheduleIdleNudge = useCallback(() => {
     clearIdleTimer();
     if (
@@ -257,6 +287,7 @@ export function useBlobSession({
       activeWorkRunIdRef.current !== null ||
       voiceModeRef.current === "sleeping" ||
       prompt?.kind === "connect" ||
+      prompt?.kind === "subscription" ||
       idleNudgeCountRef.current >= MAX_IDLE_NUDGES
     ) {
       return;
@@ -268,12 +299,12 @@ export function useBlobSession({
   }, [apiUrl, clearIdleTimer, isSignedIn, prompt]);
 
   const resumeListening = useCallback(() => {
-    if (!isSignedIn || !MIC_ENABLED) {
+    if (!isSignedIn || !MIC_ENABLED || prompt?.kind === "subscription") {
       return;
     }
 
     startListening().catch(() => undefined);
-  }, [isSignedIn, startListening]);
+  }, [isSignedIn, prompt, startListening]);
 
   const settleAfterSpeech = useCallback(() => {
     sendLiveEvent({ type: "assistant.speech.ended" });
@@ -316,13 +347,25 @@ export function useBlobSession({
 
     const provider = status?.provider ?? "server";
     const statusLabel = `voice ${status?.status ?? "missing"} (${provider})`;
-    setPrompt({
-      kind: "offline",
-      label: status?.summary ?? statusLabel
-    });
+    setPrompt((current) =>
+      current?.kind === "subscription"
+        ? current
+        : {
+            kind: "offline",
+            label: status?.summary ?? statusLabel
+          }
+    );
   }, []);
 
   const applyResultPrompt = useCallback((result: BlobTurnResult) => {
+    if (result.accessRequired) {
+      setPrompt({
+        kind: "subscription",
+        label: result.speech ?? "An active subscription is required."
+      });
+      return;
+    }
+
     if (result.needsConnect) {
       const connector = result.needsConnect;
       // "mcp" is a server sentinel for the MCP input card, not a catalog row.
@@ -372,11 +415,12 @@ export function useBlobSession({
     workRun: BlobWorkRun | null = result.workRun
   ) => {
     if (result.faceState) {
-      applyFaceState(result.faceState);
+      applyFaceState(result.faceState, result.faceVisuals);
     }
     setCurrentProject(result.currentProject);
     setLastTurn({
       blobText: result.speech ?? result.error ?? "",
+      blocks: result.blocks,
       content: result.content,
       responseSource: result.responseSource,
       userText,
@@ -432,6 +476,10 @@ export function useBlobSession({
           if (nextRun.response) {
             applyResultPrompt(nextRun.response);
             showTurnResult(nextRun.response, userText, nextRun);
+            if (nextRun.response.accessRequired) {
+              await forceAccessSleep();
+              return;
+            }
             speakTurnResult(nextRun.response, () => scheduleIdleNudge());
             return;
           }
@@ -479,6 +527,7 @@ export function useBlobSession({
     apiUrl,
     applyResultPrompt,
     clearWorkPollTimer,
+    forceAccessSleep,
     scheduleIdleNudge,
     showTurnResult,
     speakTurnResult
@@ -503,6 +552,10 @@ export function useBlobSession({
 
         applyResultPrompt(result);
         showTurnResult(result, result.transcript);
+        if (result.accessRequired) {
+          await forceAccessSleep();
+          return;
+        }
         if (result.workRun) {
           startWorkPolling(result.workRun, result.transcript);
         }
@@ -524,6 +577,7 @@ export function useBlobSession({
       apiUrl,
       applyFaceState,
       applyResultPrompt,
+      forceAccessSleep,
       settleAfterSpeech,
       resumeListening,
       showTurnResult,
@@ -554,6 +608,10 @@ export function useBlobSession({
 
         applyResultPrompt(result);
         showTurnResult(result, result.transcript);
+        if (result.accessRequired) {
+          await forceAccessSleep();
+          return;
+        }
         if (result.workRun) {
           startWorkPolling(result.workRun, result.transcript);
         }
@@ -576,6 +634,7 @@ export function useBlobSession({
       applyFaceState,
       applyResultPrompt,
       clearIdleTimer,
+      forceAccessSleep,
       isSignedIn,
       knockOut,
       resumeListening,
@@ -608,6 +667,10 @@ export function useBlobSession({
 
       applyResultPrompt(result);
       showTurnResult(result, null);
+      if (result.accessRequired) {
+        await forceAccessSleep();
+        return;
+      }
       speakTurnResult(result, () => undefined);
     } catch {
       applyFaceState("knocked_out");
@@ -617,6 +680,7 @@ export function useBlobSession({
     apiUrl,
     applyFaceState,
     applyResultPrompt,
+    forceAccessSleep,
     isSignedIn,
     prompt,
     showTurnResult,
@@ -669,15 +733,36 @@ export function useBlobSession({
       return;
     }
 
+    if (liveConnectionState === "access_required") {
+      const label = liveError ?? "An active subscription is required.";
+      setPrompt({ kind: "subscription", label });
+      setLastTurn({
+        blobText: label,
+        blocks: [],
+        content: null,
+        responseSource: ACCESS_GATE_RESPONSE_SOURCE,
+        userText: null,
+        workMessage: null,
+        workRunId: null,
+        workStatus: null
+      });
+      forceAccessSleep().catch(() => undefined);
+      return;
+    }
+
     if (liveConnectionState === "error") {
-      setPrompt({ kind: "offline", label: liveError ?? "Blob is offline" });
+      setPrompt((current) =>
+        current?.kind === "subscription"
+          ? current
+          : { kind: "offline", label: liveError ?? "Blob is offline" }
+      );
       return;
     }
 
     if (liveConnectionState === "connected") {
       setPrompt((current) => (current?.kind === "offline" ? null : current));
     }
-  }, [isSignedIn, liveConnectionState, liveError]);
+  }, [forceAccessSleep, isSignedIn, liveConnectionState, liveError]);
 
   useEffect(() => {
     if (!pendingSpeech || !isSignedIn) {
@@ -705,7 +790,14 @@ export function useBlobSession({
       return;
     }
 
-    if (!isSignedIn || (mode !== "sleeping" && mode !== "knocked_out")) {
+    if (
+      !isSignedIn ||
+      prompt?.kind === "subscription" ||
+      (mode !== "sleeping" && mode !== "knocked_out")
+    ) {
+      if (prompt?.kind === "subscription") {
+        applyFaceState("sleeping");
+      }
       return;
     }
 
@@ -720,6 +812,7 @@ export function useBlobSession({
     clearIdleTimer,
     isSignedIn,
     mode,
+    prompt,
     sendLiveWake,
     startListening
   ]);
@@ -782,9 +875,15 @@ export function useBlobSession({
     applyFaceState("thinking");
 
     const result = await connectConnector(apiUrl, accessToken, connector, key);
-    setPrompt(null);
+    if (!result.accessRequired) {
+      setPrompt(null);
+    }
     applyResultPrompt(result);
     showTurnResult(result, null);
+    if (result.accessRequired) {
+      await forceAccessSleep();
+      return;
+    }
     speakTurnResult(result, () => resumeListening());
   }, [
     accessToken,
@@ -792,6 +891,7 @@ export function useBlobSession({
     applyFaceState,
     applyResultPrompt,
     clearIdleTimer,
+    forceAccessSleep,
     isSignedIn,
     resumeListening,
     showTurnResult,
@@ -814,12 +914,19 @@ export function useBlobSession({
       setPrompt(null);
     }
     showTurnResult(turn, null);
+    applyResultPrompt(turn);
+    if (turn.accessRequired) {
+      await forceAccessSleep();
+      return;
+    }
     speakTurnResult(turn, () => resumeListening());
   }, [
     accessToken,
     apiUrl,
     applyFaceState,
+    applyResultPrompt,
     clearIdleTimer,
+    forceAccessSleep,
     isSignedIn,
     resumeListening,
     showTurnResult,
@@ -834,6 +941,12 @@ export function useBlobSession({
 
       if (nextState === "active") {
         clearBackgroundSleepTimer();
+        if (prompt?.kind === "subscription") {
+          // Re-enable the live-session probe after the user has managed the
+          // account elsewhere. If access is still locked, the server returns
+          // the same sleeping gate and the card comes straight back.
+          setPrompt(null);
+        }
         return;
       }
 
@@ -848,7 +961,7 @@ export function useBlobSession({
     });
 
     return () => subscription.remove();
-  }, [clearBackgroundSleepTimer, isSignedIn, knockOutBlob, sleepBlob]);
+  }, [clearBackgroundSleepTimer, isSignedIn, knockOutBlob, prompt, sleepBlob]);
 
   return {
     activity,
@@ -864,77 +977,6 @@ export function useBlobSession({
     triggerMcpAdmit,
     wakeBlob
   };
-}
-
-function faceVisualsFromPayload(payload: Record<string, unknown>): BlobFaceVisuals {
-  const energy = numberValue(payload.energy, 0, 1);
-  const prop = integerValue(payload.prop, 0, 7);
-  const faceIntensity =
-    numberValue(payload.face_intensity, 0, 1) ??
-    numberValue(payload.faceIntensity, 0, 1) ??
-    numberValue(payload.mood_intensity, 0, 1);
-  const faceVariant = stringValue(payload.face_variant) ?? stringValue(payload.faceVariant);
-  const blinkSignal = triggerSignal(payload.blink);
-  const quirkSignal = triggerSignal(payload.quirk);
-  const visuals: BlobFaceVisuals = {};
-
-  if (energy !== undefined) {
-    visuals.energy = energy;
-  }
-
-  if (prop !== undefined) {
-    visuals.prop = prop;
-  }
-
-  if (faceIntensity !== undefined) {
-    visuals.faceIntensity = faceIntensity;
-  }
-
-  if (faceVariant) {
-    visuals.faceVariant = faceVariant;
-  }
-
-  if (blinkSignal !== undefined) {
-    visuals.blinkSignal = blinkSignal;
-  }
-
-  if (quirkSignal !== undefined) {
-    visuals.quirkSignal = quirkSignal;
-  }
-
-  return visuals;
-}
-
-function numberValue(
-  value: unknown,
-  min = Number.NEGATIVE_INFINITY,
-  max = Number.POSITIVE_INFINITY
-) {
-  const number =
-    typeof value === "number"
-      ? value
-      : typeof value === "string" && value.trim()
-        ? Number(value)
-        : Number.NaN;
-
-  if (!Number.isFinite(number)) {
-    return undefined;
-  }
-
-  return Math.max(min, Math.min(max, number));
-}
-
-function integerValue(value: unknown, min: number, max: number) {
-  const number = numberValue(value, min, max);
-  return number === undefined ? undefined : Math.round(number);
-}
-
-function triggerSignal(value: unknown) {
-  if (value === true) {
-    return Date.now();
-  }
-
-  return numberValue(value);
 }
 
 function stringValue(value: unknown) {

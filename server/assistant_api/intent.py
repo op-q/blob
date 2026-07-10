@@ -46,6 +46,13 @@ CONNECTOR_KEYWORDS = {
         "current",
         "search the web",
     ),
+    "weather": (
+        "weather",
+        "forecast",
+        "temperature",
+        "how hot",
+        "how cold",
+    ),
 }
 
 
@@ -100,7 +107,6 @@ GLOBAL_ROUTINE_KEYWORDS = (
     "every morning",
     "every weekday",
     "weekly",
-    "weather",
     "news",
     "remind me",
     "reminder",

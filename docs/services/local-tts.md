@@ -1,6 +1,8 @@
 # Local TTS (piper)
 
-Last checked: 2026-07-07
+Last checked: 2026-07-07 (server-side live proof: piper-tts 1.4.2 +
+`en_US-lessac-medium` in `~/.local/share/blob/tts/`; the real turn seam
+returned `status=ready`, `provider=local_tts`, playable `audio/wav`)
 
 ## Official Docs
 
@@ -39,6 +41,11 @@ python3 -m pip install -e ".[local-tts]"
   `audio_bytes` + `mime_type` (`audio/wav`).
 - No key, no account, no network: this is the default-credentials-policy
   keyless-local path for Blob's voice.
+
+## Tool Parameters
+
+- `local_tts.synthesize_speech`: required Blob-authored `text`. Model paths and
+  voice-engine configuration never come from model parameters.
 
 ## Security Rules
 

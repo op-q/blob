@@ -5,7 +5,7 @@ tokens mid-project; pick up here.
 
 ## Read first (in order)
 1. `AGENTS.md` — canonical repo guide.
-2. `docs/saves/blob-version-history.md` — current save + full message log of this session.
+2. `docs/saves/current-handoff.md` — current save + recent message log.
 3. `docs/personality/blob.md` — Blob's character: **The Sleepy Collector**.
 4. `docs/product/blob-face-language.md` — the visual design source of truth
    (rewritten this session; the full state catalog + Rive contract live here).
@@ -65,7 +65,7 @@ state machine must transition smoothly (one creature changing, not sticker swaps
 - Don't start dev servers automatically (repo rule).
 
 ## Then update
-- Append a row to `saves/blob-version-history.md` Message Log and update the
+- Append a row to `saves/current-handoff.md` Recent Message Log and update the
   Current Save if focus changes.
 
 ## Open follow-ups after Rive (from the personality session)

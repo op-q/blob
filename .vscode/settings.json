@@ -1,0 +1,5 @@
+{
+  // Open the rendered README preview automatically when this folder is opened
+  // (e.g. `code .`). Built-in VSCode behavior — no extension or script needed.
+  "workbench.startupEditor": "readme"
+}

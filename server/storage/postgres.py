@@ -77,6 +77,20 @@ class PostgresAssistantRepository:
             status=str(row["status"]),
         )
 
+    def is_entitled(self, user_id: str) -> bool:
+        """Whether this user may use Blob, per the DB's own rule.
+
+        Delegates to the ``public.is_entitled(uid)`` Postgres function
+        (migration 0015), the single source of truth for the role/trial/
+        subscription permission logic. A user with no account_access row is not
+        entitled (the function fails closed).
+        """
+        row = self.connection.execute(
+            "SELECT public.is_entitled(%s) AS entitled",
+            (user_id,),
+        ).fetchone()
+        return bool(row and row["entitled"])
+
 
 class PostgresMemoryRepository:
     def __init__(self, connection: Any) -> None:

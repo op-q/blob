@@ -60,7 +60,7 @@ One conversation with Blob, many background workers underneath.
 
 1. The user gives Blob broad direction.
 2. Blob maintains and prioritizes a backlog from `docs/checklist.md`,
-   `docs/product/roadmap.md`, `docs/saves/blob-version-history.md`, product
+   `docs/product/roadmap.md`, `docs/saves/current-handoff.md`, product
    docs, user requests, bug reports, and its own observations.
 3. Blob creates small concrete tasks.
 4. Blob delegates implementation to coding agents (Claude, Codex).

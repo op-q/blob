@@ -105,15 +105,27 @@ account, key, or approval and cannot be finished by an agent alone.
       component cluster so the turn panel is the one rendering path.
     - [x] Self-hosted TTS adapter code path: `local_tts` internal connector
       (Piper), `BLOB_TTS_PROVIDER` provider selection, optional `local-tts`
-      extra, service doc, and tests. Live Piper/phone playback still needs
-      owner/device validation.
+      extra, service doc, and tests. Server-side live proof done 2026-07-07:
+      Piper 1.4.2 + `en_US-lessac-medium` installed; the real turn seam
+      selected `local_tts` keyless-first and produced playable `audio/wav`.
+      Phone playback joins the LAN rehearsal; the `.env`
+      `BLOB_LOCAL_TTS_MODEL` line is an owner step.
     - [ ] Physical-phone LAN rehearsal: keyless local STT, TTS fallback/local
       TTS if configured, repeated mic reopen, and app-background mic close.
-    - [ ] Rive/static mascot policy: keep Rive canonical, blank fallback by
+    - [x] Rive/static mascot policy: keep Rive canonical, blank fallback by
       default, and only allow an approved static mascot asset behind an
-      explicit opt-in flag.
-    - [ ] Remove the old web `?connect=` connector setup flow after mobile
-      connector parity is proven; keep web account/status/disconnect-all.
+      explicit opt-in flag. Landed 2026-07-07: `EXPO_PUBLIC_BLOB_FACE_FALLBACK`
+      flag + policy docs (AGENTS.md exception flagged for owner review); the
+      mascot asset slot stays empty until the owner approves real art. REST
+      turn responses now drive the Rive visual fields (`energy`, `prop`,
+      `face_intensity`, `face_variant`) through the same shared mapping as
+      WebSocket events. Still open: test `.riv` contract check on an EAS dev
+      build (owner/designer).
+    - [x] Remove the old web `?connect=` connector setup flow; keep web
+      account/status/disconnect-all. Landed 2026-07-08: `connect-panel.tsx`,
+      the `?connect=` param flow, and the panel CSS removed; copy swept in
+      AGENTS.md/.env.example/connector-authoring skills. Owner chose to land
+      this ahead of the Phase 3 phone rehearsal (plan precondition waived).
 11. API trust repair from `docs/validation/server-api-shakeout-001-2026-07-04.md`
    (terminal retest evidence: `docs/validation/terminal-chat-shakeout-002-2026-07-07.md`):
    - [x] Keep user-connected Codex keys from becoming Blob's reasoning brain
@@ -155,8 +167,43 @@ account, key, or approval and cannot be finished by an agent alone.
      mobile-first MVP plan there.
    - [x] Create `docs/users/maintainer/memory.md` for durable owner/developer
      workflow memory.
+   - [x] Rename the oversized save/version-history file to
+     `docs/saves/current-handoff.md` and move older message-log rows into
+     monthly archives under `docs/saves/archive/`.
    - [ ] Split this checklist into smaller milestone files per
      `docs/plans/docs-organization-plan-2026-07-07.md`.
+
+## Next Sprint: Morning Briefing + Dev Project Flows (target ~2026-07-31)
+
+Owner-set 2026-07-08: two show-off flows done by end of July. Full plan +
+phased schedule: `docs/plans/morning-briefing-plan-2026-07-08.md` (this is the
+detailed home; keep the boxes below as the tactical mirror). Flow 1 = a
+scrollable morning briefing (weather/news/calendar) Blob brings you. Flow 2 =
+enter the dev project, ask status/next, queue + schedule tasks, get a token-back
+ping, and have Blob open a GitHub branch from the scheduled tasks. The two
+flows share a spine: one scheduler + one card vocabulary.
+
+1. Phase 1 — Keystone (Jul 8–14) — done 2026-07-09:
+   - [x] Structured content block vocabulary in `server/ui/primitives.py`
+     (`NewsCard`, `MeterBlock`, `StatBlock`, `Feed`/`Section`).
+   - [x] `blocks` channel on `AssistantResponse` serialized in HTTP/WS, with
+     string-`content` backward-compat and tests.
+   - [x] Mobile renders the block channel as cards (first real client).
+2. Phase 2 — Flow 1 demoable (Jul 15–21):
+   - [ ] Minimal user/project-set trigger, no hardcoded default time (shared
+     scheduler seam; also powers Flow 2).
+   - [ ] News source connector + service doc + model curation builder.
+   - [ ] Weather + calendar blocks in the briefing; conversation-set briefing
+     spec with global vs project-scoped resolution.
+3. Phase 3 — Flow 2 front half (Jul 22–28):
+   - [ ] Real multi-item task queue (add/list) rendered as cards.
+   - [ ] Schedule tasks for later on the shared scheduler.
+   - [ ] Project status ("how's it going + next") as cards; Codex-usage meter.
+4. Phase 4 — Headline + polish (Jul 29–31):
+   - [ ] Token-reset ping (push-to-phone; honest prompt fallback).
+   - [ ] Bank scheduled tasks → GitHub branch (reuse GitHub connector +
+     autopilot loop).
+   - [ ] Both flows rehearsed end-to-end on a real mobile build.
 
 ## Milestone 1: Baseline Stabilization
 
@@ -198,8 +245,21 @@ which brain is active.
 - [ ] Add a simple transcript/history view command for local testing.
 - [ ] Install Supabase CLI locally before the first hosted DB push.
 - [ ] Push Supabase migrations and seed changes to the hosted project when ready.
-- [ ] Define full account deletion cleanup for billing records, connector
-  grants, memory, notes, and audit retention.
+- [x] Clean up Stripe on web account deletion: the delete route cancels the
+  subscription and deletes the Stripe customer before the auth user is
+  removed (remaining paid time forfeited, no refund — stated in `/terms`,
+  the purchase modal, and the delete form), idempotent when Stripe objects
+  are already gone.
+- [ ] Define remaining account deletion cleanup for connector grants, memory,
+  notes, and audit retention.
+- [x] Add the dormant-account purge job promised in `/terms`: the
+  `/api/cron/purge-dormant` web route warns via Postmark template at ~11
+  months lapsed and purges (Stripe teardown, then auth user) at 12 months
+  with a 30-day minimum notice; rule in `lib/server/dormancy.ts`, state in
+  `account_access.dormancy_warned_at` (migration 0018 + SQLite mirror).
+  Owner steps before live (see `docs/services/postmark.md`): create the
+  Postmark server/sender/template, set the four secrets, push migration
+  0018, schedule the pg_cron job.
 
 ## Milestone 2: Durable Memory + Notes
 
@@ -232,6 +292,9 @@ Goal: make Blob feel continuous instead of one-message-at-a-time.
 - [x] Add local live-session TTL and max-session pruning.
 - [x] Document knockout as a mic-closed quiet pause that preserves visible content.
 - [x] Document sleep as lifecycle-driven instead of a permanent button.
+- [ ] Add production live-session hardening: signed session/user binding,
+  exact origin allow-lists, connection attempt/active-session caps,
+  heartbeat/idle timeout, stable WebSocket error codes, and bounded replay.
 - [x] Add a first background work lane so Blob can acknowledge immediately,
   then expose queued/running/succeeded status and a final response while the
   client keeps the conversation surface alive.
@@ -304,6 +367,8 @@ Goal: add more useful tools without letting model text bypass policy.
 - [x] Add approval request objects for connector writes.
 - [ ] Persist activity events and approval requests in SQLite/Postgres instead
   of keeping them only in the active runtime.
+- [ ] Add idempotent external event records for provider callbacks, webhooks,
+  scheduled connector fires, and remote tool events before any side effects.
 - [ ] Add approval expiration, cancellation, and replay protection.
 - [ ] Encrypt external connector tokens at rest before production OAuth.
 - [ ] Add connector token refresh and revoke paths.
@@ -350,7 +415,9 @@ wrapper around them.
 - [x] Define MCP connector docs, scopes, actions, and approval rules.
 - [x] Decide that the first bridge should be dynamic MCP/OpenAPI-style connector
   ingestion before more hand-written service APIs.
-- [ ] Prevent reasoning output from directly triggering connector execution.
+- [x] Prevent reasoning output from directly triggering connector execution:
+  the model can only propose one fenced `blob-tool` call; the server parses,
+  validates, and executes it through `ConnectorExecutor`.
 - [ ] Add audit log objects for future security-sensitive bridge behavior.
 - [x] Add first-pass MCP connector admission rules for local, remote, authenticated, and
   untrusted servers.
@@ -403,6 +470,8 @@ permission.
 - [ ] Add budget and rate limits per routine and connector.
 - [ ] Add user-visible "what are you doing / waiting on" activity summaries.
 - [ ] Add stop/pause controls for any autonomous routine.
+- [ ] Make background/scheduled jobs claim-once and retryable with persisted
+  `status`, `attempts`, `run_after`, and `last_error`.
 - [ ] Add audit retention rules for connector reads, writes, approvals, and
   routine runs.
 - [ ] Add prompt-injection handling for connector/tool results before MCP or web
@@ -434,6 +503,17 @@ CI -> staging -> manual prod, with Blob keeping its own local brain.
 - [x] Add a GitHub connector that turns a Blob/Codex diff into a branch and PR
   (`read_repo` + approval-gated `open_pr`; files extracted from the latest
   Codex answer).
+- [ ] Add a Project Agent Kit setup flow so Blob can make a user's coding repo
+  ready for Codex/Claude work before substantial delegation
+  (`docs/plans/project-agent-kit-plan-2026-07-07.md`).
+  - [ ] Inspect the target repo and infer stack, validation commands, branch
+    rules, protected paths, and existing agent docs without writing files.
+  - [ ] Generate project-specific `AGENTS.md`, plan/save docs, checklist, and a
+    stack-aware preflight script after explicit approval.
+  - [ ] Route the setup through existing local-diff/commit/PR approval gates,
+    never copying Blob-specific rules wholesale.
+- [ ] Add lossless draft/autosave/recovery semantics to any editable
+  Blob-summoned component before it holds substantial user work.
 - [ ] Take the Blob -> Codex -> GitHub PR through CI to a staging deploy, with
   manual promotion to prod.
 - [ ] Widen coding-intent detection (e.g. bare "build X") and add a goal router
@@ -450,8 +530,10 @@ goes from URL/grant to an approved first action with no bespoke server code.
 
 Dynamic sources:
 
-- [ ] Expose approved MCP tool execution through terminal and API commands,
-  not just tests.
+- [x] Expose approved MCP tool execution through the talk-driven general tool
+  loop shared by terminal and API clients, not just direct executor tests;
+  stdio `tools/call` preserves connection, policy, per-call approval, activity,
+  result-content, and provenance gates.
 - [ ] Add remote MCP transports (HTTP/SSE) behind the existing admission
   rules, including authenticated servers.
 - [ ] Add OpenAPI/discovery-doc ingestion as the second dynamic connector
@@ -475,12 +557,18 @@ Auth and secrets:
 Safety rails (required before wide execution):
 
 - [ ] Sandbox connector-provided code, files, and tool output.
-- [ ] Add prompt-injection handling so MCP/web content cannot steer actions.
+- [x] Add prompt-injection handling so MCP/web content cannot steer actions:
+  only the fresh model turn is parsed, tool result `content` never re-enters
+  conversation history, and planted generic + fake-MCP `blob-tool` blocks are
+  regression-tested as inert data.
 - [ ] Enforce per-connector budgets and rate limits in `ConnectorExecutor`.
 - [ ] Attach provenance to every result so Blob can cite which connector
   produced it.
 - [ ] Persist activity events and approval requests to durable storage.
 - [ ] Add approval expiration, cancellation, and replay protection.
+- [ ] Apply private/no-store cache rules to account, connector, approval,
+  signed-URL, and user-state responses; cache only versioned public assets for
+  long lifetimes.
 
 Scope:
 
@@ -575,7 +663,24 @@ Goal: the same companion everywhere the user is, ready for more users than one.
 - [ ] Polish the ElevenLabs voice path: latency, interruption, barge-in with
   real device audio.
 - [ ] Add hosted deployment with observability and audit retention.
-- [ ] Wire billing/entitlements to real accounts.
+- [x] Wire billing/entitlements to real accounts: Stripe SetupIntent +
+  subscription checkout, Customer Portal, and webhook now write
+  `profiles.subscription_status` (see `docs/services/stripe.md`). Remaining:
+  set real Stripe keys/price id, verify webhook delivery against a live
+  endpoint, and decide on 3DS/SCA handling for the initial subscribe call.
+- [x] Enforce the 3-day free trial + role access in the database: new
+  `account_access(role, trial_started_at, trial_ends_at)` table (Supabase
+  0014/0016 + SQLite) and the
+  `public.is_entitled(uid)` rule function (Supabase 0015) as the single source
+  of truth. Hardened 2026-07-10: the three days start at first verified email,
+  authenticated entitlement failures fail closed, every mobile work/voice/live
+  route is gated, and Android renders a sleeping subscription-required card
+  with mic/composer disabled and no unapproved outside-payment steering. See
+  `docs/plans/trial-access-gate-plan-2026-07-09.md`. Follow-ups: full physical
+  RLS enforcement (server connects under the user's role); unify the duplicated
+  3-day trial length across web display config and the migration; a DB-backed
+  integration test for the SQL rule; owner push of 0016 + live expiry and paid-
+  recovery rehearsal.
 - [ ] Validate the full loop end to end on terminal, API, mobile, and web with
   one shared account.
 
@@ -599,8 +704,11 @@ Spec and rails:
   config) rejected by the autopilot executor before any agent write.
 - [x] Add a standing-permission registry (server-owned, per owner): push,
   draft PRs, and future grants stored and checked, never assumed.
-- [ ] Owner-scoping: every autopilot action runs as the owner and only
-  touches explicitly connected repos/workspaces.
+- [x] Owner-scoping: the loop start and away summary refuse a non-owner when
+  `BLOB_AUTOPILOT_OWNER_USER_ID` is configured; standing grants are owner-only
+  and confirmed over conversation (Phase E, 2026-07-08). Still open: scoping
+  actions to explicitly connected repos/workspaces (arrives with the live
+  delegate action).
 
 The loop:
 
@@ -608,14 +716,19 @@ The loop:
   the checklist, roadmap, saves, product docs, user requests, bug reports,
   and its own observations.
 - [x] Task chooser that records the task and the reason it was chosen.
-- [ ] Delegation adapter: hand a bounded task packet to a Claude/Codex-style
-  coding agent and collect the diff/result (grow from `/task packet`).
-- [ ] Validation gate: unittest, typecheck, build, and repo checks must pass
-  before commit; failures loop back or block with a truthful report.
+- [x] Delegation adapter: hand a bounded task packet to a Claude/Codex-style
+  coding agent and collect the diff/result (grow from `/task packet`). Loop →
+  executor wired 2026-07-08 (`run_autopilot_cycles`); runs when an executor is
+  attached (`BLOB_AUTOPILOT_CODEX_CMD`). Output-only "return files as fenced
+  blocks" mode for the broken-bubblewrap machine is still open.
+- [x] Validation gate: unittest, typecheck, build, and repo checks must pass
+  before commit; failures loop back or block with a truthful report. (Executor
+  runs the check command and reverts on red; the loop stops without thrash.)
 - [ ] Reviewer pass: automated code review with risk-tiered findings;
   low-risk findings fixed automatically, higher-risk ones queued for the
-  owner.
-- [ ] Commit step: clear messages, `dev`-only guard, never force/rewrite.
+  owner. (Plan Phase D.)
+- [x] Commit step: clear messages, `dev`-only guard, never force/rewrite.
+  (Executor branch guard + git denylist; local `dev` commit only.)
 - [x] Activity log records per task: task, reason, files changed, checks
   run, review result, commit hash, push/PR link, next planned task —
   persisted, not in-memory.
@@ -631,8 +744,8 @@ readable teammate summary on return.
 
 ## Standing Hygiene
 
-- [ ] Keep `docs/saves/blob-version-history.md` updated after meaningful work sessions
-  so Codex-to-Claude handoff stays cheap.
+- [ ] Keep `docs/saves/current-handoff.md` updated after meaningful work sessions
+  and periodically archive older rows so Codex-to-Claude handoff stays cheap.
 - [ ] Keep `docs/product/blob-v1-goals.md` aligned with roadmap changes.
 - [ ] Keep `AGENTS.md` updated when architecture or commands change.
 - [ ] Keep `README.md` focused on running and understanding the project.

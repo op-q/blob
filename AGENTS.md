@@ -11,6 +11,34 @@ never push to origin unless explicitly asked. If a background agent is forced to
 stage edits in a temporary worktree, it must fast-forward the result onto `dev`
 and delete that branch immediately so nothing else lingers.
 
+## Coding Agent Defaults
+
+Human instructions for the current task override the model division below.
+These are cost and focus defaults, not capability restrictions.
+
+- Codex Sol is the normal primary implementation agent. It owns repository
+  investigation, concrete planning, implementation, tests and checks, fixing
+  failures caused by its change, final diff inspection, and evidence-backed
+  reporting.
+- Claude Fable is selective. Use it for materially ambiguous architecture,
+  difficult investigations where accumulated context matters, or high-risk
+  review involving security, authorization, data loss, migrations, concurrency,
+  compatibility, or architectural invariants. Do not spend Fable tokens on
+  routine implementation, mechanical edits, obvious type/lint repair, or
+  established patterns.
+- Codex must verify Fable guidance against the current repository before
+  implementing it and record material contradictions or deviations. Neither
+  model is automatically correct.
+- For deeply coupled work, Fable may investigate or implement end to end when a
+  handoff would discard essential context; Codex should then independently
+  review and validate the result.
+- Significant cross-model work uses the active `docs/plans/` file plus compact
+  implementation and review reports. Pass focused briefs, relevant files or
+  diffs, constraints, and unresolved decisions—not full conversation history.
+
+The detailed escalation criteria, handoff shape, reusable prompts, and workflow
+change process live in `docs/dev/autonomous-agent-workflow.md`.
+
 ## Product Thesis
 
 This is a server-first assistant operator prototype named Blob.
@@ -134,9 +162,10 @@ home.
 - `docs/CODEX_COMMANDS.md`: short commands for common validation and setup.
 - `docs/dev/autonomous-agent-workflow.md`: dev-first workflow and prompt
   templates for Codex, Claude, and future coding-worker coordination.
-- `docs/saves/blob-version-history.md`: cross-agent handoff save for Codex, Claude,
-  and future agents; includes current save, message-level work history, small
-  goals, and V1 continuity notes.
+- `docs/saves/current-handoff.md`: cross-agent handoff save for Codex, Claude,
+  and future agents; includes current save, recent message-level work history,
+  small goals, and V1 continuity notes. Older rows live under
+  `docs/saves/archive/`.
 - `docs/plans/`: full AI-created plans; save the entire plan text there, then
   update `[ ]` / `[x]` progress as work lands.
 - `docs/users/maintainer/memory.md`: owner/developer workflow memory for how to
@@ -217,7 +246,11 @@ home.
   should be server-owned metadata, not base theme creep.
 - Keep the mobile face Rive-only. If no real `.riv` file is configured or Rive
   fails, render reserved blank space instead of falling back to a code-driven
-  SVG face.
+  SVG face. The only allowed exception is one product-approved static mascot
+  image behind `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot`: a plain image in the
+  same reserved face space with no animation, no face-state mapping, and no
+  per-state sprites. The default fallback stays blank, and no mascot asset
+  ships until the owner approves it.
 - Keep the desktop app as a transparent always-on-top Blob Rive face/listener
   overlay. It should be draggable and sit above other programs; do not turn it
   into a dashboard or generic chat window.
@@ -256,6 +289,11 @@ Every assistant response currently includes:
 - optional `content` — structured data shown alongside speech (lists, results,
   tables); voice-free. Keep data here, never in `speech`, so the personality
   stays intact and the model never garbles data it should not have written.
+- optional `blocks` — a tuple of already-serialized card dicts (`NewsCard`,
+  `MeterBlock`, `StatBlock`, `FeedBlock` from `server/ui`, each via its own
+  `as_dict()`) for clients that render structured cards. Additive to
+  `content`, not a replacement: clients that don't know about `blocks` ignore
+  it and keep working off `content`/`speech` alone.
 - optional `user_id`
 - optional `session_id`
 - optional Rive visual controls: `energy`, `prop`, `face_variant`,
@@ -278,8 +316,9 @@ Three behaviors keep this honest and useful:
   connector, never invent one or its connect steps, never collect credentials in
   chat). See `connector_grounding_lines` in `runtime.py`.
 - Connect intent: natural-language "connect X" / "please connect it" is answered
-  deterministically with the real connect step (web connect form or `/connect`)
-  before the model can guess. See `respond_to_connect_intent`.
+  deterministically with the real connect step (the server-owned mobile connect
+  prompt or `/connect`) before the model can guess. See
+  `respond_to_connect_intent`.
 - Codex do-loop: the first real natural-language-to-action path. Plain coding
   requests ("fix this bug", "ask codex to ...", or the connect -> "use it" ->
   task handshake) execute through the `codex_cloud` connector via
@@ -313,15 +352,24 @@ Keep personality grounded:
 
 ## Coding Rules
 
+- Before changing code, inspect the relevant implementation, tests,
+  configuration, and nearby conventions. Verify assumptions against the repo,
+  identify expected behavior and acceptance criteria, and make a concise plan
+  for meaningful multi-file work. Surface unresolved architecture decisions
+  before starting a large change.
+- Make the smallest coherent change that fully satisfies the task. Do not add
+  unrequested features, speculative abstractions, hypothetical future-proofing,
+  unrelated cleanup, or behavior changes outside the task. Reuse established
+  patterns and preserve public behavior unless the task explicitly changes it.
 - Follow existing Python standard-library style.
 - Keep new code small and explicit.
 - Add abstractions only when they protect a real boundary.
 - Add tests for behavior changes.
 - Keep docs in sync with architecture changes.
 - Update `docs/checklist.md` when work adds or completes a checkpoint.
-- Update `docs/saves/blob-version-history.md` after meaningful work sessions so
-  Codex, Claude, or future agents can recover the current save, message-level
-  work history, small goals, and V1 direction when tokens run out.
+- Update `docs/saves/current-handoff.md` after meaningful work sessions so
+  Codex, Claude, or future agents can recover the current save, recent work
+  history, small goals, and V1 direction when tokens run out.
 - When Codex, Claude, or another agent creates a multi-step plan in plan mode,
   save the full plan in `docs/plans/<topic>-plan-YYYY-MM-DD.md` before or as
   implementation starts. Do not compress it down to a chat summary: preserve
@@ -330,7 +378,7 @@ Keep personality grounded:
   as work progresses by changing finished items from `[ ]` to `[x]`, adding
   brief notes for blockers or changed scope, mirroring roadmap-level progress
   into `docs/checklist.md`, and linking the plan from
-  `docs/saves/blob-version-history.md` when it becomes the active handoff path.
+  `docs/saves/current-handoff.md` when it becomes the active handoff path.
 - Keep Supabase migrations and local storage schema conceptually aligned until
   SQLite is removed.
 - Add or update a service doc before enabling a real external connector.
@@ -374,6 +422,13 @@ Run the root repo check:
 npm run check
 ```
 
+Run the end-of-session gate before finishing any work session (never-touch
+guard, paired-file duties, suite + skip trap, save-row paste block):
+
+```bash
+.venv/bin/python scripts/agent_preflight.py
+```
+
 Install and check the mobile app:
 
 ```bash
@@ -387,6 +442,7 @@ Run and check the web app:
 corepack prepare pnpm@11.7.0 --activate
 pnpm --dir apps/web dev
 pnpm --dir apps/web typecheck
+pnpm --dir apps/web test
 pnpm --dir apps/web build
 ```
 

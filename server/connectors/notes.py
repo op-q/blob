@@ -4,7 +4,13 @@ from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import uuid4
 
-from .services import ServiceAction, ServiceRequest, ServiceResult, ServiceResultStatus
+from .services import (
+    ActionParameter,
+    ServiceAction,
+    ServiceRequest,
+    ServiceResult,
+    ServiceResultStatus,
+)
 
 
 @dataclass(frozen=True)
@@ -112,22 +118,62 @@ class NotesConnector:
         ServiceAction(
             name="create",
             description="Create a standalone note.",
+            parameters=(
+                ActionParameter("title", "string", False, "Optional note title."),
+                ActionParameter(
+                    "body",
+                    "string",
+                    False,
+                    "Optional note body; title or body must be provided.",
+                ),
+            ),
         ),
         ServiceAction(
             name="search",
             description="Search notes.",
+            parameters=(
+                ActionParameter("query", "string", True, "Words to find in notes."),
+                ActionParameter("limit", "integer", False, "Maximum notes to return."),
+            ),
         ),
         ServiceAction(
             name="list",
             description="List recent notes.",
+            parameters=(
+                ActionParameter("limit", "integer", False, "Maximum notes to return."),
+            ),
         ),
         ServiceAction(
             name="append",
             description="Append text to an existing note.",
+            parameters=(
+                ActionParameter(
+                    "note_id",
+                    "string",
+                    True,
+                    "Note id prefix or words matching the note.",
+                ),
+                ActionParameter("text", "string", True, "Text to append."),
+            ),
         ),
         ServiceAction(
             name="update",
             description="Replace an existing note title or body.",
+            parameters=(
+                ActionParameter(
+                    "note_id",
+                    "string",
+                    True,
+                    "Note id prefix or words matching the note.",
+                ),
+                ActionParameter("title", "string", False, "Replacement title."),
+                ActionParameter(
+                    "body",
+                    "string",
+                    False,
+                    "Replacement body; title or body must be provided.",
+                ),
+            ),
         ),
     )
 

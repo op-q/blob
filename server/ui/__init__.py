@@ -2,16 +2,26 @@
 
 from .primitives import (
     ActionStyle,
+    Block,
+    FeedBlock,
     IconName,
+    MeterBlock,
+    NewsCard,
     PillButton,
+    StatBlock,
     UIBlock,
     connector_prompt,
 )
 
 __all__ = [
     "ActionStyle",
+    "Block",
+    "FeedBlock",
     "IconName",
+    "MeterBlock",
+    "NewsCard",
     "PillButton",
+    "StatBlock",
     "UIBlock",
     "connector_prompt",
 ]

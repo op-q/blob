@@ -88,7 +88,12 @@ Full AI-created plans. These files preserve the entire plan context, phases,
 risks, validation steps, and prompts so work can resume across token limits and
 machines. Keep progress updated with `[ ]` and `[x]`.
 
-- `mobile-first-mvp-plan-2026-07-07.md` — recovered full mobile-first MVP plan.
+- `plans/README.md` — the plan contract every agent follows plus the full
+  index (active plans and the 2026-07-07 hard-problems library: autopilot
+  completion, scheduler/routines, companion concurrency, self-building
+  connectors, token-aware delegation, OAuth + remote MCP, Postgres/hosted).
+- `mobile-first-mvp-plan-2026-07-07.md` — recovered full mobile-first MVP plan
+  (the current active handoff path).
 - `docs-organization-plan-2026-07-07.md` — proposed docs split and cleanup plan.
 
 ## Services (`services/`)
@@ -134,10 +139,22 @@ Exploratory test reports and repeatable test recipes.
 
 Local setup notes for specific tools.
 
-- `autonomous-agent-workflow.md` — dev-first workflow and prompt templates for
-  coordinating Codex, Claude, or future coding workers.
+- `local-development.md` — the full "run Blob locally, tune its brain, and talk
+  to the live API" guide; the deep companion to the root `README.md` quick
+  start (reasoning-provider tuning, voice, terminal behavior, memory env, the
+  HTTP/WebSocket surface, clients, and hosted setup links).
+- `agent-preflight.md` — the one-command end-of-session gate every agent
+  runs (`scripts/agent_preflight.py`): never-touch guard on the diff,
+  paired-file duties, suite + skip trap, typecheck nudge.
+- `autonomous-agent-workflow.md` — the Codex Sol/Claude Fable division of work,
+  architecture escalation, selective review, durable handoffs, reusable
+  prompts, and controlled workflow evolution.
 - `deploy-fly.md` — Fly.io deploy steps for the hosted API at
   api.ponchii.com, with owner-only moments marked.
+- `email-templates/` — source of truth for every email Blob sends: one folder
+  per template (`body.html` + `body.txt`), subjects/variables and the
+  Postmark-vs-Supabase destination split in its README
+  (see `docs/services/postmark.md`).
 - `desktop-install.md` — one-command desktop installer target and hosted
   install-script rules.
 - `mobile-rive-dev-build.md` — fresh-computer mobile, Rive, and EAS dev-build
@@ -147,8 +164,10 @@ Local setup notes for specific tools.
 
 Lightweight cross-agent handoff files:
 
-- `saves/blob-version-history.md` — current save, message-level work history,
+- `saves/README.md` — save-file map and archive rules.
+- `saves/current-handoff.md` — current save, recent message-level work history,
   small goals, and V1 continuity for Codex/Claude handoff.
+- `saves/archive/` — monthly archives of older message-log rows.
 - `saves/rive-character-handoff.md` — designer handoff for authoring the
   actual `.riv` art.
 

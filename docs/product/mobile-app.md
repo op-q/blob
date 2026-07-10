@@ -31,6 +31,13 @@ privacy, terms, help, billing, docs, or settings links to the signed-in Blob
 screen. Those live on the web product surface or appear as temporary
 Blob-summoned reference components when the user asks.
 
+An expired trial is a narrow account-access exception, not permanent
+navigation. The server forces Blob asleep and the app shows one temporary
+subscription-required card, disables the mic and composer, and rechecks access
+when the app returns to the foreground. Store builds do not include an external
+payment link or checkout call to action unless the owner has enrolled in the
+applicable storefront program and implemented its required APIs.
+
 ## Visual Mode
 
 The mobile app is light-mode only for now. It should not offer a dark-mode
@@ -130,6 +137,13 @@ face is distracting or no real `.riv` file exists, and `rive` once a real Rive
 file is available. The app should not show a broken or half-designed character
 just because a renderer exists.
 
+When the face space would otherwise be blank (renderer `none`, missing `.riv`,
+or Rive failure), `EXPO_PUBLIC_BLOB_FACE_FALLBACK=mascot` may show one
+product-approved static mascot image in the reserved space: a plain image, no
+animation, no face-state mapping, no per-state sprites. The default stays
+blank, and nothing ships until the owner approves the actual mascot asset. See
+[`blob-face-language.md`](./blob-face-language.md) for the full policy.
+
 ## Interaction Rule
 
 Blob is always the anchor. Everything else is temporary.
@@ -178,6 +192,14 @@ Examples:
 - file summary
 - code task status
 - auth or permission prompt
+- subscription-required access prompt
+
+Temporary components that accept user input, files, drafts, or approvals must
+be lossless. They should track dirty/saving/error state, retry failed saves with
+backoff, preserve recoverable local drafts across app background/reload, compare
+draft timestamps against the latest server update before restoring, and strip
+client-only fields before persisting. If a user might lose work by leaving a
+component, Blob or the client must warn before the surface disappears.
 
 Components should feel like things Blob is showing the user, not destinations
 the user navigated to.

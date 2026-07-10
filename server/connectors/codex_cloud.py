@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .services import ServiceAction, ServiceRequest, ServiceResult
+from .services import ActionParameter, ServiceAction, ServiceRequest, ServiceResult
 
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
@@ -23,6 +23,10 @@ CODEX_ACTIONS: tuple[ServiceAction, ...] = (
         requires_approval=False,
         risk_level="read",
         policy_status="allowed",
+        parameters=(
+            ActionParameter("prompt", "string", True, "Coding question for Codex."),
+            ActionParameter("model", "string", False, "Optional Codex model override."),
+        ),
     ),
     ServiceAction(
         name="submit_task",
@@ -30,6 +34,21 @@ CODEX_ACTIONS: tuple[ServiceAction, ...] = (
         requires_approval=True,
         risk_level="write",
         policy_status="allowed",
+        parameters=(
+            ActionParameter(
+                "task",
+                "string",
+                True,
+                "Concrete coding implementation task.",
+            ),
+            ActionParameter(
+                "context",
+                "string",
+                False,
+                "Optional repository or project context.",
+            ),
+            ActionParameter("model", "string", False, "Optional Codex model override."),
+        ),
     ),
     ServiceAction(
         name="check_key",

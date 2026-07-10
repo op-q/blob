@@ -14,7 +14,7 @@ description: >
 Blob is a server-first assistant operator: the Python server owns state,
 policy, approvals, and personality; a local Ollama model is the (replaceable)
 brain; terminal/mobile/web/desktop are thin clients. Canonical repo contract:
-`AGENTS.md` → then `docs/saves/blob-version-history.md` for current state.
+`AGENTS.md` → then `docs/saves/current-handoff.md` for current state.
 Library verified against the repo on 2026-07-03.
 
 ## Session start ritual (any task)

@@ -3,10 +3,10 @@
 Every major investigation, dead end, rejected fix, and replacement, so nobody
 re-fights a settled battle. Status legend: **FIXED-verified** = fix confirmed
 present in code on `dev` as of 2026-07-03; **recorded-only** = documented in
-the save file (`docs/saves/blob-version-history.md`) but the claim is external/
+the save file (`docs/saves/current-handoff.md`) but the claim is external/
 runtime state not verifiable from the repo.
 
-Primary sources: the save file Message Log; `git log` on `dev` (41 commits);
+Primary sources: the save file Recent Message Log; `git log` on `dev` (41 commits);
 direct code reads. Key commits: `61d4f26` (Sleepy Collector + local brain +
 model-first flip), `71c46be` (connect flow hardening + /codex), `ecc795e`
 (connector grounding), `8e46d09` (Ollama Cloud + gremlin tone), `6c87efa`

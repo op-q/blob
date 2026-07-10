@@ -48,6 +48,10 @@ class AssistantResponse:
     # voice-free. Keeping them separate stops data from drowning the personality
     # and stops the model from garbling data it should never have written.
     content: str | None = None
+    # Structured card data (news/meter/stat/feed blocks, already `as_dict()`'d
+    # by `server.ui`) for clients that render them. Additive to `content`, not
+    # a replacement — clients that don't know about `blocks` just ignore it.
+    blocks: tuple[dict[str, object], ...] | None = None
     user_id: str | None = None
     session_id: str | None = None
     needs_connect: str | None = None

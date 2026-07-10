@@ -1,4 +1,5 @@
 import unittest
+import json
 import os
 import sqlite3
 import sys
@@ -394,7 +395,7 @@ class RuntimeTests(unittest.TestCase):
             )
             self.assertIn("Approval required:", packet.content or "")
             self.assertIn(
-                "docs/saves/blob-version-history.md", packet.content or ""
+                "docs/saves/current-handoff.md", packet.content or ""
             )
             self.assertIn("Agent target: Codex", codex_packet.content or "")
             self.assertIn("Agent target: Claude", claude_packet.content or "")
@@ -2608,11 +2609,22 @@ def _fake_weather_http(url, params):
     }
 
 
+def _weather_tool_speech(location: str) -> str:
+    return (
+        "```blob-tool\n"
+        '{"connector":"weather","action":"current","parameters":'
+        f'{{"location":"{location}"}}}}\n'
+        "```"
+    )
+
+
 class WeatherDoLoopTests(unittest.TestCase):
     def test_weather_in_place_fetches_and_splits_speech_from_content(self) -> None:
         from unittest import mock
 
-        provider = FixedReasoningProvider(ReasoningResponse(speech="MODEL SPOKE"))
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech=_weather_tool_speech("Stockholm"))
+        )
         runtime = AssistantRuntime(reasoning_provider=provider)
 
         with mock.patch(
@@ -2622,30 +2634,44 @@ class WeatherDoLoopTests(unittest.TestCase):
                 TerminalMessage(text="what is the weather in Stockholm")
             )
 
-        # The model never speaks; weather data lands in content, voice in speech.
-        self.assertIsNone(provider.last_request)
+        # The model proposes; the server executes and keeps exact data in content.
+        self.assertIsNotNone(provider.last_request)
+        self.assertIn(
+            "weather.current(location:string required)",
+            provider.last_request.messages[0].content,
+        )
         self.assertEqual(response.caption, "Weather")
         self.assertNotIn("Stockholm", response.speech)
-        self.assertIn("Stockholm, Sweden", response.content)
-        self.assertIn("overcast", response.content)
-        self.assertIn("7.2", response.content)
+        content = json.loads(response.content)
+        self.assertEqual(content["tool"], "weather.current")
+        self.assertEqual(content["data"]["location"], "Stockholm, Sweden")
+        self.assertEqual(content["data"]["description"], "overcast")
+        self.assertEqual(content["data"]["temperature_c"], 7.2)
 
     def test_weather_without_location_asks_then_fetches(self) -> None:
         from unittest import mock
 
-        runtime = AssistantRuntime()
+        provider = SequenceReasoningProvider(
+            (
+                "Which place should I check?",
+                _weather_tool_speech("Stockholm"),
+            )
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
 
         ask = runtime.respond(TerminalMessage(text="fetch some weather info"))
-        self.assertEqual(ask.caption, "Weather")
-        self.assertTrue(runtime.reflex_state.awaiting_weather_location)
+        self.assertIn("Which place", ask.speech)
 
         with mock.patch(
             "server.connectors.weather._http_json", side_effect=_fake_weather_http
         ):
             result = runtime.respond(TerminalMessage(text="stockholm"))
 
-        self.assertIn("Stockholm, Sweden", result.content)
-        self.assertFalse(runtime.reflex_state.awaiting_weather_location)
+        self.assertEqual(
+            json.loads(result.content)["data"]["location"],
+            "Stockholm, Sweden",
+        )
+        self.assertEqual(len(provider.requests), 2)
 
     def test_recurring_weather_stays_a_routine_not_a_fetch(self) -> None:
         # "every morning" is a routine, not a one-shot lookup: it must NOT hit the
@@ -2663,7 +2689,7 @@ class WeatherDoLoopTests(unittest.TestCase):
 
         http.assert_not_called()
         self.assertIn("global routine", response.speech)
-        self.assertFalse(runtime.reflex_state.awaiting_weather_location)
+        self.assertIsNone(runtime.reflex_state.pending_routine_location)
 
 
 class WeatherConnectorTests(unittest.TestCase):

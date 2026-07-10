@@ -1,0 +1,24 @@
+# Blob Sprites — Waiting for Approval (`face_state 9`)
+
+The "can I? please?" pose: holds a cartridge/treasure out toward the user with
+both arms, hopeful tilt, waiting. Default variant: **regular**.
+
+See [README.md](README.md) for shared rules. Each block is self-contained.
+
+## regular — `face_variant 0` (default) → `waiting-for-approval_regular.png`
+
+```
+Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: one rounded, slightly wobbly rust/chestnut slime with two short stubby arms and two pointed dark-tipped red panda ears on top. Face markings: cream muzzle patch, small dark-brown nose, cheek fluff, and rust tear-track streaks running down under each eye. Eyes are soft and rounded (never mechanical blocks) with a faint inner glow that acts as a status light; the left eye sits half-lidded and sleepy while the right eye is more open (signature lopsided look). Mostly a soft critter — only tiny robot tells. Strict palette: rust/chestnut body, cream face patches, dark-brown outline and markings, nothing else. Crisp pixel art, chunky visible pixels, no anti-aliasing, no blur, no smoothing, clean dark-brown outline around the whole silhouette. One character only, centered, fully transparent background — no scene, no floor, no UI, no text, no glow or shadow behind the character. 256x256 transparent PNG, character fills ~70-85% of the canvas with even padding. Keep the same body silhouette, ear shape/position, arm style, face layout and palette as every other Blob sprite. THIS SPRITE — waiting_for_approval, regular: holding a small software cartridge out toward the viewer with both stubby arms, offering it up; body tilted hopefully; ears up; eyes open and expectant; small hopeful mouth. A polite "can I?" beat. Avoid here: no other props, not sad, keep it hopeful.
+```
+
+## hopeful — `face_variant 1` → `waiting-for-approval_hopeful.png`
+
+```
+Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: one rounded, slightly wobbly rust/chestnut slime with two short stubby arms and two pointed dark-tipped red panda ears on top. Face markings: cream muzzle patch, small dark-brown nose, cheek fluff, and rust tear-track streaks running down under each eye. Eyes are soft and rounded (never mechanical blocks) with a faint inner glow that acts as a status light; the left eye sits half-lidded and sleepy while the right eye is more open (signature lopsided look). Mostly a soft critter — only tiny robot tells. Strict palette: rust/chestnut body, cream face patches, dark-brown outline and markings, nothing else. Crisp pixel art, chunky visible pixels, no anti-aliasing, no blur, no smoothing, clean dark-brown outline around the whole silhouette. One character only, centered, fully transparent background — no scene, no floor, no UI, no text, no glow or shadow behind the character. 256x256 transparent PNG, character fills ~70-85% of the canvas with even padding. Keep the same body silhouette, ear shape/position, arm style, face layout and palette as every other Blob sprite. THIS SPRITE — waiting_for_approval, hopeful: holding the small cartridge out with both arms, both eyes wide and bright, ears perked all the way up, an eager hopeful smile. Really wants a yes. Avoid here: no other props, keep it bright and cute not desperate.
+```
+
+## pleading — `face_variant 2` → `waiting-for-approval_pleading.png`
+
+```
+Pixel-art game sprite of "Blob", a cute sleepy red-panda slime companion. Body: one rounded, slightly wobbly rust/chestnut slime with two short stubby arms and two pointed dark-tipped red panda ears on top. Face markings: cream muzzle patch, small dark-brown nose, cheek fluff, and rust tear-track streaks running down under each eye. Eyes are soft and rounded (never mechanical blocks) with a faint inner glow that acts as a status light; the left eye sits half-lidded and sleepy while the right eye is more open (signature lopsided look). Mostly a soft critter — only tiny robot tells. Strict palette: rust/chestnut body, cream face patches, dark-brown outline and markings, nothing else. Crisp pixel art, chunky visible pixels, no anti-aliasing, no blur, no smoothing, clean dark-brown outline around the whole silhouette. One character only, centered, fully transparent background — no scene, no floor, no UI, no text, no glow or shadow behind the character. 256x256 transparent PNG, character fills ~70-85% of the canvas with even padding. Keep the same body silhouette, ear shape/position, arm style, face layout and palette as every other Blob sprite. THIS SPRITE — waiting_for_approval, pleading: cartridge held out with both arms, body in an exaggerated please-tilt leaning toward the viewer; big pleading eyes; both ears perked and pressed forward; a tiny hopeful pout. Extra "pretty please", still cute not distressed. Avoid here: no tears, no other props, keep it playful.
+```

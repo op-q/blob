@@ -1,0 +1,12 @@
+Hi. Blob here.
+
+Your account has been asleep for almost a year — no subscription, nothing for
+me to do except keep your things safe. House rule: accounts that sleep for 12
+months get cleaned up, and yours is scheduled for deletion on {{delete_date}}.
+That removes everything — memories, projects, settings.
+
+If you want to keep it, come back and subscribe before then: {{action_url}}
+
+If not, no hard feelings. I will tidy up quietly and go back to sleep.
+
+Retention policy: {{action_url}}/terms
