@@ -1,0 +1,11 @@
+Hi. Blob here.
+
+Type this code where you were signing up — your free trial starts the moment
+you confirm:
+
+{{ .Token }}
+
+It expires soon, so don't nap on it. I would.
+
+Didn't create a Blob account? Ignore this email — nothing happens without the
+code.

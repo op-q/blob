@@ -245,8 +245,21 @@ which brain is active.
 - [ ] Add a simple transcript/history view command for local testing.
 - [ ] Install Supabase CLI locally before the first hosted DB push.
 - [ ] Push Supabase migrations and seed changes to the hosted project when ready.
-- [ ] Define full account deletion cleanup for billing records, connector
-  grants, memory, notes, and audit retention.
+- [x] Clean up Stripe on web account deletion: the delete route cancels the
+  subscription and deletes the Stripe customer before the auth user is
+  removed (remaining paid time forfeited, no refund — stated in `/terms`,
+  the purchase modal, and the delete form), idempotent when Stripe objects
+  are already gone.
+- [ ] Define remaining account deletion cleanup for connector grants, memory,
+  notes, and audit retention.
+- [x] Add the dormant-account purge job promised in `/terms`: the
+  `/api/cron/purge-dormant` web route warns via Postmark template at ~11
+  months lapsed and purges (Stripe teardown, then auth user) at 12 months
+  with a 30-day minimum notice; rule in `lib/server/dormancy.ts`, state in
+  `account_access.dormancy_warned_at` (migration 0018 + SQLite mirror).
+  Owner steps before live (see `docs/services/postmark.md`): create the
+  Postmark server/sender/template, set the four secrets, push migration
+  0018, schedule the pg_cron job.
 
 ## Milestone 2: Durable Memory + Notes
 

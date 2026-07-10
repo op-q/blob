@@ -146,6 +146,10 @@ Local setup notes for specific tools.
   coordinating Codex, Claude, or future coding workers.
 - `deploy-fly.md` — Fly.io deploy steps for the hosted API at
   api.ponchii.com, with owner-only moments marked.
+- `email-templates/` — source of truth for every email Blob sends: one folder
+  per template (`body.html` + `body.txt`), subjects/variables and the
+  Postmark-vs-Supabase destination split in its README
+  (see `docs/services/postmark.md`).
 - `desktop-install.md` — one-command desktop installer target and hosted
   install-script rules.
 - `mobile-rive-dev-build.md` — fresh-computer mobile, Rive, and EAS dev-build
