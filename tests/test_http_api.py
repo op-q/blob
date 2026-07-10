@@ -3,6 +3,7 @@ import time
 import unittest
 import importlib.util
 import sqlite3
+from unittest import mock
 
 from server.assistant_api.app import create_app
 from server.assistant_api.http import assistant_response_to_dict, create_fastapi_app
@@ -32,6 +33,17 @@ from server.reasoning.models import ReasoningRequest, ReasoningResponse
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "FastAPI is optional")
 class HttpApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Route/serialization tests isolate themselves from hosted billing.
+        # Entitlement behavior, including fail-closed infra cases, is covered
+        # in tests/test_http_entitlement_gate.py.
+        patcher = mock.patch(
+            "server.assistant_api.http._caller_is_entitled",
+            return_value=True,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_response_serializer_omits_or_includes_optional_face_controls(self) -> None:
         minimal = assistant_response_to_dict(
             AssistantResponse(

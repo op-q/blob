@@ -18,9 +18,13 @@ There are no passwords.
 
 Every new account gets 3 days of full access.
 
-The trial window is stored server-side in `public.account_access.trial_ends_at`,
-set to `now() + 3 days` by the Supabase signup trigger (`handle_new_user`).
-During the trial the user can try every feature in the current product.
+The trial starts only after Supabase verifies the email. Migration 0016 stores
+that moment in `public.account_access.trial_started_at` from
+`auth.users.email_confirmed_at` and sets `trial_ends_at` exactly 3 days later.
+An unverified account has no ticking trial window. The verification trigger
+fills the window only when `trial_started_at` is still null, so changing or
+re-verifying an email cannot reset the trial. During the trial the user can try
+every feature in the current product.
 
 ## Access Enforcement
 
@@ -38,25 +42,31 @@ copy in application code. The server gates each turn by calling
 - `profiles.subscription_status` is `active`/`trialing`, OR
 - `now()` is before `account_access.trial_ends_at`.
 
-When none of those hold, the message and live-session routes stop doing work:
+When none of those hold, every authenticated assistant surface stops doing
+work before it reaches the runtime, audio transcription, connector execution,
+or stored results:
 
-- **Text (`/v1/message`)**: Blob returns the sleeping face and a short, in-
-  character line saying the free run is over and pointing to the website —
-  never a cold error. He will not work for free.
-- **Voice (`/v1/sessions`)**: fails closed (no live session) for now; a nicer
-  sleeping handshake for the live path is a tracked follow-up in
-  `docs/plans/trial-access-gate-plan-2026-07-09.md`.
+- **Text, audio, and idle nudges** return Blob's sleeping response without
+  running the model, STT, or a tool.
+- **Live session creation and connector/task/work endpoints** return the same
+  structured response with HTTP 402.
+- **Live WebSockets** send the sleeping response with `mic_open=false` and
+  close if access is absent at connection time or expires before the next
+  client event.
+- Responses carry `response_source=server-access-gate`, which lets thin clients
+  render the account-access state without inventing entitlement logic.
 
-The gate only applies to authenticated callers on the hosted path (Supabase +
-`DATABASE_URL` configured); local/offline callers have no user and are never
-gated. The `account_access` table is writable only by the service role, so a
-user cannot extend their own trial or self-promote to a bypass role.
+The gate only applies to authenticated callers on the hosted path. Local or
+offline callers have no user and are never gated. An authenticated caller fails
+closed when `DATABASE_URL` is missing or the entitlement read fails; hosted
+access must be positively authorized. The `account_access` table is writable
+only by the service role, so a user cannot extend their own trial or
+self-promote to a bypass role.
 
 ## Subscription
 
 After the 3-day trial expires:
 
-- The server sends the user an email explaining that a subscription is required to continue.
 - The subscription price is €15 per month. The number lives in one place in
   code — `apps/web/src/config/billing.ts` — so it never needs to be changed in
   more than one file. That file is display-only: the amount actually charged
@@ -64,10 +74,19 @@ After the 3-day trial expires:
   `docs/services/stripe.md`), so keep the two in sync by hand.
 - Subscription checkout and account billing are handled on the website
   (payments are web-only; Blob never runs an in-app purchase flow).
-- Future clients should reflect account status, but should avoid unsupported in-app purchase bypass language or flows.
+- Mobile reflects account status as a temporary sleeping/subscription-required
+  card and disables the mic and composer. It rechecks access when the app
+  returns to the foreground.
 
 ## Store Compliance
 
-Website billing must be implemented with current Apple App Store and Google Play rules in mind.
+Website billing must be implemented with current Apple App Store and Google
+Play rules in mind.
 
-If mobile apps are distributed through app stores later, subscription prompts, external links, calls to action, and account-management flows must be reviewed for the current storefront, region, and entitlement requirements before release.
+The default mobile card contains no outside-payment button, link, price, or
+checkout instruction. Google Play's Payments policy prohibits in-app buttons,
+links, messaging, and other calls to action that lead to another payment method
+unless the developer enrolls in an applicable program. Add an external payment
+link only after the owner enrolls the app, integrates the required APIs, and
+region-gates the flow. Last checked 2026-07-10:
+[`Google Play Payments policy`](https://support.google.com/googleplay/android-developer/answer/9858738).

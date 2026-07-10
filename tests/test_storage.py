@@ -44,6 +44,37 @@ class StorageTests(unittest.TestCase):
         user = repository.get("user-1")
         self.assertEqual(user, UserRecord(id="user-1", display_name="O", email="o@example.com"))
 
+    def test_account_access_schema_tracks_verified_trial_start(self) -> None:
+        columns = {
+            row["name"]
+            for row in self.connection.execute("PRAGMA table_info(account_access)")
+        }
+
+        self.assertIn("trial_started_at", columns)
+        self.assertIn("trial_ends_at", columns)
+
+    def test_existing_account_access_table_gets_trial_start_column(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            """
+            CREATE TABLE account_access (
+                user_id TEXT PRIMARY KEY,
+                role TEXT NOT NULL DEFAULT 'user',
+                trial_ends_at TEXT
+            )
+            """
+        )
+        self.addCleanup(connection.close)
+
+        initialize_database(connection)
+
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(account_access)")
+        }
+        self.assertIn("trial_started_at", columns)
+
     def test_connector_repository_seeds_default_connectors(self) -> None:
         registry = ServiceRegistry()
         for connector in default_connectors():

@@ -649,15 +649,18 @@ Goal: the same companion everywhere the user is, ready for more users than one.
   set real Stripe keys/price id, verify webhook delivery against a live
   endpoint, and decide on 3DS/SCA handling for the initial subscribe call.
 - [x] Enforce the 3-day free trial + role access in the database: new
-  `account_access(role, trial_ends_at)` table (Supabase 0014 + SQLite) and the
+  `account_access(role, trial_started_at, trial_ends_at)` table (Supabase
+  0014/0016 + SQLite) and the
   `public.is_entitled(uid)` rule function (Supabase 0015) as the single source
-  of truth; the server gates `/v1/message` (Blob goes to sleep) + `/v1/sessions`
-  (fails closed) by calling that function. See
+  of truth. Hardened 2026-07-10: the three days start at first verified email,
+  authenticated entitlement failures fail closed, every mobile work/voice/live
+  route is gated, and Android renders a sleeping subscription-required card
+  with mic/composer disabled and no unapproved outside-payment steering. See
   `docs/plans/trial-access-gate-plan-2026-07-09.md`. Follow-ups: full physical
-  RLS enforcement (server connects under the user's role); nicer sleeping
-  handshake for the live/voice path; a mobile "asleep — subscribe on web"
-  screen; unify the duplicated 3-day trial length across web config and the
-  migration; a DB-backed integration test for the SQL rule.
+  RLS enforcement (server connects under the user's role); unify the duplicated
+  3-day trial length across web display config and the migration; a DB-backed
+  integration test for the SQL rule; owner push of 0016 + live expiry and paid-
+  recovery rehearsal.
 - [ ] Validate the full loop end to end on terminal, API, mobile, and web with
   one shared account.
 

@@ -153,11 +153,11 @@ These are deterministic, in `personality.py` (`VoiceProfile`) and `session.py`:
 - knocked out: "Wow, lights out mid-thought. Thanks for that. Nothing's cleared, for the record."
 - waking from knockout: "Back. Still a little offended, but back."
 - trial lapsed with no subscription (forced sleep): Blob will not work for free.
-  He treats it as another nap in the pile and points the user at the website
-  for more time. Trying to wake him just gets the same sleepy wave-away, never
-  a cold paywall error and never an in-app purchase (payments are web-only).
-  Current line: "Our free stretch ran out, so I'm back in the pile for a nap.
-  Grab more time on the website and I'll dig myself out."
+  He treats it as another nap in the pile. Trying to wake him gets the same
+  sleepy wave-away, never a cold paywall error. The line stays payment-neutral
+  so store builds do not steer users to an outside checkout.
+  Current line: "The free stretch is over, so I'm back in the pile for a nap.
+  I need an active account before I can wake up again."
 
 ## Scriptedness
 

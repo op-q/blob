@@ -43,6 +43,13 @@ is here.
 - [`docs-organization-plan-2026-07-07.md`](./docs-organization-plan-2026-07-07.md)
   — checklist/docs split.
 
+## Done
+
+- [`trial-access-gate-plan-2026-07-09.md`](./trial-access-gate-plan-2026-07-09.md)
+  — completed 2026-07-10: database-owned roles/subscriptions, three-day trial
+  from verified email, fail-closed server gates, and Android forced-sleep UI.
+  Hosted migration push and physical-account rehearsal remain owner operations.
+
 ## Proposed (the hard-problems library, written 2026-07-07)
 
 Written to survive agent/token turnover; each has phases, gates, owner

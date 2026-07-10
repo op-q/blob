@@ -33,6 +33,7 @@ from .security import (
 from .session import AssistantResponse, FaceState, TerminalMessage
 
 SPEECH_AUDIO_TTL_SECONDS = 10 * 60
+ACCESS_GATE_RESPONSE_SOURCE = "server-access-gate"
 BACKGROUND_WORK_MARKERS = (
     "ask codex",
     "use codex",
@@ -109,21 +110,11 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.post("/v1/sessions")
-    def create_live_session(request: Request) -> dict[str, object]:
+    def create_live_session(request: Request) -> Any:
         caller = _caller_from_request_if_configured(request)
-        if not _caller_is_entitled(caller):
-            # Voice/live is gated hard for now: fail closed so a lapsed account
-            # cannot start a live session. The text path (/v1/message) returns
-            # the softer sleeping wave-away; a matching sleeping handshake for
-            # the live path is a tracked follow-up in the trial-access plan.
-            from fastapi import HTTPException
-
-            from .personality import DEFAULT_VOICE_PROFILE
-
-            raise HTTPException(
-                status_code=402,
-                detail=DEFAULT_VOICE_PROFILE.locked_sleep_line,
-            )
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return _access_gate_json_response(access_response)
         runtime_factory = (
             lambda: application.runtime_for_user(caller.user_id)
             if caller.user_id is not None
@@ -139,15 +130,23 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.get("/v1/connectors")
-    def list_connectors(request: Request) -> dict[str, object]:
-        runtime = _runtime_for_request(application, request)
+    def list_connectors(request: Request) -> Any:
+        caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return _access_gate_json_response(access_response)
+        runtime = _runtime_for_caller(application, caller)
         return {
             "connectors": runtime.connector_statuses(),
         }
 
     @fastapi_app.get("/v1/components")
-    def list_components(request: Request) -> dict[str, object]:
-        runtime = _runtime_for_request(application, request)
+    def list_components(request: Request) -> Any:
+        caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return _access_gate_json_response(access_response)
+        runtime = _runtime_for_caller(application, caller)
         return {
             "components": [
                 component_to_dict(component)
@@ -156,8 +155,12 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.get("/v1/task")
-    def get_current_task(request: Request) -> dict[str, object]:
-        runtime = _runtime_for_request(application, request)
+    def get_current_task(request: Request) -> Any:
+        caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return _access_gate_json_response(access_response)
+        runtime = _runtime_for_caller(application, caller)
         task = runtime.current_task()
         component = runtime.current_task_component()
         return {
@@ -169,10 +172,14 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.post("/v1/connectors/{connector_name}/connect")
-    async def connect_connector(connector_name: str, request: Request) -> dict[str, object]:
+    async def connect_connector(connector_name: str, request: Request) -> Any:
         from fastapi import HTTPException
 
-        runtime = _runtime_for_request(application, request)
+        caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return _access_gate_json_response(access_response)
+        runtime = _runtime_for_caller(application, caller)
 
         try:
             body = await request.json()
@@ -199,10 +206,14 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.post("/v1/connectors/mcp/admit")
-    async def admit_mcp_connector(request: Request) -> dict[str, object]:
+    async def admit_mcp_connector(request: Request) -> Any:
         from fastapi import HTTPException
 
-        runtime = _runtime_for_request(application, request)
+        caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return _access_gate_json_response(access_response)
+        runtime = _runtime_for_caller(application, caller)
 
         try:
             body = await request.json()
@@ -238,8 +249,12 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         }
 
     @fastapi_app.post("/v1/connectors/{connector_name}/disconnect")
-    def disconnect_connector(connector_name: str, request: Request) -> dict[str, object]:
-        runtime = _runtime_for_request(application, request)
+    def disconnect_connector(connector_name: str, request: Request) -> Any:
+        caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return _access_gate_json_response(access_response)
+        runtime = _runtime_for_caller(application, caller)
         response = runtime.respond_to_connector_connection_change(
             connector_name,
             status="not_connected",
@@ -253,8 +268,9 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     @fastapi_app.post("/v1/message")
     async def send_message(request: Request) -> dict[str, object]:
         caller = _caller_from_request_if_configured(request)
-        if not _caller_is_entitled(caller):
-            response = _sleeping_wave_away_response(caller)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            response = access_response
             chat_logger.log_response("http.locked.sleep", response)
             return assistant_response_to_dict(response)
         runtime = _runtime_for_caller(application, caller)
@@ -271,7 +287,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         if should_start_background_work(text, body):
             run = application.work_runs.start(
                 text,
-                lambda: runtime.respond(message),
+                lambda: _respond_if_entitled(caller, runtime, message),
                 user_id=caller.user_id,
             )
             response = background_ack_response(run)
@@ -293,10 +309,13 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         )
 
     @fastapi_app.get("/v1/work/{run_id}")
-    def get_work_run(run_id: str, request: Request) -> dict[str, object]:
+    def get_work_run(run_id: str, request: Request) -> Any:
         from fastapi import HTTPException
 
         caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return _access_gate_json_response(access_response)
         runtime = _runtime_for_caller(application, caller)
         run = application.work_runs.get(run_id, user_id=caller.user_id)
         if run is None:
@@ -309,7 +328,12 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
 
     @fastapi_app.post("/v1/nudge")
     async def send_idle_nudge(request: Request) -> dict[str, object]:
-        runtime = _runtime_for_request(application, request)
+        caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            chat_logger.log_response("http.locked.nudge", access_response)
+            return assistant_response_to_dict(access_response)
+        runtime = _runtime_for_caller(application, caller)
         response = runtime.respond_to_idle_nudge()
         chat_logger.log_response("http.nudge.response", response)
         return attach_speech_audio(
@@ -335,6 +359,12 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
     @fastapi_app.post("/v1/audio/message")
     async def audio_message(request: Request) -> dict[str, object]:
         caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            chat_logger.log_response("http.locked.audio", access_response)
+            payload = assistant_response_to_dict(access_response)
+            payload["transcript"] = ""
+            return payload
         runtime = _runtime_for_caller(application, caller)
         # Upload problems must come back Blob-shaped (error + face + speech),
         # never a bare 4xx/500 the voice loop can't render or speak.
@@ -464,7 +494,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         if should_start_background_work(transcript, {}):
             run = application.work_runs.start(
                 transcript,
-                lambda: runtime.respond(message),
+                lambda: _respond_if_entitled(caller, runtime, message),
                 user_id=caller.user_id,
             )
             response = background_ack_response(run)
@@ -529,6 +559,13 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             )
             await websocket.close(code=1008)
             return
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            await websocket.send_json(
+                _access_gate_live_event(access_response, session_id).to_dict()
+            )
+            await websocket.close(code=1008)
+            return
 
         for event in session.status_events():
             await websocket.send_json(event.to_dict())
@@ -537,6 +574,14 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             try:
                 raw_event = await websocket.receive_json()
             except WebSocketDisconnect:
+                return
+
+            access_response = _access_gate_response(caller)
+            if access_response is not None:
+                await websocket.send_json(
+                    _access_gate_live_event(access_response, session_id).to_dict()
+                )
+                await websocket.close(code=1008)
                 return
 
             if not isinstance(raw_event, dict):
@@ -873,13 +918,6 @@ def task_to_dict(task: Any, run_entries: list[Any]) -> dict[str, object] | None:
     }
 
 
-def _runtime_for_request(application: ApiApplication, request: Any) -> Any:
-    return _runtime_for_caller(
-        application,
-        _caller_from_request_if_configured(request),
-    )
-
-
 def _runtime_for_caller(application: ApiApplication, caller: CallerContext) -> Any:
     if caller.user_id is None:
         return application.runtime
@@ -916,17 +954,16 @@ def _caller_is_entitled(caller: CallerContext) -> bool:
 
     The gate only bites for authenticated callers on the hosted path (Supabase
     + Postgres configured). Local/offline callers have no ``user_id`` and are
-    always entitled, so nothing here runs in the terminal/dev path. Reads fail
-    OPEN on an infrastructure error (DB down, missing driver) so a transient
-    outage never locks paying users out — the trial/subscription truth still
-    gates once the read works again.
+    always entitled, so nothing here runs in the terminal/dev path. An
+    authenticated hosted caller must be positively authorized by the database;
+    missing configuration or an infrastructure error fails closed.
     """
     if caller.user_id is None:
         return True
 
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if not database_url:
-        return True
+        return False
 
     try:
         from server.storage.postgres import (
@@ -942,17 +979,51 @@ def _caller_is_entitled(caller: CallerContext) -> bool:
         finally:
             connection.close()
     except Exception:
-        # Fail OPEN on any infra error (DB down, driver missing, function not
-        # deployed yet) so a transient outage never locks paying users out.
-        return True
+        return False
+
+
+def _access_gate_response(caller: CallerContext) -> AssistantResponse | None:
+    if _caller_is_entitled(caller):
+        return None
+    return _sleeping_wave_away_response(caller)
+
+
+def _respond_if_entitled(
+    caller: CallerContext,
+    runtime: Any,
+    message: TerminalMessage,
+) -> AssistantResponse:
+    """Recheck queued work at execution time before running the assistant."""
+    access_response = _access_gate_response(caller)
+    if access_response is not None:
+        return access_response
+    return runtime.respond(message)
+
+
+def _access_gate_json_response(response: AssistantResponse) -> Any:
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        status_code=402,
+        content=assistant_response_to_dict(response),
+    )
+
+
+def _access_gate_live_event(
+    response: AssistantResponse,
+    session_id: str,
+) -> LiveServerEvent:
+    payload = assistant_response_to_dict(response)
+    payload["mic_open"] = False
+    payload["session_id"] = session_id
+    return LiveServerEvent("assistant.response", payload)
 
 
 def _sleeping_wave_away_response(caller: CallerContext) -> Any:
     """Blob's forced-sleep reply for a lapsed, unpaid account.
 
-    Blob will not work for free: he shows the sleeping face and points the user
-    at the website for more time. Payments are web-only, so this never implies
-    an in-app purchase.
+    Blob will not work for free: he shows the sleeping face and states the
+    account condition without steering a store build to outside payment.
     """
     from .personality import DEFAULT_VOICE_PROFILE
 
@@ -961,6 +1032,7 @@ def _sleeping_wave_away_response(caller: CallerContext) -> Any:
         caption="Asleep",
         speech=DEFAULT_VOICE_PROFILE.locked_sleep_line,
         user_id=caller.user_id,
+        response_source=ACCESS_GATE_RESPONSE_SOURCE,
     )
 
 

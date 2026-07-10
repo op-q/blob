@@ -1,14 +1,14 @@
 # Trial + Role Access Gate Plan
 
-Status: ACTIVE (started 2026-07-09)
+Status: done (completed 2026-07-10)
 Owner decisions captured this session (2026-07-09):
 
 - **Separate table** for roles/trial (not columns on profiles).
 - **Soft block as forced sleep**: when a trial expires with no subscription,
   Blob goes to sleep and cannot work. Trying to wake him gets a sleepy
   wave-away and he goes back to sleep. No cold paywall error.
-- **Payments are web-only.** The sleep line points the user at the website to
-  buy more time, never an in-app purchase flow.
+- **Payments are web-only.** Store builds show access state but do not steer to
+  an outside checkout unless the applicable storefront program is in place.
 - **Domain is ponchii.com / blob.ponchii.com / api.ponchii.com.** Never
   `lifbom`. Any lingering `blob.lifbom.com` default is wrong and should be
   fixed when touched.
@@ -75,8 +75,8 @@ entitled = role in {admin, comped}
   creating a live session.
 - [x] **P5 Personality.** Add the locked-sleep wave-away line to
   `VoiceProfile` (`personality.py`) and document the behavior in
-  `docs/personality/blob.md` (paired-file rule). Voice-safe, ≤2 sentences,
-  points at the website.
+  `docs/personality/blob.md` (paired-file rule). Voice-safe and ≤2 sentences;
+  P9 made it payment-neutral for store compliance.
 - [x] **P6 Tests.** Entitlement truth table; gate returns SLEEPING for an
   expired unpaid caller and passes through for an entitled one; local/anon
   caller is unaffected.
@@ -92,6 +92,17 @@ entitled = role in {admin, comped}
   under the user's `authenticated` role so RLS on user-owned tables blocks
   unentitled reads/writes at the data layer. `is_entitled` is already
   `security definer` so it can back those RLS policies when that step happens.
+- [x] **P9 Email-verified timing + Android-first enforcement (2026-07-10).**
+  Migration 0016 adds `trial_started_at`, realigns existing rows to
+  `auth.users.email_confirmed_at`, starts new trials only on first email
+  confirmation, and prevents re-verification from resetting the window. The
+  server now fails closed for authenticated callers and gates text, audio,
+  nudge, live, connector, task, component, and work routes before doing work;
+  live WebSockets recheck access and close the mic. Mobile detects the
+  server-access response, forces sleep, disables mic/composer, renders a
+  temporary subscription-required card, and rechecks on foreground. The card
+  intentionally has no external checkout link because Google Play requires
+  program enrollment and API integration before outside-payment steering.
 
 ## Testability note (P8)
 
@@ -99,10 +110,11 @@ Moving the rule into SQL means its truth table is no longer unit-tested in the
 stdlib suite (the old `tests/test_entitlements.py` tested the deleted Python
 copy). The gate BEHAVIOR is still covered by
 `tests/test_http_entitlement_gate.py` (locked → sleep + runtime skipped;
-entitled → passthrough; anon/no-DATABASE_URL → open). The SQL rule itself needs
-a live Postgres to test; a DB-backed integration test is a follow-up.
+entitled → passthrough; anonymous local → open; authenticated infra failure →
+closed). Migration 0016 also has a static contract test, but the SQL rule itself
+still needs a live Postgres integration test.
 
-## Risks / open items
+## Follow-ups
 
 - Per-request Postgres connection for the entitlement read follows the existing
   per-request `SupabaseAuthClient` pattern; fine for pre-launch traffic, note a
@@ -110,6 +122,8 @@ a live Postgres to test; a DB-backed integration test is a follow-up.
 - Trial length (3 days) is duplicated between the web config
   (`config/billing.ts`) and the migration interval; they must be changed
   together. Documented, not yet unified.
-- Mobile has no dedicated "you're asleep, subscribe on the web" screen yet;
-  MVP relies on the sleeping face + line. A richer locked screen is a
-  follow-up.
+- Push migration 0016 to hosted Supabase and prove the verification timestamp,
+  three-day boundary, expiry, paid recovery, admin, and comped cases against a
+  live account (owner operation).
+- Add a Play-compliant outside-payment link only after program enrollment,
+  required API integration, and regional handling exist.
