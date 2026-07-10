@@ -222,6 +222,9 @@ built from vector shapes (no PNG assets) so it scales and transitions cleanly.
 
 ## Build Split (who does what)
 
+- Ready-to-paste pixel-art image-generator prompts for every state and variant
+  live in [`sprites/`](sprites/) (one doc per `face_state`, self-contained prompt
+  per `face_variant`).
 - The actual `.riv` artboard, poses, and animation are authored in the **Rive
   editor** (visual art work), exposing the inputs above.
 - Code work (Codex): extend the response contract for `energy`/`prop`/variant,
