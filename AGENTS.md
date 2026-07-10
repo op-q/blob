@@ -422,6 +422,13 @@ Run the root repo check:
 npm run check
 ```
 
+Run the end-of-session gate before finishing any work session (never-touch
+guard, paired-file duties, suite + skip trap, save-row paste block):
+
+```bash
+.venv/bin/python scripts/agent_preflight.py
+```
+
 Install and check the mobile app:
 
 ```bash

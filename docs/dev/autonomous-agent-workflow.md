@@ -141,6 +141,9 @@ When asked to continue work on this repository, the acting agent should:
    the current save and checklist.
 7. Implement one coherent slice and validate it.
 8. Update the active plan, checklist, and save file as required by `AGENTS.md`.
+9. Run the end-of-session gate before finishing:
+   `.venv/bin/python scripts/agent_preflight.py` (see
+   `docs/dev/agent-preflight.md`).
 
 ## Autonomy And Stop Conditions
 
