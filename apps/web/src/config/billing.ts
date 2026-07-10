@@ -10,5 +10,6 @@ export const CURRENCY_SYMBOL = "€";
 export const SUBSCRIPTION_PRICE = 15;
 export const PRICE_LABEL = `${CURRENCY_SYMBOL}${SUBSCRIPTION_PRICE}`;
 
+// Display copy only. Supabase migration 0016 owns the real three-day window
+// and starts it from auth.users.email_confirmed_at.
 export const TRIAL_DURATION_DAYS = 3;
-export const TRIAL_DURATION_MS = TRIAL_DURATION_DAYS * 24 * 60 * 60 * 1000;

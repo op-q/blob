@@ -50,5 +50,7 @@ jobs:
         run: pnpm --dir apps/web install --frozen-lockfile
       - name: Typecheck
         run: npm run web:typecheck
+      - name: Tests
+        run: pnpm --dir apps/web test
       - name: Build
         run: npm run web:build

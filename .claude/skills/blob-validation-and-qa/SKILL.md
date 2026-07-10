@@ -41,12 +41,10 @@ EXPECTED (loud-failure tests), not failures — trust the final `OK`.
 
 Run one module fast: `.venv/bin/python -m unittest tests.test_runtime -v`.
 
-**Discovery trap (verified 2026-07-03):** `tests/server/` has no
-`__init__.py`, so `discover -s tests` does NOT run
-`tests/server/test_platform_structure.py` (3 tests, incl. the connector
-registry pin). Run it explicitly:
-`.venv/bin/python -m unittest tests.server.test_platform_structure`.
-The 280 count above EXCLUDES these 3.
+**Former discovery trap (fixed 2026-07-10):** the platform-structure tests now
+live at `tests/test_platform_structure.py`, so normal discovery runs the
+connector registry pin. Do not move tests back under an undiscovered nested
+directory.
 
 ## When tests are REQUIRED
 
@@ -69,7 +67,7 @@ Triggers: `pull_request` and `push` to **main only**. Consequences:
 
 | Test | Pins | When you must update it |
 |---|---|---|
-| `tests/server/test_platform_structure.py` | The sorted 8-name connector registry | Adding/removing a connector. **Not in the discover run** — invoke directly (see discovery trap above) |
+| `tests/test_platform_structure.py` | The sorted connector registry | Adding/removing a connector. It is part of normal discovery. |
 | `tests/test_assistant.py::test_face_state_numbers_match_rive_contract_order` (`:15`) | FaceState enum order ↔ Rive 0–14 mapping | Any FaceState change |
 | `tests/test_personality.py` (14 tests) | Personality/voice guard behavior | Personality edits (`blob-personality-voice`) |
 | `tests/test_reasoning_ollama_provider.py` | num_predict cloud floor + env parsing | Provider knob changes |
@@ -102,5 +100,5 @@ injection for HTTP connectors, the fake stdio MCP server
 
 - Current counts: run ladder step 1 and 1b, compare skips.
 - CI triggers: `grep -n -A4 "^on:" .github/workflows/ci.yml`
-- Pin tests alive: `grep -n "codex_cloud" tests/server/test_platform_structure.py; grep -n "rive_contract_order" tests/test_assistant.py`
+- Pin tests alive: `grep -n "codex_cloud" tests/test_platform_structure.py; grep -n "rive_contract_order" tests/test_assistant.py`
 - Required-tests rule: `grep -n "Add tests" AGENTS.md`

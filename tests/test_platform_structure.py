@@ -1,10 +1,10 @@
 import unittest
 
-from server.reasoning import OfflineReasoningProvider, ReasoningRequest, ReasoningResponse
 from server.assistant_api import AssistantRuntime, TerminalMessage
 from server.assistant_api.app import ApiApplication, create_app
 from server.assistant_api.live import LiveSessionManager
 from server.connectors import ServiceRegistry, default_connectors
+from server.reasoning import OfflineReasoningProvider, ReasoningRequest, ReasoningResponse
 
 
 class PlatformStructureTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class PlatformStructureTests(unittest.TestCase):
 
         self.assertIn("connector.calendar", response.speech)
 
-    def test_connector_and_ai_boundaries_are_importable(self) -> None:
+    def test_connector_and_reasoning_boundaries_are_importable(self) -> None:
         registry = ServiceRegistry()
         for connector in default_connectors():
             registry.register(connector)
@@ -38,6 +38,7 @@ class PlatformStructureTests(unittest.TestCase):
                 "elevenlabs",
                 "files",
                 "github",
+                "local_tts",
                 "notes",
                 "weather",
                 "web_search",

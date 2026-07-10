@@ -1,7 +1,5 @@
 /// <reference types="jest" />
 
-import type { Session } from "@supabase/supabase-js";
-
 import {
   deriveSubscriptionState,
   formatTrialRemaining,
@@ -9,15 +7,6 @@ import {
   nextTrialTickMs,
   trialRemainingMs
 } from "./subscription";
-import { TRIAL_DURATION_MS } from "../config/billing";
-
-function sessionCreatedAt(createdAt: string | null): Session | null {
-  if (createdAt === null) {
-    return null;
-  }
-
-  return { user: { created_at: createdAt } } as unknown as Session;
-}
 
 describe("hasPaidSubscription", () => {
   it("treats active and trialing as paid", () => {
@@ -34,24 +23,24 @@ describe("hasPaidSubscription", () => {
 });
 
 describe("trialRemainingMs", () => {
-  it("returns 0 for a missing createdAt", () => {
+  it("returns 0 for a missing trial end", () => {
     expect(trialRemainingMs(null, Date.now())).toBe(0);
     expect(trialRemainingMs(undefined, Date.now())).toBe(0);
   });
 
-  it("returns 0 for an unparseable createdAt", () => {
+  it("returns 0 for an unparseable trial end", () => {
     expect(trialRemainingMs("not-a-date", Date.now())).toBe(0);
   });
 
-  it("counts down from account creation across the full trial window", () => {
-    const start = Date.parse("2026-01-01T00:00:00.000Z");
-    expect(trialRemainingMs("2026-01-01T00:00:00.000Z", start)).toBe(TRIAL_DURATION_MS);
-    expect(trialRemainingMs("2026-01-01T00:00:00.000Z", start + TRIAL_DURATION_MS)).toBe(0);
+  it("counts down to the server-owned trial end", () => {
+    const end = Date.parse("2026-01-04T00:00:00.000Z");
+    expect(trialRemainingMs("2026-01-04T00:00:00.000Z", end - 1_000)).toBe(1_000);
+    expect(trialRemainingMs("2026-01-04T00:00:00.000Z", end)).toBe(0);
   });
 
   it("goes negative once the trial window has passed", () => {
-    const start = Date.parse("2026-01-01T00:00:00.000Z");
-    const remaining = trialRemainingMs("2026-01-01T00:00:00.000Z", start + TRIAL_DURATION_MS + 1000);
+    const end = Date.parse("2026-01-04T00:00:00.000Z");
+    const remaining = trialRemainingMs("2026-01-04T00:00:00.000Z", end + 1000);
     expect(remaining).toBe(-1000);
   });
 });
@@ -82,21 +71,21 @@ describe("deriveSubscriptionState", () => {
   const now = Date.parse("2026-01-05T00:00:00.000Z");
 
   it("is active whenever the subscription status says so, regardless of session", () => {
-    expect(deriveSubscriptionState(null, "active", now)).toEqual({ status: "active" });
-    expect(deriveSubscriptionState(sessionCreatedAt("2020-01-01T00:00:00.000Z"), "trialing", now)).toEqual({
+    expect(deriveSubscriptionState("active", null, now)).toEqual({ status: "active" });
+    expect(deriveSubscriptionState("trialing", "2020-01-01T00:00:00.000Z", now)).toEqual({
       status: "active"
     });
   });
 
   it("is trial while the account is inside its trial window and unpaid", () => {
-    const createdAt = new Date(now - 1_000).toISOString();
-    const state = deriveSubscriptionState(sessionCreatedAt(createdAt), null, now);
+    const trialEnd = new Date(now + 1_000).toISOString();
+    const state = deriveSubscriptionState(null, trialEnd, now);
     expect(state.status).toBe("trial");
   });
 
   it("is inactive once the trial window has passed and there is no paid status", () => {
-    const createdAt = new Date(now - TRIAL_DURATION_MS - 1_000).toISOString();
-    expect(deriveSubscriptionState(sessionCreatedAt(createdAt), null, now)).toEqual({ status: "inactive" });
+    const trialEnd = new Date(now - 1_000).toISOString();
+    expect(deriveSubscriptionState(null, trialEnd, now)).toEqual({ status: "inactive" });
   });
 
   it("is inactive with no session and no paid status", () => {

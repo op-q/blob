@@ -1,7 +1,3 @@
-import type { Session } from "@supabase/supabase-js";
-
-import { TRIAL_DURATION_MS } from "../config/billing";
-
 export type SubscriptionState =
   | { status: "active" }
   | { status: "trial"; label: string; remainingMs: number }
@@ -16,13 +12,13 @@ export function hasPaidSubscription(subscriptionStatus: string | null): boolean 
   return Boolean(subscriptionStatus && ENTITLED_SUBSCRIPTION_STATUSES.has(subscriptionStatus));
 }
 
-export function trialRemainingMs(createdAt: string | null | undefined, now: number): number {
-  if (!createdAt) return 0;
+export function trialRemainingMs(trialEndsAt: string | null | undefined, now: number): number {
+  if (!trialEndsAt) return 0;
 
-  const start = Date.parse(createdAt);
-  if (!Number.isFinite(start)) return 0;
+  const end = Date.parse(trialEndsAt);
+  if (!Number.isFinite(end)) return 0;
 
-  return start + TRIAL_DURATION_MS - now;
+  return end - now;
 }
 
 // "2d left" while a full day or more remains, then "23h left" … "1m left",
@@ -44,15 +40,15 @@ export function formatTrialRemaining(remainingMs: number): string {
 }
 
 export function deriveSubscriptionState(
-  session: Session | null,
   subscriptionStatus: string | null,
+  trialEndsAt: string | null,
   now: number
 ): SubscriptionState {
   if (hasPaidSubscription(subscriptionStatus)) {
     return { status: "active" };
   }
 
-  const remainingMs = trialRemainingMs(session?.user?.created_at, now);
+  const remainingMs = trialRemainingMs(trialEndsAt, now);
   if (remainingMs > 0) {
     return { status: "trial", label: formatTrialRemaining(remainingMs), remainingMs };
   }
