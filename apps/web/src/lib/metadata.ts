@@ -1,5 +1,5 @@
-export const SITE_NAME = "Blob";
-export const SITE_TITLE = "Blob";
+export const SITE_NAME = "BLOB";
+export const SITE_TITLE = "BLOB";
 export const SITE_DESCRIPTION =
   "Blob is a sleepy little AI companion who lives on your computer, remembers you, and helps when asked. Start with a free trial, then a simple monthly subscription.";
 export const DEFAULT_OG_IMAGE = "/og-image.png";

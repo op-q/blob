@@ -11,6 +11,34 @@ never push to origin unless explicitly asked. If a background agent is forced to
 stage edits in a temporary worktree, it must fast-forward the result onto `dev`
 and delete that branch immediately so nothing else lingers.
 
+## Coding Agent Defaults
+
+Human instructions for the current task override the model division below.
+These are cost and focus defaults, not capability restrictions.
+
+- Codex Sol is the normal primary implementation agent. It owns repository
+  investigation, concrete planning, implementation, tests and checks, fixing
+  failures caused by its change, final diff inspection, and evidence-backed
+  reporting.
+- Claude Fable is selective. Use it for materially ambiguous architecture,
+  difficult investigations where accumulated context matters, or high-risk
+  review involving security, authorization, data loss, migrations, concurrency,
+  compatibility, or architectural invariants. Do not spend Fable tokens on
+  routine implementation, mechanical edits, obvious type/lint repair, or
+  established patterns.
+- Codex must verify Fable guidance against the current repository before
+  implementing it and record material contradictions or deviations. Neither
+  model is automatically correct.
+- For deeply coupled work, Fable may investigate or implement end to end when a
+  handoff would discard essential context; Codex should then independently
+  review and validate the result.
+- Significant cross-model work uses the active `docs/plans/` file plus compact
+  implementation and review reports. Pass focused briefs, relevant files or
+  diffs, constraints, and unresolved decisions—not full conversation history.
+
+The detailed escalation criteria, handoff shape, reusable prompts, and workflow
+change process live in `docs/dev/autonomous-agent-workflow.md`.
+
 ## Product Thesis
 
 This is a server-first assistant operator prototype named Blob.
@@ -324,6 +352,15 @@ Keep personality grounded:
 
 ## Coding Rules
 
+- Before changing code, inspect the relevant implementation, tests,
+  configuration, and nearby conventions. Verify assumptions against the repo,
+  identify expected behavior and acceptance criteria, and make a concise plan
+  for meaningful multi-file work. Surface unresolved architecture decisions
+  before starting a large change.
+- Make the smallest coherent change that fully satisfies the task. Do not add
+  unrequested features, speculative abstractions, hypothetical future-proofing,
+  unrelated cleanup, or behavior changes outside the task. Reuse established
+  patterns and preserve public behavior unless the task explicitly changes it.
 - Follow existing Python standard-library style.
 - Keep new code small and explicit.
 - Add abstractions only when they protect a real boundary.
