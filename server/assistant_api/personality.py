@@ -181,6 +181,22 @@ WORK_MODEL_PROMPT = "\n".join(
 )
 
 
+TOOL_CALL_PROMPT = "\n".join(
+    [
+        "Tool Proposal Rules:",
+        "- When the user's request needs one action from the callable-tool list, propose that action instead of claiming it already happened.",
+        "- Propose at most one listed action. Never invent a connector, action, parameter, connection, permission, or result.",
+        "- Put the proposal in one standalone fenced block with this exact grammar:",
+        "```blob-tool",
+        '{"connector":"<listed connector>","action":"<listed action>","parameters":{"<listed parameter>":"<value>"}}',
+        "```",
+        "- The block is a proposal for server validation, never user-facing speech. The server alone decides whether to connect, approve, execute, or refuse it.",
+        "- Never ask for or place credentials in the block or in conversation.",
+        "- If no listed action fits, answer normally without a block and state the real gap.",
+    ]
+)
+
+
 @dataclass(frozen=True)
 class VoiceProfile:
     name: str = "calm_operator"

@@ -1,6 +1,6 @@
 # Codex
 
-Last checked: 2026-07-06
+Last checked: 2026-07-10
 
 ## Official Docs
 
@@ -28,6 +28,12 @@ Last checked: 2026-07-06
   integrations when the user has connected GitHub there.
 - GitHub owns: repository authorization, branch protection, pull request
   permissions, CI, and merge policy.
+
+## Tool Parameters
+
+- `codex_cloud.ask_code`: required `prompt`; optional `model` override.
+- `codex_cloud.submit_task`: required `task`; optional `context` and `model`.
+- `codex_cloud.check_key`: no parameters.
 
 ## Security Rules
 

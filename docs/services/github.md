@@ -1,6 +1,6 @@
 # GitHub
 
-Last checked: 2026-07-02
+Last checked: 2026-07-10
 
 ## Official Docs
 
@@ -23,6 +23,12 @@ Last checked: 2026-07-02
   branch + commit + pull request calls.
 - GitHub owns: authentication of the token, repo permissions, branch
   protection rules, merge policy, and CI.
+
+## Tool Parameters
+
+- `github.read_repo`: required `repo` in `owner/name` form.
+- `github.open_pr`: required `repo`, `title`, and `files` path-to-content map;
+  optional `body`, `base`, and `branch`.
 
 ## Security Rules
 

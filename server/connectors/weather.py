@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from .services import (
+    ActionParameter,
     ServiceAction,
     ServiceRequest,
     ServiceResult,
@@ -24,6 +25,14 @@ WEATHER_ACTIONS: tuple[ServiceAction, ...] = (
         name="current",
         description="Get the current weather for a place. No API key required.",
         requires_approval=False,
+        parameters=(
+            ActionParameter(
+                name="location",
+                type="string",
+                required=True,
+                description="City, region, or other place name.",
+            ),
+        ),
     ),
 )
 

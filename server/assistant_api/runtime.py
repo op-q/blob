@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+import json
 import os
 import re
 import sys
@@ -80,6 +81,7 @@ from server.connectors.services import (
     ServiceRegistry,
     ServiceRequest,
     ServiceResult,
+    ServiceResultStatus,
 )
 
 from .components import (
@@ -99,6 +101,7 @@ from .memory import (
 from .personality import (
     PERSONALITY_PROMPT,
     RESPONSE_STYLE_PROMPT,
+    TOOL_CALL_PROMPT,
     WORK_MODEL_PROMPT,
     compact_conversation_speech,
 )
@@ -109,6 +112,7 @@ from .reflexes import (
     respond_to_conversation_reflex,
 )
 from .session import AssistantResponse, FaceState, TerminalMessage
+from .tool_calls import ToolCall, parse_tool_call, tool_call_proposal_count
 
 MAX_REASONING_HISTORY_MESSAGES = 8
 EMPTY_REASONING_MARKERS = (
@@ -163,6 +167,7 @@ class AssistantRuntime:
     reply_cache: dict[str, list[CachedReply]] = field(default_factory=dict)
     seen_speech_counts: dict[str, int] = field(default_factory=dict)
     pending_approvals: dict[str, ServiceRequest] = field(default_factory=dict)
+    pending_tool_approval_ids: set[str] = field(default_factory=set)
     activity_events: list[ServiceActivityEvent] = field(default_factory=list)
     current_project_id: str | None = None
     idle_nudge_count: int = 0
@@ -230,13 +235,6 @@ class AssistantRuntime:
         if name_response is not None:
             return self.finalize_response(text, command, name_response)
 
-        # Weather is a real global connector, so route weather requests straight
-        # to it (and capture a follow-up location) before the old "routine draft"
-        # reflex can intercept them with a canned over-explanation.
-        weather_response = self.respond_to_weather_intent(text, command)
-        if weather_response is not None:
-            return self.finalize_response(text, command, weather_response)
-
         autopilot_response = self.respond_to_autopilot_conversation(text, command)
         if autopilot_response is not None:
             return self.finalize_response(
@@ -295,7 +293,7 @@ class AssistantRuntime:
         # If we asked the user for a Codex task last turn, capture this message
         # as that task before the connect/status intents below can claim it
         # (coding tasks often contain words like "connect"). Note the earlier
-        # intercepts above — commands, name flow, weather, reflexes — still run
+        # intercepts above — commands, name flow, reflexes — still run
         # first by design.
         codex_capture = self.capture_codex_prompt(text, command)
         if codex_capture is not None:
@@ -340,18 +338,20 @@ class AssistantRuntime:
                 ConversationMessage(
                     role=MessageRole.SYSTEM,
                     content="\n\n".join(
-                            [
-                                PERSONALITY_PROMPT,
-                                "Server intent analysis:",
-                                *intent.context_lines(),
-                                *self.user_profile_context_lines(),
-                                *memory_context_lines(memory_lines),
-                                *self.identity_context_lines(),
-                                *time_context_lines(),
-                                *task_context_lines(self.current_task()),
-                                *self.current_project_context_lines(),
-                                "The server owns connector execution and approval policy.",
-                                *self.connector_grounding_lines(),
+                        [
+                            PERSONALITY_PROMPT,
+                            "Server intent analysis:",
+                            *intent.context_lines(),
+                            *self.user_profile_context_lines(),
+                            *memory_context_lines(memory_lines),
+                            *self.identity_context_lines(),
+                            *time_context_lines(),
+                            *task_context_lines(self.current_task()),
+                            *self.current_project_context_lines(),
+                            "The server owns connector execution and approval policy.",
+                            *self.connector_grounding_lines(),
+                            *self.callable_tool_grounding_lines(),
+                            TOOL_CALL_PROMPT,
                             RESPONSE_STYLE_PROMPT,
                             WORK_MODEL_PROMPT,
                         ]
@@ -367,10 +367,31 @@ class AssistantRuntime:
             explicit_work_capture=intent.explicit_work_capture,
         )
         model_response = self.generate_with_offline_fallback(request)
+        model_speech, tool_call = parse_tool_call(model_response.speech)
+        if tool_call_proposal_count(model_response.speech) > 1:
+            return self.finalize_response(
+                text,
+                command,
+                AssistantResponse(
+                    face_state=FaceState.CONCERNED,
+                    caption="One tool at a time",
+                    speech=(
+                        "One thing at a time. I refused both tool calls, so nothing ran."
+                    ),
+                ),
+                source=f"model-tool-refused:{self.reasoning_provider.name}",
+            )
+        if tool_call is not None:
+            return self.finalize_response(
+                text,
+                command,
+                self.respond_to_tool_call(tool_call),
+                source=f"model-tool:{self.reasoning_provider.name}",
+            )
         speech = guard_product_boundary_speech(
             guard_generic_dead_end_speech(
                 guard_unsupported_tool_claim(
-                    compact_conversation_speech(model_response.speech)
+                    compact_conversation_speech(model_speech)
                 ),
                 user_text=text,
                 history=self.history,
@@ -1989,6 +2010,29 @@ class AssistantRuntime:
             del self.activity_events[:-50]
         return execution
 
+    def respond_to_tool_call(self, tool_call: ToolCall) -> AssistantResponse:
+        """Validate and execute one fresh model proposal through the server spine."""
+        request = ServiceRequest(
+            service_name=tool_call.connector,
+            action_name=tool_call.action,
+            parameters=dict(tool_call.parameters),
+        )
+        execution = self.execute_connector(request)
+        if execution.approval_request is not None:
+            self.pending_approvals[execution.approval_request.id] = request
+            self.pending_tool_approval_ids.add(execution.approval_request.id)
+        if execution.result is None:
+            return response_for_tool_execution(
+                execution,
+                request,
+            )
+
+        return response_for_tool_result(
+            request,
+            execution.result,
+            caption=connector_label(tool_call.connector),
+        )
+
     def persist_connector_admission(
         self,
         candidate: ConnectorAdmissionRequest,
@@ -2064,6 +2108,7 @@ class AssistantRuntime:
 
         request = self.pending_approvals.pop(approval_id, None)
         if request is None:
+            self.pending_tool_approval_ids.discard(approval_id)
             return AssistantResponse(
                 face_state=FaceState.CONFUSED,
                 caption="Approval missing",
@@ -2076,6 +2121,16 @@ class AssistantRuntime:
             parameters=request.parameters,
             approved=True,
         )
+        if approval_id in self.pending_tool_approval_ids:
+            self.pending_tool_approval_ids.discard(approval_id)
+            execution = self.execute_connector(approved_request)
+            if execution.result is None:
+                return response_for_connector_execution(execution, caption="Approval")
+            return response_for_tool_result(
+                approved_request,
+                execution.result,
+                caption=connector_label(approved_request.service_name),
+            )
         if request.service_name == "calendar":
             return self.respond_with_calendar(approved_request)
         if request.service_name == "codex_cloud":
@@ -2246,6 +2301,43 @@ class AssistantRuntime:
             "for non-coding tasks like weather, email, or search; use the matching "
             "connector instead (e.g. weather for weather)."
         )
+        return lines
+
+    def callable_tool_grounding_lines(self) -> list[str]:
+        """Describe only actions the current user can ask the model to propose."""
+        statuses = {
+            str(status["name"]): str(status["status"])
+            for status in self.connector_statuses()
+        }
+        lines = [
+            "Callable tools (ONLY these connected or internal actions may be proposed):"
+        ]
+        for connector in self.service_registry.all():
+            if statuses.get(connector.name) not in {"connected", "internal"}:
+                continue
+            for action in connector.actions:
+                if action.policy_status != "allowed":
+                    continue
+                parameter_text = ", ".join(
+                    (
+                        f"{parameter.name}:{parameter.type} "
+                        f"{'required' if parameter.required else 'optional'}"
+                    )
+                    for parameter in action.parameters
+                ) or "no parameters"
+                approval_mode = action.approval_mode or (
+                    "per_call" if action.requires_approval else "none"
+                )
+                risk_level = action.risk_level or (
+                    "write" if action.requires_approval else "read"
+                )
+                lines.append(
+                    f"- {connector.name}.{action.name}({parameter_text}) — "
+                    f"approval={approval_mode}; risk={risk_level}; "
+                    f"{action.description}"
+                )
+        if len(lines) == 1:
+            return []
         return lines
 
     def guard_casual_connector_name_drop(self, speech: str, command: str) -> str:
@@ -2708,69 +2800,6 @@ class AssistantRuntime:
                 "result."
             ),
             content=format_task_packet(task, entries, agent="claude"),
-        )
-
-    def respond_to_weather_intent(
-        self, text: str, command: str
-    ) -> AssistantResponse | None:
-        """Fetch real weather through the global weather connector.
-
-        Weather is a keyless public capability, so this is a one-shot 'doer' loop:
-        a request with a location fetches immediately; without one, Blob asks for a
-        place and captures the next message as the location.
-        """
-        state = self.reflex_state
-
-        if state.awaiting_weather_location:
-            location = text.strip()
-            if not location or _is_codex_cancel(command):
-                state.awaiting_weather_location = False
-                return AssistantResponse(
-                    face_state=FaceState.IDLE,
-                    caption="Weather",
-                    speech="No worries, dropped the weather check.",
-                )
-            state.awaiting_weather_location = False
-            return self._fetch_weather(location)
-
-        if not _is_weather_intent(command):
-            return None
-
-        location = _extract_weather_location(text, command)
-        if location:
-            return self._fetch_weather(location)
-
-        state.awaiting_weather_location = True
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Weather",
-            speech="Sure — which place?",
-        )
-
-    def _fetch_weather(self, location: str) -> AssistantResponse:
-        execution = self.execute_connector(
-            ServiceRequest(
-                service_name="weather",
-                action_name="current",
-                parameters={"location": location},
-            )
-        )
-        if execution.result is None:
-            return response_for_connector_execution(execution, caption="Weather")
-
-        result = execution.result
-        if not result.ok:
-            return AssistantResponse(
-                face_state=FaceState.CONCERNED,
-                caption="Weather",
-                speech="Couldn't grab that one.",
-                content=result.summary,
-            )
-        return AssistantResponse(
-            face_state=FaceState.HAPPY,
-            caption="Weather",
-            speech="Here's the sky right now —",
-            content=_format_weather(result),
         )
 
     def respond_with_connector_catalog(self) -> AssistantResponse:
@@ -5014,6 +5043,122 @@ def response_for_connector_execution(
     )
 
 
+def response_for_tool_result(
+    request: ServiceRequest,
+    result: ServiceResult,
+    *,
+    caption: str,
+) -> AssistantResponse:
+    return AssistantResponse(
+        face_state=face_state_for_tool_result(result),
+        caption=caption,
+        speech=tool_result_voice_line(result),
+        content=format_tool_result_content(request, result),
+    )
+
+
+def response_for_tool_execution(
+    execution: ConnectorExecution,
+    request: ServiceRequest,
+) -> AssistantResponse:
+    status = execution.decision.status
+    if status in {
+        ConnectorExecutionStatus.APPROVAL_REQUIRED,
+        ConnectorExecutionStatus.CONNECTION_REQUIRED,
+    }:
+        return response_for_connector_execution(
+            execution,
+            caption=connector_label(request.service_name),
+        )
+
+    if status == ConnectorExecutionStatus.CONNECTOR_NOT_FOUND:
+        speech = "That connector isn't in my real catalog. Nothing ran."
+        face_state = FaceState.CONFUSED
+    elif status == ConnectorExecutionStatus.ACTION_NOT_FOUND:
+        speech = "That action isn't registered for this connector. Nothing ran."
+        face_state = FaceState.CONFUSED
+    elif status == ConnectorExecutionStatus.ACTION_BLOCKED:
+        speech = "That action is blocked by server policy. Nothing ran."
+        face_state = FaceState.CONCERNED
+    else:
+        speech = "That tool failed before it returned anything. The exact error's below."
+        face_state = FaceState.ERROR
+
+    return AssistantResponse(
+        face_state=face_state,
+        caption=connector_label(request.service_name),
+        speech=speech,
+        content=json.dumps(
+            {
+                "tool": f"{request.service_name}.{request.action_name}",
+                "status": status.value,
+                "reason": execution.decision.reason,
+            },
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        ),
+    )
+
+
+def tool_result_voice_line(result: ServiceResult) -> str:
+    """Narrate only server-known state; exact connector data stays in content."""
+    if result.status == ServiceResultStatus.SUCCESS:
+        return "Done. The real result's below — one clean thing for the pile."
+    if result.status == ServiceResultStatus.NO_RESULTS:
+        return "Nothing came back. Kept the connector's exact answer below."
+    if result.status == ServiceResultStatus.MISSING_INPUT:
+        return "That tool needs one more piece before it can run. The exact gap's below."
+    if result.status == ServiceResultStatus.NEEDS_CONFIG:
+        return "That tool is missing server setup. The exact snag's below."
+    if result.status == ServiceResultStatus.UNSUPPORTED_ACTION:
+        return "That action isn't supported. Kept the connector's answer below."
+    return "That tool failed. Kept the real error below; no decorative success noises."
+
+
+def face_state_for_tool_result(result: ServiceResult) -> FaceState:
+    if result.status == ServiceResultStatus.SUCCESS:
+        return FaceState.DONE
+    if result.status == ServiceResultStatus.NO_RESULTS:
+        return FaceState.FOCUSED
+    if result.status in {
+        ServiceResultStatus.MISSING_INPUT,
+        ServiceResultStatus.NEEDS_CONFIG,
+        ServiceResultStatus.UNSUPPORTED_ACTION,
+    }:
+        return FaceState.CONFUSED
+    return FaceState.ERROR
+
+
+def format_tool_result_content(
+    request: ServiceRequest,
+    result: ServiceResult,
+) -> str:
+    return json.dumps(
+        {
+            "tool": f"{request.service_name}.{request.action_name}",
+            "status": result.status.value,
+            "summary": result.summary,
+            "data": tool_content_value(result.data),
+        },
+        ensure_ascii=False,
+        indent=2,
+        sort_keys=True,
+    )
+
+
+def tool_content_value(value: object) -> object:
+    if isinstance(value, bytes):
+        return f"<{len(value)} bytes>"
+    if isinstance(value, dict):
+        return {str(key): tool_content_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [tool_content_value(item) for item in value]
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
+
+
 def sanitize_directed_blob_speech(speech: str, fallback: str) -> str:
     cleaned = guard_unsupported_tool_claim(
         compact_conversation_speech(speech, max_sentences=2, max_chars=180)
@@ -5807,63 +5952,6 @@ def _codex_request_for(prompt: str) -> ServiceRequest:
         action_name="ask_code",
         parameters={"prompt": prompt},
     )
-
-
-# --- Weather intent helpers ---------------------------------------------------
-
-_WEATHER_MARKERS = ("weather", "forecast", "temperature", "how hot", "how cold")
-_WEATHER_LOCATION_LEADS = (" in ", " for ", " at ", " near ")
-# Recurring phrasings are routines (a future scheduler feature), not a one-shot
-# lookup — leave those to the routine path instead of fetching once.
-_WEATHER_ROUTINE_MARKERS = (
-    "every",
-    "each",
-    "daily",
-    "morning",
-    "schedule",
-    "routine",
-    "recurring",
-    "weekly",
-    "hourly",
-)
-
-
-def _is_weather_intent(command: str) -> bool:
-    if not any(marker in command for marker in _WEATHER_MARKERS):
-        return False
-    return not any(marker in command for marker in _WEATHER_ROUTINE_MARKERS)
-
-
-def _extract_weather_location(text: str, command: str) -> str | None:
-    """Pull a location out of phrasings like 'weather in Stockholm'."""
-    for lead in _WEATHER_LOCATION_LEADS:
-        index = command.find(lead)
-        if index != -1:
-            location = text[index + len(lead):].strip(" ?.!")
-            if location:
-                return location
-    return None
-
-
-def _format_weather(result: ServiceResult) -> str:
-    data = result.data or {}
-    location = data.get("location") or "Unknown place"
-    lines = [str(location)]
-    description = data.get("description")
-    temperature = data.get("temperature_c")
-    if description is not None and temperature is not None:
-        lines.append(f"{description}, {temperature}°C")
-    elif description is not None:
-        lines.append(str(description))
-
-    extras = []
-    if data.get("wind_speed") is not None:
-        extras.append(f"wind {data['wind_speed']}")
-    if data.get("humidity") is not None:
-        extras.append(f"humidity {data['humidity']}%")
-    if extras:
-        lines.append(" · ".join(extras))
-    return "\n".join(lines)
 
 
 def _dev_loud_errors() -> bool:

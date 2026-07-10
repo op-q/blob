@@ -5,7 +5,13 @@ from dataclasses import dataclass
 
 from .audio_effects import apply_robot_voice_filter, robot_filter_enabled
 from .elevenlabs import normalize_speech_text
-from .services import ServiceAction, ServiceRequest, ServiceResult, ServiceResultStatus
+from .services import (
+    ActionParameter,
+    ServiceAction,
+    ServiceRequest,
+    ServiceResult,
+    ServiceResultStatus,
+)
 
 
 LOCAL_TTS_ACTIONS: tuple[ServiceAction, ...] = (
@@ -15,6 +21,9 @@ LOCAL_TTS_ACTIONS: tuple[ServiceAction, ...] = (
         requires_approval=False,
         risk_level="read",
         policy_status="allowed",
+        parameters=(
+            ActionParameter("text", "string", True, "Blob speech text to synthesize."),
+        ),
     ),
 )
 

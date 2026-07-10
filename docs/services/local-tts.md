@@ -42,6 +42,11 @@ python3 -m pip install -e ".[local-tts]"
 - No key, no account, no network: this is the default-credentials-policy
   keyless-local path for Blob's voice.
 
+## Tool Parameters
+
+- `local_tts.synthesize_speech`: required Blob-authored `text`. Model paths and
+  voice-engine configuration never come from model parameters.
+
 ## Security Rules
 
 - Internal service: users never connect or disconnect it; there is no

@@ -1,6 +1,6 @@
 # Google Calendar Service
 
-Last checked: 2026-06-24
+Last checked: 2026-07-10
 
 ## Official Docs
 
@@ -25,6 +25,16 @@ Last checked: 2026-06-24
   behavior, quota, and provider errors.
 - The reasoning model may suggest calendar intent, but the server must create
   the connector request and enforce approval before writes.
+
+## Tool Parameters
+
+- `calendar.list_events`: optional `calendar_id` and `max_results`.
+- `calendar.create_event`: required `summary`, `start`, and `end`; optional
+  `calendar_id`, `location`, `description`, and `time_zone`.
+- `calendar.update_event`: required `event_id`; optional `calendar_id` and any
+  changed event field (`summary`, `start`, `end`, `location`, `description`,
+  `time_zone`).
+- `calendar.delete_event`: required `event_id`; optional `calendar_id`.
 
 ## Security Rules
 

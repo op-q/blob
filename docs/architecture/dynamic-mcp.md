@@ -120,14 +120,21 @@ The current implementation is discovery/catalog only:
   returns a `ServiceResult` carrying `mcp_connector`/`mcp_server`/`mcp_tool`
   provenance plus the raw MCP content blocks. Activity events are emitted for
   every attempt, allowed or not.
-- There is still no natural-language or terminal command that lets a user
-  trigger an arbitrary MCP tool call; today this path is reachable only
-  through `AssistantRuntime.execute_connector(...)`. Tests use a fake stdio
-  MCP server (`tests/test_connector_policy.py`,
-  `tests/test_runtime.py::test_runtime_routes_discovered_mcp_tool_calls_through_executor`).
+- The general talk-driven tool loop is now the user-facing invocation path.
+  The reasoning model may propose one fenced `blob-tool` action only from its
+  fresh turn; the server parses and strips the block, validates it, and routes
+  it through `AssistantRuntime.execute_connector(...)` → `ConnectorExecutor` →
+  `McpConnector.run(...)` → stdio `tools/call`. Connected read tools run;
+  schema-bearing writes still require per-call approval. Exact MCP result data
+  and provenance stay in response `content`, never model-authored speech.
+- This works through the shared runtime used by terminal and API clients; users
+  invoke admitted MCP tools by talking rather than learning an MCP-specific
+  command. Tests use a fake stdio MCP server in `tests/test_tool_use_loop.py`,
+  `tests/test_connector_policy.py`, and `tests/test_runtime.py`.
 
 Next slices:
 
-1. Add a deliberate, explicit command surface (not free reasoning text) for
-   invoking a connected MCP tool, so this path is reachable outside tests.
+1. Add remote Streamable HTTP transport with authentication and SSRF controls.
 2. Add sandboxing rules for connector-provided code, files, and tool output.
+3. Persist approval requests and activity so restart cannot erase pending MCP
+   consent or its audit trail.

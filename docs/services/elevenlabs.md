@@ -1,6 +1,6 @@
 # ElevenLabs
 
-Last checked: 2026-07-01
+Last checked: 2026-07-10
 
 ## Official Docs
 
@@ -25,6 +25,11 @@ Last checked: 2026-07-01
 - Optional robot filtering is Blob-owned post-processing. It should make a warm
   voice more synthetic without requiring ElevenLabs to generate a creepy robot
   voice directly.
+
+## Tool Parameters
+
+- `elevenlabs.synthesize_speech`: required Blob-authored `text`. Credentials,
+  voice ids, model ids, and output formats never come from model parameters.
 
 ## Security Rules
 

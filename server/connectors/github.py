@@ -9,6 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .services import (
+    ActionParameter,
     ServiceAction,
     ServiceRequest,
     ServiceResult,
@@ -24,6 +25,14 @@ GITHUB_ACTIONS: tuple[ServiceAction, ...] = (
         requires_approval=False,
         risk_level="read",
         policy_status="allowed",
+        parameters=(
+            ActionParameter(
+                name="repo",
+                type="string",
+                required=True,
+                description='Repository in "owner/name" form.',
+            ),
+        ),
     ),
     ServiceAction(
         name="open_pr",
@@ -34,6 +43,44 @@ GITHUB_ACTIONS: tuple[ServiceAction, ...] = (
         requires_approval=True,
         risk_level="write",
         policy_status="allowed",
+        parameters=(
+            ActionParameter(
+                name="repo",
+                type="string",
+                required=True,
+                description='Repository in "owner/name" form.',
+            ),
+            ActionParameter(
+                name="title",
+                type="string",
+                required=True,
+                description="Pull request title and commit message basis.",
+            ),
+            ActionParameter(
+                name="files",
+                type="object",
+                required=True,
+                description="Map of repository-relative file paths to full contents.",
+            ),
+            ActionParameter(
+                name="body",
+                type="string",
+                required=False,
+                description="Optional pull request description.",
+            ),
+            ActionParameter(
+                name="base",
+                type="string",
+                required=False,
+                description="Optional base branch; defaults to the repository default.",
+            ),
+            ActionParameter(
+                name="branch",
+                type="string",
+                required=False,
+                description="Optional new branch name.",
+            ),
+        ),
     ),
 )
 

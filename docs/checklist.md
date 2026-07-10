@@ -415,7 +415,9 @@ wrapper around them.
 - [x] Define MCP connector docs, scopes, actions, and approval rules.
 - [x] Decide that the first bridge should be dynamic MCP/OpenAPI-style connector
   ingestion before more hand-written service APIs.
-- [ ] Prevent reasoning output from directly triggering connector execution.
+- [x] Prevent reasoning output from directly triggering connector execution:
+  the model can only propose one fenced `blob-tool` call; the server parses,
+  validates, and executes it through `ConnectorExecutor`.
 - [ ] Add audit log objects for future security-sensitive bridge behavior.
 - [x] Add first-pass MCP connector admission rules for local, remote, authenticated, and
   untrusted servers.
@@ -528,8 +530,10 @@ goes from URL/grant to an approved first action with no bespoke server code.
 
 Dynamic sources:
 
-- [ ] Expose approved MCP tool execution through terminal and API commands,
-  not just tests.
+- [x] Expose approved MCP tool execution through the talk-driven general tool
+  loop shared by terminal and API clients, not just direct executor tests;
+  stdio `tools/call` preserves connection, policy, per-call approval, activity,
+  result-content, and provenance gates.
 - [ ] Add remote MCP transports (HTTP/SSE) behind the existing admission
   rules, including authenticated servers.
 - [ ] Add OpenAPI/discovery-doc ingestion as the second dynamic connector
@@ -553,7 +557,10 @@ Auth and secrets:
 Safety rails (required before wide execution):
 
 - [ ] Sandbox connector-provided code, files, and tool output.
-- [ ] Add prompt-injection handling so MCP/web content cannot steer actions.
+- [x] Add prompt-injection handling so MCP/web content cannot steer actions:
+  only the fresh model turn is parsed, tool result `content` never re-enters
+  conversation history, and planted generic + fake-MCP `blob-tool` blocks are
+  regression-tested as inert data.
 - [ ] Enforce per-connector budgets and rate limits in `ConnectorExecutor`.
 - [ ] Attach provenance to every result so Blob can cite which connector
   produced it.

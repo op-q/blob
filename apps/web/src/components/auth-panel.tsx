@@ -62,7 +62,7 @@ export function AuthPanel({
       <motion.div className="auth-card" layout transition={layoutSpring}>
         {authStep === "email" ? (
           <div className="auth-heading">
-            <h1>The Sleepy Friend</h1>
+            <h1>The Sleepy Collector</h1>
           </div>
         ) : (
           <div className="auth-context">

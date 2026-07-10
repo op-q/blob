@@ -1,6 +1,6 @@
 # Web Search Service
 
-Last checked: 2026-06-15
+Last checked: 2026-07-10
 
 ## Official Docs
 
@@ -15,6 +15,11 @@ Last checked: 2026-06-15
 - `q` is required and cannot be empty.
 - `count` is capped by Brave at 20; Blob caps terminal output lower.
 - `result_filter=web` scopes this first connector to page results.
+
+## Tool Parameters
+
+- `web_search.search_pages`: required `query`; optional `count` from 1 to 5
+  and provider-supported `freshness` filter.
 
 ## Env Vars
 

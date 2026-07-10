@@ -1,6 +1,6 @@
 # Model Context Protocol
 
-Last checked: 2026-06-26
+Last checked: 2026-07-10
 
 ## Official Docs
 
@@ -62,19 +62,40 @@ mode in Blob's connector catalog.
 
 Neither command executes MCP tools.
 
+## Conversation Invocation
+
+After an admitted MCP connector is accepted and connected, its allowed actions
+enter the callable-tool grounding with parameters derived from the discovered
+JSON schema. A normal user request can make the model propose one `blob-tool`
+block. The server strips and validates the proposal, then executes only through
+`ConnectorExecutor` and `McpConnector`.
+
+Read actions may run immediately. Schema-bearing write actions use the
+discovered `requires_approval` / `approval_mode=per_call` metadata and stop for
+approval before stdio `tools/call`. Schema-less tools remain
+`review_required`/blocked rather than being weakened into merely prompted
+consent. MCP output is untrusted response data: it goes to `content` with
+`mcp_connector`, `mcp_server`, and `mcp_tool` provenance and cannot trigger a
+second call.
+
 ## Validation
 
 ```bash
-python3 -m unittest tests.test_connector_policy tests.test_runtime
+.venv/bin/python -m unittest \
+  tests.test_connector_policy \
+  tests.test_tool_use_loop \
+  tests.test_runtime
 ```
 
 MCP admission and discovery should persist source metadata, discovered tool
-schemas, and action policy metadata, but must not execute any MCP tools.
+schemas, and action policy metadata. The talk-loop test must show a connected
+read reaching `tools/call`, a write waiting for approval, and both returning
+provenance-backed result content.
 
 ## Status
 
-Prototype admission and stdio discovery are enabled. A greenlit `discover mcp`
-now registers a live connector, and `ConnectorExecutor` can run stdio
-`tools/call` for connected, allowed actions with per-call approval and
-provenance. There is no user-facing command yet to trigger an MCP tool call;
-it is only reachable through `AssistantRuntime.execute_connector(...)`.
+Prototype admission, stdio discovery, and talk-driven execution are enabled. A
+greenlit `discover mcp` registers a live connector; the general tool loop makes
+its allowed actions usable by talking through terminal/API clients while
+preserving connection, policy, approval, activity, and provenance gates.
+Remote MCP transport and durable approvals remain open.

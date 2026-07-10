@@ -43,6 +43,15 @@ class IntentTests(unittest.TestCase):
         )
 
         self.assertEqual(intent.work_scope, WorkScope.GLOBAL_ROUTINE)
+
+    def test_one_shot_weather_is_a_weather_tool_need_not_a_routine(self) -> None:
+        intent = analyze_intent(
+            "What is the weather in Stockholm?",
+            ["weather", "web_search"],
+        )
+
+        self.assertEqual(intent.likely_services, ("weather",))
+        self.assertEqual(intent.work_scope, WorkScope.STANDALONE)
         self.assertTrue(
             any("Do not recommend a project" in line for line in intent.context_lines())
         )

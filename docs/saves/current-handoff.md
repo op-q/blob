@@ -11,16 +11,23 @@ archives so this file stays cheap to read.
 
 ## Current Save
 
-- Date: 2026-07-10 (Android-first access hardening landed locally: the 3-day
-  trial now starts at Supabase email verification, authenticated entitlement
-  checks fail closed, every mobile work/voice/live path is gated, and the app
-  forces sleep with mic/composer disabled). Migration 0016 still needs an
-  owner-run hosted push and live account rehearsal. Prior: 2026-07-09 morning-
-  briefing Phase 1 landed — the `blocks` response channel + first mobile card
-  renderer exist, but no real feature populates them yet.
+- Date: 2026-07-10 (the general tool-use keystone landed locally: phases 0–5
+  are complete, Phase 6 injection/one-call hardening is complete, and every
+  connected/internal built-in or admitted MCP action can now be proposed by
+  talking and executed only through `ConnectorExecutor`). The local Ollama
+  endpoint did not respond, so the real-brain ≥2-connector demo remains an
+  owner rehearsal; no result was fabricated. Prior Android access hardening
+  and migration-0016 owner steps remain below.
 - End goal (see `docs/product/roadmap.md` and `docs/checklist.md`): **Blob
   can use anything and help with anything**. Milestones 9–11 path there.
-- Current focus: the showable mobile demo (`docs/product/mvp-demo.md`).
+- Current focus: `docs/plans/general-tool-use-loop-plan-2026-07-08.md` is the
+  active keystone handoff. Typed action schemas, fenced `blob-tool` parsing,
+  honest status mapping, deterministic voice/result-content separation,
+  weather migration, real fake-stdio MCP `tools/call`, result/history injection
+  resistance, and the one-call budget are green. Only the live local-Ollama
+  talk-only demo remains unchecked.
+- The showable mobile demo (`docs/product/mvp-demo.md`) remains the next product
+  rehearsal after that owner proof.
   Recent demo groundwork: per-user runtime cache (HTTP turns finally share history/
   project/pending state — they rebuilt a fresh runtime per request before,
   which is why mobile felt dumber than terminal), natural-language projects
@@ -29,15 +36,17 @@ archives so this file stays cheap to read.
   scrollable un-truncated turn panel, and a keyless local STT fallback
   (faster-whisper) behind OpenAI Whisper — live-verified on wav and mobile
   m4a audio.
-- Current small goal: the active handoff path is
-  `docs/plans/mobile-first-mvp-plan-2026-07-07.md`. All code phases are now
+- Current small goal: start the intended Ollama brain, connect 2–3 real
+  connectors, and record the plan's talk-only read + approved write + refusal
+  rehearsal exactly as it happens. Then return to
+  `docs/plans/mobile-first-mvp-plan-2026-07-07.md`; all its code phases are now
   done: 1a/1b/2, the Phase 3 server half, the Phase 4 code path +
   server-side live proof, the Phase 5 code/policy work, and Phase 6
   web-connect removal (2026-07-08, landed ahead of the rehearsal on owner
   instruction). The only open plan item is the physical-phone LAN rehearsal
   (Phase 3, folds in Phase 4 on-phone playback) — needs the owner.
   Remaining item-11 HTTP trust boxes (auto-backgrounding, autopilot task
-  clobbering) continue in parallel. The second active plan is
+  clobbering) continue in parallel. Another active plan is
   `docs/plans/autopilot-completion-plan-2026-07-07.md` (Phases A+C done
   2026-07-08; Phase B loop→executor wiring landed 2026-07-08 — a cycle now
   delegates→validates→commits→logs when an executor is attached; remaining B
@@ -45,7 +54,7 @@ archives so this file stays cheap to read.
   E owner-scoping + grant UX landed 2026-07-08). Owner decisions recorded:
   MAX_CYCLES=1, and the machine's default delegate is claude-under-a-grant (not
   output-only codex). Next plan phase: D reviewer pass, then F away-demo.
-  A third active plan, `docs/plans/morning-briefing-plan-2026-07-08.md`
+  The morning-briefing plan, `docs/plans/morning-briefing-plan-2026-07-08.md`
   (owner-set next sprint, target ~2026-07-31), was approved 2026-07-09 after
   a scheduling-design correction (no hardcoded global time anywhere — every
   schedule is user/project-set by talking, on-demand always works with none
@@ -67,10 +76,11 @@ archives so this file stays cheap to read.
 - Decided: Blob is a full-body slime (not face-only, not humanoid) with the
   asymmetric face on the body, two arms, a bimodal `energy` axis, and a `prop`
   layer (glasses/book/magnifier/hat/cartridge/nightcap/dizzy).
-- Next engineering checkpoint: owner pushes Supabase migration 0016 and proves
-  verified-email start → 3-day expiry → Android forced sleep → paid recovery,
-  then the phone rehearsal of the voice+projects demo, GitHub + Codex path
-  (owner PAT/key connects), and hosted Fly.io deploy.
+- Next engineering checkpoint: owner runs the saved general-tool live Ollama
+  rehearsal, then pushes Supabase migration 0016 and proves verified-email
+  start → 3-day expiry → Android forced sleep → paid recovery. After that:
+  phone voice+projects rehearsal, GitHub + Codex path (owner PAT/key connects),
+  and hosted Fly.io deploy.
 
 ## Handoff Instructions For The Next Agent
 
@@ -156,6 +166,7 @@ rewriting their history.
 | 2026-07-10 | Owner said to proceed, making gated access, three days from verified email, and Android/mobile the priority. | Owner grant covered the new hosted migration and CI gate edit. Added Supabase 0016 (`trial_started_at=email_confirmed_at`, end +3 days, unverified clock null, no reset on re-verification) + SQLite mirror; web countdown now reads the server-owned trial end. Server entitlement now fails closed for authenticated infra/config failures and gates text/audio/nudge/live/WS/connectors/task/components/work before execution; queued work rechecks at dispatch. Android detects `server-access-gate`, forces sleep, stops mic, hides composer, shows a temporary subscription-required card, and rechecks on foreground. Kept the card/payment line free of outside-checkout steering after verifying current Google Play policy; web remains the billing surface. Fixed validation discovery (`test_platform_structure` now runs normally, `local_tts` pin fixed), made root check use the venv, and added web Jest to root/CI. Validation: focused 44 OK; `npm run check` passed (465 backend, 0 skips; mobile/desktop/web typechecks; 17 web tests); web production build passed. First preflight correctly failed on undeclared CI approval; final preflight with owner-approved `.github/workflows/ci.yml` + migration passed: 0 failures, 2 declared-grant warnings, 33 changed paths, 465 OK. No hosted migration push or physical Android rehearsal performed; both remain owner steps. Concurrent owner mascot work (`assets/`, `.gitignore`, `scripts/sync-mascot.mjs`, and its `package.json` script) appeared after preflight; preserved untouched and not validated as part of this access change. |
 | 2026-07-10 | Owner asked whether to borrow Ponchii's cron cleanup workers and what the standard is for deletion vs end-of-billing-period, agreed on the recommended shape (cancel = access to period end + sleep with data kept; delete = immediate with Stripe canceled, no refund; dormant purge after 12 months), and said to implement it with the no-refund rule in the ToS. | Owner grant covered the billing + legal-text edits. Decision recorded: did NOT copy Ponchii's `account_cleanup_jobs` cron worker — Blob has no third-party paid access to wait on, so cleanup runs inline in the delete route (job queue can come later if deletion grows steps). Web: new `lib/server/billing-teardown.ts` (`teardownStripeBilling` cancels the subscription then deletes the Stripe customer, dependency-injected and idempotent — `resource_missing`/"no such"/already-canceled count as done; real failures rethrow) + `billing-teardown.test.ts` (6 tests); `api/account/delete` now loads `profiles.stripe_customer_id/subscription_id` after OTP verification and runs the teardown BEFORE `auth.admin.deleteUser` (Ponchii's ordering rule: a Stripe failure returns 502 with the account intact for retry; an active subscription can never outlive its account); delete form gained a no-refund/data-removal warning line; new static `/terms` page (subscription, cancellation-no-refunds, immediate-start EU 14-day withdrawal waiver, deletion forfeits remaining time, 12-month dormant retention + 7-year bookkeeping records, contact) linked from a consent note in the purchase modal. GDPR note behind the shape: deletion may not be blocked until period end (Art. 17), so delete forfeits paid time instead. Checklist: Stripe-cleanup box checked; two follow-ups added (remaining non-billing deletion definition; the dormant-purge job the terms promise). Validation: web Jest 28/28 (6 new), `tsc --noEmit` clean, production build clean (`/terms` renders static). Preflight 2026-07-10: passed (0 failures, 1 warning); 10 changed paths; suite: Ran 465 tests; OK; npm run check passed — the warning is the no-`tests/`-change check not knowing about web Jest, whose 28 tests did run inside `npm run check`. Uncommitted on dev — owner commits. |
 | 2026-07-10 | Same session: owner confirmed the dormant-purge follow-up and asked to set up the warning email as a Postmark template. | Owner grant covers migration 0018 and the `.env.example` additions. Built the dormant-account worker as a web cron route, NOT a Deno edge function — `apps/web` already owns the Stripe teardown helper and Jest, so `/api/cron/purge-dormant` (bearer `CLEANUP_CRON_SECRET`, pg_cron-triggered like Ponchii's workers) reuses `billing-teardown.ts` directly. Rule in `lib/server/dormancy.ts` (pure, 11 Jest tests): lapsed_at = latest of `trial_ends_at`/`current_period_end`; warn at 335 days lapsed, purge at 365 with a 30-day minimum notice; a warning only counts for the CURRENT dormancy spell (resubscribe-then-lapse re-warns instead of purging on a stale warning); entitled roles/subscriptions and no-lapse-reference accounts (unverified email — separate cleanup concern, not built) are never touched. Warn sends FIRST via `lib/server/postmark.ts` (raw `withTemplate` fetch, Ponchii digest pattern, no SDK) and marks `account_access.dormancy_warned_at` after, so a failed mark can only duplicate a warning, never purge unwarned. Purge = shared Stripe teardown then `auth.admin.deleteUser`, per-user error isolation, batch 25. Schema: migration `0018_dormancy_warning.sql` (service-role-only column, comment carries the rule) + SQLite mirror (`database.py` CREATE TABLE + `ensure_column`, `test_storage.py` extended). New `docs/services/postmark.md` per the service-doc rule: env names, boundaries, security rules, failure modes, the pg_cron schedule SQL, curl + rehearsal steps. Template sources live in the new `docs/dev/email-templates/` (Ponchii's folder idea, organized better: README with workflow + alias/subject/variables index, then an `<alias>.html` + `<alias>.txt` pair per template; filename = Postmark alias). `account-dormancy-warning` is the first: full email-client HTML (table layout, inline styles, hidden preheader, light Blob theme, text wordmark header until a logo is hosted) + text twin, Blob-voice — truthful facts first, no stage directions. Owner then asked for dedicated folders plus the auth OTP emails: restructured to one folder per template (`body.html` + `body.txt`) and added `auth-signup-confirm/` (Supabase "Confirm signup" — copy notes the free trial starts at confirmation, deliberately without hardcoding the day count) and `auth-signin-otp/` (Supabase "Magic Link" — both web and mobile call `/auth/v1/otp` with `create_user: true`, so new emails get signup-confirm and existing ones get magic-link). README now carries the Postmark-vs-Supabase destination split (auth templates paste into the Supabase dashboard, Go-template `{{ .Token }}` syntax, delivered over the shared Postmark server via SMTP the owner configures in Supabase; the dormancy one pastes into Postmark with mustache variables). Docs-only round; no code touched since the green preflight. Also fixed `/terms` saying blob.lifbom.com → blob.ponchii.com (2026-07-09 owner domain decision). Checklist purge box checked with owner steps. Owner then decided Blob reuses Ponchii's existing Postmark server + verified sender: `postmark.ts` defaults `POSTMARK_FROM_EMAIL` to `hello@ponchii.com` (Ponchii's own code fallback), `.env.example` + service doc note the shared token. NOT live until owner: creates the `account-dormancy-warning` template on that server, sets `POSTMARK_SERVER_TOKEN` (Ponchii's) + `CLEANUP_CRON_SECRET` on the web host, pushes migration 0018, schedules pg_cron. Validation: web Jest 39/39 (11 new), `tsc --noEmit` clean, build clean (`/api/cron/purge-dormant` in route list), `tests.test_storage` 17 OK. Preflight 2026-07-10: passed (0 failures, 1 warning — the declared migration grant, sanctioned by this session's "we can also setup a email template for that via postmark" instruction); 19 changed paths; suite: Ran 465 tests; OK; npm run check passed. Uncommitted on dev — owner commits. |
+| 2026-07-10 | Owner delegated execution of the general tool-use loop keystone, phases 0–6 in order, with no commit/push and a conditional local-Ollama demo. | Landed phases 0–5 plus Phase 6 safety: typed action schemas + callable grounding; strict provider-agnostic `blob-tool` parser; fresh-turn dispatcher through the existing `ConnectorExecutor`; every executor status honest; deterministic Blob voice with exact results in `content`; weather bespoke intent deleted/migrated; admitted fake-stdio MCP read + approval-gated write reached real `tools/call` with provenance; tool-result/history injection and duplicate-call budget tests green. Added the required three new test files and weather service doc; updated plan/checklist/MCP architecture/personality paired docs. Ollama probe failed truthfully (`curl: (7)` to `127.0.0.1:11434`), so the ≥2-real-connector live demo remains owner rehearsal. Validation: 491 backend tests OK, 0 skips; `npm run check` passed (mobile/desktop/web typechecks + 39 web tests). Preflight 2026-07-10: passed (0 failures, 0 warnings); 34 changed paths; suite: Ran 491 tests in 1.019s; OK; typechecks: npm run check passed. Uncommitted on `dev`; owner reviews/commits. |
 
 ## Update Rules
 
