@@ -50,7 +50,8 @@ Blob "feels stupid" / scripted / repeats → **blob-debugging-playbook**.
 Tests skip or counts differ → **blob-validation-and-qa** (skip trap).
 `ModuleNotFoundError` / install failures → **blob-build-and-env**.
 "Can I push / deploy / edit this file?" → **blob-change-control** (short
-answer: push and deploys are owner-gated; work on `dev` only).
+answer: push and deploys are owner-gated; work locally on the assigned `dev` or
+topic-branch lane).
 
 ## One home per fact (authority table)
 

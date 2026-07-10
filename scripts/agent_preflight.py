@@ -44,8 +44,8 @@ RULES_FOOTER = """\
 The five rules past incidents keep teaching (full history: docs/saves/):
 1. Never claim success without the real result in hand; failed checks go in
    your save row exactly as they failed.
-2. Work stays uncommitted on dev unless the owner said commit this session;
-   pushing always needs a fresh explicit grant.
+2. Work stays local on dev or a topic branch unless the owner authorized the
+   remote action; every push, PR, merge, or branch deletion needs its own grant.
 3. Owner-gated files (.env*, AGENTS.md, migrations, autopilot policy) are
    edited only with a named owner grant — say the grant in your save row.
 4. Docs move with behavior in the same change: checklist box, save-file
@@ -121,43 +121,57 @@ def main() -> int:
 
 def check_branch_hygiene(record) -> None:
     branch = git_output(["rev-parse", "--abbrev-ref", "HEAD"]).strip()
-    if branch != "dev":
+    if branch in {"HEAD", "main"}:
         record(
             FAIL,
-            f"On branch {branch!r}; all agent work happens on dev "
-            "(AGENTS.md Branch Workflow).",
+            f"On protected or detached branch {branch!r}; work on dev or a topic "
+            "branch from dev (AGENTS.md Branch Workflow).",
         )
+    elif branch == "dev":
+        record(OK, "On dev (owner/integration lane).")
     else:
-        record(OK, "On dev.")
+        record(OK, f"On topic branch {branch!r}.")
 
-    branches = {
-        line.lstrip("* ").strip()
-        for line in git_output(["branch"]).splitlines()
-        if line.strip()
-    }
-    extras = sorted(branches - {"main", "dev"})
-    if extras:
-        record(
-            FAIL,
-            "Extra local branches exist: "
-            + ", ".join(extras)
-            + ". Only main and dev may exist; fast-forward useful work onto dev "
-            "and delete the branch (incident 547ba03: leaked worktree gitlinks).",
-        )
     worktrees = [
         line for line in git_output(["worktree", "list"]).splitlines() if line.strip()
     ]
     if len(worktrees) > 1:
-        record(
-            FAIL,
-            f"{len(worktrees)} git worktrees active; clean up temporary worktrees "
-            "before finishing (git worktree list).",
-        )
-    unpushed = git_output(["log", "--oneline", "origin/dev..dev"]).strip()
+        nested = []
+        for line in worktrees:
+            path = Path(line.split(maxsplit=1)[0]).resolve()
+            if path != REPO_ROOT and REPO_ROOT in path.parents:
+                nested.append(str(path))
+        if nested:
+            record(
+                FAIL,
+                "Worktree(s) inside the repository can leak into commits: "
+                + ", ".join(nested)
+                + ". Move them outside the repository (incident 547ba03).",
+            )
+        else:
+            record(
+                WARN,
+                f"{len(worktrees)} git worktrees active; remove temporary worktrees "
+                "after their tasks are integrated.",
+            )
+
+    upstream = git_output(
+        ["for-each-ref", "--format=%(upstream:short)", f"refs/heads/{branch}"]
+    ).strip()
+    if upstream:
+        unpushed = git_output(["log", "--oneline", f"{upstream}..HEAD"]).strip()
+    else:
+        unpushed = ""
+        if branch not in {"HEAD", "main", "dev"}:
+            record(
+                WARN,
+                f"Topic branch {branch!r} has no upstream — normal before its first "
+                "authorized push.",
+            )
     if unpushed:
         record(
             WARN,
-            f"{len(unpushed.splitlines())} local commit(s) not on origin/dev — fine "
+            f"{len(unpushed.splitlines())} local commit(s) not on {upstream} — fine "
             "(never push without a fresh explicit grant), just say so in the save row.",
         )
 

@@ -23,9 +23,11 @@ one home.
 
 ## What it checks
 
-- **Branch hygiene (FAIL):** on `dev`; no local branches beyond
-  `main`/`dev`; no stray worktrees (incident `547ba03`). Unpushed local
-  commits are a WARN with the never-push-without-a-grant reminder.
+- **Branch hygiene:** `main` and detached HEAD are a FAIL; `dev` and topic
+  branches are valid. A worktree nested inside the repository is a FAIL
+  (incident `547ba03`); multiple external worktrees are a cleanup WARN.
+  Topic branches without an upstream and unpushed local commits are WARNs with
+  the never-push-without-a-fresh-grant reminder.
 - **Owner-gated paths (FAIL):** any working-diff path the never-touch guard
   protects (`.env*`, `AGENTS.md`, existing migrations, auth/billing/deploy
   config, `docs/product/autopilot.md`). `--owner-approved <path>`

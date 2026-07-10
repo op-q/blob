@@ -17,6 +17,68 @@ def collect_records():
 
 
 class AgentPreflightTests(unittest.TestCase):
+    def test_topic_branch_is_allowed_and_missing_upstream_warns(self) -> None:
+        records, record = collect_records()
+
+        def fake_git_output(args):
+            if args[:3] == ["rev-parse", "--abbrev-ref", "HEAD"]:
+                return "fix/branch-policy\n"
+            if args[:2] == ["worktree", "list"]:
+                return f"{agent_preflight.REPO_ROOT} abc123 [fix/branch-policy]\n"
+            if args[0] == "for-each-ref":
+                return ""
+            self.fail(f"unexpected git command: {args}")
+
+        with mock.patch.object(agent_preflight, "git_output", side_effect=fake_git_output):
+            agent_preflight.check_branch_hygiene(record)
+
+        self.assertFalse(any(level == agent_preflight.FAIL for level, _ in records))
+        self.assertTrue(any("no upstream" in message for _, message in records))
+
+    def test_main_branch_fails_preflight(self) -> None:
+        records, record = collect_records()
+
+        def fake_git_output(args):
+            if args[:3] == ["rev-parse", "--abbrev-ref", "HEAD"]:
+                return "main\n"
+            if args[:2] == ["worktree", "list"]:
+                return f"{agent_preflight.REPO_ROOT} abc123 [main]\n"
+            if args[0] == "for-each-ref":
+                return "origin/main\n"
+            if args[0] == "log":
+                return ""
+            self.fail(f"unexpected git command: {args}")
+
+        with mock.patch.object(agent_preflight, "git_output", side_effect=fake_git_output):
+            agent_preflight.check_branch_hygiene(record)
+
+        self.assertTrue(any(level == agent_preflight.FAIL for level, _ in records))
+
+    def test_nested_worktree_fails_preflight(self) -> None:
+        records, record = collect_records()
+        nested = agent_preflight.REPO_ROOT / ".agents" / "worktrees" / "task"
+
+        def fake_git_output(args):
+            if args[:3] == ["rev-parse", "--abbrev-ref", "HEAD"]:
+                return "dev\n"
+            if args[:2] == ["worktree", "list"]:
+                return (
+                    f"{agent_preflight.REPO_ROOT} abc123 [dev]\n"
+                    f"{nested} def456 [fix/task]\n"
+                )
+            if args[0] == "for-each-ref":
+                return "origin/dev\n"
+            if args[0] == "log":
+                return ""
+            self.fail(f"unexpected git command: {args}")
+
+        with mock.patch.object(agent_preflight, "git_output", side_effect=fake_git_output):
+            agent_preflight.check_branch_hygiene(record)
+
+        self.assertTrue(
+            any("inside the repository" in message for _, message in records)
+        )
+
     def test_collect_changed_paths_keeps_both_sides_of_renames(self) -> None:
         status = (
             "R  AGENTS.md -> docs/AGENTS.md\n"

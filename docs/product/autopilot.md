@@ -103,7 +103,8 @@ the rules that govern Blob.**
 
 ### Allowed under standing permission
 
-- work on `dev` only
+- work locally on `dev` when assigned to the owner's solo lane, or on a
+  short-lived topic branch from `dev` for isolated/concurrent work
 - read roadmap, checklist, saves, and docs
 - edit normal app/server/docs/tests code
 - add focused tests for behavior changes
@@ -116,11 +117,16 @@ the rules that govern Blob.**
 
 ### Branch and repo rules
 
-- Always work on `dev`.
-- No feature, throwaway, or lingering temporary branches unless a tool
-  absolutely requires one (then fold back and delete immediately).
+- Never work directly on `main`; it is release-only.
+- `dev` is the integration branch and the owner's direct-working branch.
+- Isolated or concurrent agent work uses a short-lived topic branch from `dev`
+  and targets `dev` through a pull request. Creating the local branch does not
+  grant permission to push it or open the pull request.
 - Keep work local unless push permission is explicitly granted.
-- Never force push, rewrite history, or delete branches without approval.
+- Never force push, rewrite shared history, merge, or delete branches without
+  approval.
+- Keep worktrees outside the repository directory and remove temporary
+  worktrees when their task is integrated.
 - Never commit secrets.
 
 ## Goal

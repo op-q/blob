@@ -89,7 +89,7 @@ write/send/delete/publish action.
 | Public domain naming | api.ponchii.com vs blob.lifbom.com vs `<blob-site>` placeholder — no canonical statement | LOW, `open` |
 | `docs/dev/mobile-rive-dev-build.md` | Oldest freshness stamp (2026-06-16); content still appears valid | LOW |
 
-Fixing any of these = normal doc change on dev + save-file row. Do NOT copy
+Fixing any of these = normal doc change on `dev` or a topic branch + save-file row. Do NOT copy
 their wrong claims into new docs or skills.
 
 ## Provenance and maintenance
