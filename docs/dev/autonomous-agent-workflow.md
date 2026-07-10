@@ -50,6 +50,19 @@ During implementation:
 Codex normally owns this full loop. Passing implementation to another model
 does not transfer responsibility for validating the result.
 
+## Repository Integration Flow
+
+The repository owner may use `dev` directly for solo development. Parallel
+human or agent work should be isolated on a short-lived topic branch created
+from `dev`, then reviewed in a pull request targeting `dev`. `main` remains a
+release-only branch and receives changes only through an owner-approved release
+pull request from `dev`.
+
+Local branch creation and local commits do not authorize a coding agent to
+perform remote actions. Each push, pull request, merge, or branch deletion needs
+an explicit instruction for that action. Human contributors follow the access
+rules in `.github/CONTRIBUTING.md`.
+
 ## When To Use Fable
 
 Consider a focused Fable architecture pass before implementation when a task

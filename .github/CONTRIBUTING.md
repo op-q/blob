@@ -16,8 +16,9 @@ become the exclusive property of Ponchii OÜ under the license terms.
 
 ## Ground Rules
 
-- **Branches:** work on `dev` only. Only `main` and `dev` may exist. Never push
-  without an explicit owner grant — each push needs its own grant.
+- **Branches:** `main` is release-only; `dev` is the integration branch. The
+  repository owner may work directly on `dev` for solo development. Everyone
+  else uses a short-lived topic branch and a pull request into `dev`.
 - **Owner-gated paths:** `AGENTS.md`, `.env*`, migrations, autonomy/approval
   policy, deploys, secrets, and DNS require explicit owner approval
   (see `docs/product/autopilot.md`).
@@ -29,6 +30,35 @@ become the exclusive property of Ponchii OÜ under the license terms.
   and `supabase/migrations/` aligned; new connectors need a service doc first.
 - **No secrets:** never commit keys, tokens, connection strings, or `.env`
   values anywhere, including docs and fixtures.
+
+## Branch And Pull Request Workflow
+
+1. Start from current `dev` and create a topic branch:
+
+   ```bash
+   git switch dev
+   git pull --ff-only
+   git switch -c fix/short-description
+   ```
+
+2. Use one of `feat/`, `fix/`, `docs/`, `refactor/`, `test/`, `chore/`, or
+   `ci/`. Keep one coherent change per branch; do not mix unrelated cleanup
+   into the pull request.
+3. Make small thematic commits and run the checks that cover the change. If
+   `dev` moves, merge current `dev` into the topic branch and resolve conflicts
+   there. Do not rewrite shared history.
+4. Authorized human contributors may push their own topic branches and open a
+   draft pull request targeting `dev`. Coding agents need explicit approval for
+   each push, pull-request, merge, or branch-deletion action.
+5. In the pull request, explain the problem and solution, list validation run,
+   call out owner-gated or untested work, and link the relevant issue or plan
+   when one exists. Keep docs and tests in the same pull request as behavior.
+6. Resolve review feedback and required checks before merge. Prefer squash
+   merge for a clean integration history, then delete the merged topic branch.
+
+Direct pushes to `main` are forbidden. Direct pushes to `dev` are reserved for
+the repository owner's solo workflow and explicitly designated maintainers.
+Releases move from `dev` to `main` through an owner-approved pull request.
 
 ## Validation
 
@@ -55,3 +85,8 @@ Prefer a few thematic commits with one plain-sentence message each
 Codex and Claude workflows, escalation rules, and handoff shapes live in
 [`docs/dev/autonomous-agent-workflow.md`](../docs/dev/autonomous-agent-workflow.md).
 Agents follow the same rules as humans, plus the never-touch list.
+
+Agent authorization is intentionally narrower than human contributor access:
+creating a local topic branch and local commits is allowed, but any remote push,
+pull request, merge, deploy, or branch deletion requires an explicit instruction
+for that action.

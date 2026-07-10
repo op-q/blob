@@ -5,11 +5,20 @@ before making changes, then use the linked docs for deeper product context.
 
 ## Branch Workflow (read first)
 
-Always work on the `dev` branch. Do not create feature, worktree, or throwaway
-branches — only `main` and `dev` should ever exist locally. Keep work local and
-never push to origin unless explicitly asked. If a background agent is forced to
-stage edits in a temporary worktree, it must fast-forward the result onto `dev`
-and delete that branch immediately so nothing else lingers.
+`main` is the protected release branch. `dev` is the integration branch and the
+repository owner's convenient direct-working branch for solo development. Other
+contributors and coding agents create a short-lived topic branch from `dev`, use
+the form `<type>/<short-description>` (`feat/`, `fix/`, `docs/`, `refactor/`,
+`test/`, `chore/`, or `ci/`), and open a pull request back to `dev`. Promotion
+from `dev` to `main` happens only through an owner-approved release pull request.
+
+Authorized human contributors may push their own topic branches. Coding agents
+keep work local and never push, open a pull request, merge, or delete a branch
+unless explicitly asked for that action; approval for one action or push does
+not carry forward. Never commit directly to `main`, force-push a shared branch,
+or rewrite `main`/`dev` history. Keep worktrees outside the repository directory
+and remove temporary worktrees after use so their contents cannot leak into a
+commit.
 
 ## Coding Agent Defaults
 

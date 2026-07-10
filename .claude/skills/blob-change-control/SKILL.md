@@ -2,7 +2,7 @@
 name: blob-change-control
 description: >
   Load BEFORE committing, pushing, opening a PR, or deciding whether a change is
-  allowed in the Blob repo. Covers: branch rules (dev-only), the autopilot
+  allowed in the Blob repo. Covers: integration/topic branch rules, the autopilot
   never-touch list, which changes need owner approval, what must accompany a
   behavior change (tests, docs, save-file row), commit style, connector
   enablement gates, personality/schema paired-file duties. Triggers: "can I
@@ -42,15 +42,15 @@ Source: `AGENTS.md` "Branch Workflow (read first)".
 
 | Rule | Detail |
 |---|---|
-| Work on `dev` only | Only `main` and `dev` may exist locally |
-| Never push | Unless the owner explicitly grants it — a grant for one push does not carry to the next (save file rows 2026-07-02: "push awaits explicit grant") |
-| No feature branches | If a tool forces a temporary worktree/branch, fast-forward the result onto `dev` and delete the branch immediately |
-| Never force-push / rewrite history / delete branches | `docs/product/autopilot.md` "Branch and repo rules" |
+| Protect `main` | Release-only; promotion from `dev` requires an owner-approved release PR |
+| Integrate through `dev` | The owner may work directly on `dev`; other contributors and isolated/concurrent agents use short-lived topic branches from `dev` and target `dev` in a PR |
+| Never push or open a PR | Unless the owner explicitly grants that exact action — a grant for one push does not carry to the next (save file rows 2026-07-02: "push awaits explicit grant") |
+| Never force-push / rewrite shared history / merge / delete branches | `docs/product/autopilot.md` "Branch and repo rules" |
 
 Incident: commit `547ba03` had to remove two accidentally committed worktree
-gitlinks (`.claude/worktrees/docs-cleanup`, `.claude/worktrees/keyless`).
-Lingering worktree branches leak into commits. Verify cleanup with
-`git worktree list` and `git branch` before finishing a session.
+gitlinks (`.claude/worktrees/docs-cleanup`, `.claude/worktrees/keyless`). Keep
+worktrees outside the repository and remove temporary ones after integration.
+Topic branches themselves are expected and are not the cause of that incident.
 
 ## The never-touch list (owner approval required)
 
@@ -69,14 +69,15 @@ YOUR job, not the tooling's.
 - unclear high-impact product direction
 
 Allowed under standing permission (same doc): edit normal app/server/docs/tests
-code on `dev`; add tests; run unittest/typecheck/build; local commits with clear
-messages; delegate to coding agents; auto-fix low-risk review findings.
+code on `dev` or a local topic branch; add tests; run unittest/typecheck/build;
+local commits with clear messages; delegate to coding agents; auto-fix low-risk
+review findings.
 
 ## Change classes and their gates
 
 | Change class | Gate | Source |
 |---|---|---|
-| Normal code + tests on `dev` | Allowed; behavior changes MUST add tests | `AGENTS.md` Coding Rules |
+| Normal code + tests on `dev` or a topic branch | Allowed; behavior changes MUST add tests | `AGENTS.md` Coding Rules |
 | Personality/tone change | Update `docs/personality/blob.md` AND `server/assistant_api/personality.py` **together** | `AGENTS.md` Personality Rules; see `blob-personality-voice` |
 | New/changed connector | Service doc in `docs/services/` required FIRST (shape: `docs/rules/SERVICE_DOCS.md`); execution must route through `ConnectorExecutor` | `AGENTS.md` Coding Rules; see `blob-connector-authoring` |
 | Schema change | SQLite (`server/storage/database.py`, additive `ensure_column`) and `supabase/migrations/` must stay conceptually aligned | `AGENTS.md` Coding Rules; see `blob-architecture-contract` |
@@ -118,7 +119,7 @@ single-theme messages.
 | Do not start localhost/dev servers to validate | `AGENTS.md` Architecture Rules; validate with typecheck/build instead |
 | Never claim success without a real result | Fake-success incidents: silent key-drop reported "connected" (fixed in `71c46be`), hallucinated clock (fixed in `6c87efa`) — see `blob-debugging-playbook` |
 | Web stays on `next dev --webpack` | Next 16.2/Turbopack local request hang (`apps/web/README.md`) — `open`: revisit when Next fixes it |
-| Delete temp branches immediately | `547ba03` gitlink cleanup |
+| Keep worktrees outside the repo; remove temporary ones after integration | `547ba03` gitlink cleanup |
 
 ## Decision checklist before you commit
 
@@ -126,13 +127,13 @@ Mechanical items below are enforced by `.venv/bin/python
 scripts/agent_preflight.py` (added 2026-07-07; see
 docs/dev/agent-preflight.md) — run it first, then judge the rest.
 
-- [ ] On `dev` (or about to fast-forward a forced worktree onto `dev`)?
+- [ ] On `dev` for the owner/integration lane, or a topic branch from `dev`?
 - [ ] Nothing on the never-touch list touched without an owner grant?
 - [ ] Behavior change → test added? (`blob-validation-and-qa` for the ladder)
 - [ ] Connector/personality/schema paired duties done (table above)?
 - [ ] `docs/checklist.md` + save-file row updated?
 - [ ] Commits thematic, no secrets, no generated-file churn?
-- [ ] NOT pushing (unless this session has an explicit grant)?
+- [ ] NOT pushing/opening a PR/merging/deleting a branch unless this session has an explicit grant for that action?
 
 ## Provenance and maintenance
 
