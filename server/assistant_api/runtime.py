@@ -39,6 +39,8 @@ from server.storage.repositories import (
     ProjectNoteRepository,
     ProjectRecord,
     ProjectRepository,
+    QueuedTaskRecord,
+    QueuedTaskRepository,
     ScheduledItemRecord,
     ScheduledItemRepository,
     TaskCapsuleRecord,
@@ -46,6 +48,7 @@ from server.storage.repositories import (
     TaskRunEntryRecord,
     UserRepository,
 )
+from server.ui import FeedBlock, StatBlock
 from server.reasoning.models import (
     ConversationMessage,
     MessageRole,
@@ -127,10 +130,12 @@ from .session import AssistantResponse, FaceState, TerminalMessage
 from .schedule_intent import (
     ScheduleDraft,
     ScheduleParseError,
+    banked_tasks_schedule_capture_text,
     format_absolute_time,
     format_schedule_confirmation,
     format_scheduled_item,
     is_schedule_cancel_request,
+    is_banked_tasks_ping_request,
     is_schedule_capture_request,
     is_schedule_confirmation,
     is_schedule_list_request,
@@ -140,6 +145,18 @@ from .schedule_intent import (
     server_local_timezone_name,
 )
 from .tool_calls import ToolCall, parse_tool_call, tool_call_proposal_count
+from .task_queue import (
+    format_queued_task,
+    format_task_queue,
+    is_banked_tasks_request,
+    parse_banked_task_run_request,
+    parse_queue_command,
+    parse_task_schedule_request,
+    queued_task_matches,
+    split_task_payload,
+    task_queue_blocks,
+    task_schedule_capture_text,
+)
 
 MAX_REASONING_HISTORY_MESSAGES = 8
 EMPTY_REASONING_MARKERS = (
@@ -153,6 +170,7 @@ USER_PROFILE_MEMORY_CONTENT = (
 )
 USER_PROFILE_PREFIX = "User profile:"
 PROJECT_OVERVIEW_NOTE_TITLE = "Overview"
+_CURRENT_PROJECT_CONTEXT = object()
 
 
 @dataclass(frozen=True)
@@ -172,6 +190,8 @@ class AssistantRuntime:
     connector_user_id: str | None = None
     task_repository: TaskRepository | None = None
     task_user_id: str | None = None
+    queued_task_repository: QueuedTaskRepository | None = None
+    queued_task_user_id: str | None = None
     scheduled_item_repository: ScheduledItemRepository | None = None
     pending_delivery_repository: PendingDeliveryRepository | None = None
     schedule_user_id: str | None = None
@@ -209,6 +229,8 @@ class AssistantRuntime:
     # proposed change into a GitHub branch + pull request without re-asking.
     last_codex_answer: str = ""
     pending_schedule_draft: ScheduleDraft | None = None
+    pending_task_due_id: str | None = None
+    pending_banked_task_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.memory_repository is not None and self.memory_user_id is not None:
@@ -254,11 +276,40 @@ class AssistantRuntime:
 
         schedule_response = self.respond_to_schedule_intent(text, command)
         if schedule_response is not None:
+            if self.pending_task_due_id is not None and schedule_capture_interrupted(text):
+                self.pending_task_due_id = None
             return self.finalize_response(
                 text,
                 command,
                 schedule_response,
                 source="server-schedule",
+            )
+
+        task_due_response = self.respond_to_pending_task_due(text, command)
+        if task_due_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                task_due_response,
+                source="server-task-due",
+            )
+
+        banked_response = self.respond_to_banked_tasks_intent(text, command)
+        if banked_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                banked_response,
+                source="server-banked-tasks",
+            )
+
+        queue_response = self.respond_to_queue_intent(text)
+        if queue_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                queue_response,
+                source="server-queue",
             )
 
         component_response = self.respond_to_component_command(text, command)
@@ -475,17 +526,49 @@ class AssistantRuntime:
                     return self._schedule_storage_unavailable()
                 item = self.scheduled_item_repository.create(
                     user_id=self.schedule_user_id,
-                    kind=draft.kind,
+                    project_id=draft.project_id,
+                    kind="scheduled_task" if draft.task_id else draft.kind,
                     spec_text=draft.spec_text,
                     schedule=draft.schedule,
                     timezone=draft.timezone,
                     next_fire_at=draft.next_fire_at,
                     action=(
-                        {"type": "briefing"}
-                        if is_briefing_request(draft.action_text)
-                        else {"type": "speak", "text": draft.action_text}
+                        {"type": "task_due", "task_id": draft.task_id}
+                        if draft.task_id
+                        else (
+                            {"type": "banked_tasks"}
+                            if draft.action_type == "banked_tasks"
+                            else (
+                                {"type": "briefing"}
+                                if is_briefing_request(draft.action_text)
+                                else {"type": "speak", "text": draft.action_text}
+                            )
+                        )
                     ),
                 )
+                if draft.task_id:
+                    if (
+                        self.queued_task_repository is None
+                        or self.queued_task_user_id is None
+                        or self.queued_task_repository.mark_scheduled(
+                            user_id=self.queued_task_user_id,
+                            task_id=draft.task_id,
+                            scheduled_item_id=item.id,
+                        )
+                        is None
+                    ):
+                        self.scheduled_item_repository.cancel(
+                            user_id=self.schedule_user_id,
+                            item_id=item.id,
+                        )
+                        return AssistantResponse(
+                            face_state=FaceState.CONCERNED,
+                            caption="Task not scheduled",
+                            speech=(
+                                "That queue row changed before I could link the clock. "
+                                "I cancelled the schedule, so nothing will fire."
+                            ),
+                        )
                 return AssistantResponse(
                     face_state=FaceState.DONE,
                     caption="Scheduled",
@@ -564,13 +647,79 @@ class AssistantRuntime:
                 content=format_scheduled_item(cancelled or matches[0]),
             )
 
-        if not is_schedule_capture_request(command):
+        task_schedule = parse_task_schedule_request(text)
+        if task_schedule is not None:
+            if self.queued_task_repository is None or self.queued_task_user_id is None:
+                return self._queue_storage_unavailable()
+            reference, when = task_schedule
+            tasks = self.queued_task_repository.list_for_user(
+                self.queued_task_user_id,
+            )
+            matches = queued_task_matches(reference, tasks)
+            if not matches:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task schedule",
+                    speech="I couldn't match that to an active queued task. Nothing was scheduled.",
+                    content=format_task_queue(tasks),
+                    blocks=task_queue_blocks(tasks),
+                )
+            if len(matches) > 1:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Which task?",
+                    speech="More than one queued task matches. Use its queue number or full title.",
+                    content=format_task_queue(matches),
+                    blocks=task_queue_blocks(matches, title="Matching tasks"),
+                )
+            task = matches[0]
+            if task.status == "scheduled":
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Task already scheduled",
+                    speech=f'Task {tasks.index(task) + 1} already has a clock. Nothing changed.',
+                    content=format_queued_task(task),
+                    blocks=task_queue_blocks([task], title="Already scheduled"),
+                )
+            timezone_name = self.schedule_timezone or server_local_timezone_name()
+            try:
+                draft = parse_schedule_draft(
+                    task_schedule_capture_text(task.title, when),
+                    now=self.schedule_clock(),
+                    timezone_name=timezone_name,
+                )
+            except ScheduleParseError as exc:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Need a time",
+                    speech=str(exc),
+                )
+            if self.scheduled_item_repository is None or self.schedule_user_id is None:
+                return self._schedule_storage_unavailable()
+            self.pending_schedule_draft = replace(
+                draft,
+                kind="scheduled_task",
+                spec_text=text.strip(),
+                action_text=task.title,
+                task_id=task.id,
+                project_id=task.project_id,
+            )
+            return AssistantResponse(
+                face_state=FaceState.WAITING_FOR_APPROVAL,
+                caption="Confirm task schedule",
+                speech="I resolved the due time. Check it before I attach the clock.",
+                content=format_schedule_confirmation(self.pending_schedule_draft),
+                blocks=task_queue_blocks([task], title="Task to schedule"),
+            )
+
+        banked_ping = is_banked_tasks_ping_request(text)
+        if not banked_ping and not is_schedule_capture_request(command):
             return None
 
         timezone_name = self.schedule_timezone or server_local_timezone_name()
         try:
             draft = parse_schedule_draft(
-                text,
+                banked_tasks_schedule_capture_text(text) if banked_ping else text,
                 now=self.schedule_clock(),
                 timezone_name=timezone_name,
             )
@@ -582,12 +731,19 @@ class AssistantRuntime:
             )
         if self.scheduled_item_repository is None or self.schedule_user_id is None:
             return self._schedule_storage_unavailable()
-        self.pending_schedule_draft = draft
+        project = self.current_project()
+        self.pending_schedule_draft = replace(
+            draft,
+            spec_text=text.strip(),
+            action_text="banked tasks" if banked_ping else draft.action_text,
+            action_type="banked_tasks" if banked_ping else "",
+            project_id=project.id if project is not None else None,
+        )
         return AssistantResponse(
             face_state=FaceState.WAITING_FOR_APPROVAL,
             caption="Confirm schedule",
             speech="I resolved the clock. Check it before I let the tiny tyrant loose.",
-            content=format_schedule_confirmation(draft),
+            content=format_schedule_confirmation(self.pending_schedule_draft),
         )
 
     def _schedule_storage_unavailable(self) -> AssistantResponse:
@@ -598,6 +754,130 @@ class AssistantRuntime:
                 "Schedule storage is not attached, so I can't promise a reminder. "
                 "Nothing was saved."
             ),
+        )
+
+    def respond_to_queue_intent(self, text: str) -> AssistantResponse | None:
+        parsed = parse_queue_command(text)
+        if parsed is None:
+            return None
+        if self.queued_task_repository is None or self.queued_task_user_id is None:
+            return self._queue_storage_unavailable()
+
+        action, payload = parsed
+        if action == "add":
+            title, detail = split_task_payload(payload)
+            if not title:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task queue",
+                    speech="Give the queued task a title. I did not save an empty row.",
+                )
+            project = self.current_project()
+            task = self.queued_task_repository.create(
+                user_id=self.queued_task_user_id,
+                project_id=project.id if project is not None else None,
+                title=title,
+                detail=detail,
+            )
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Task queued",
+                speech="Queued. One more useful thing in the pile.",
+                content=format_queued_task(task),
+                blocks=task_queue_blocks([task]),
+                current_project=project.name if project is not None else None,
+            )
+
+        tasks = self.queued_task_repository.list_for_user(self.queued_task_user_id)
+        if action == "list":
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Task queue",
+                speech=(
+                    "The queue is empty. Suspiciously tidy."
+                    if not tasks
+                    else "Here's the queue. I kept the order instead of rummaging."
+                ),
+                content=format_task_queue(tasks),
+                blocks=task_queue_blocks(tasks),
+            )
+
+        matches = queued_task_matches(payload, tasks)
+        if not matches:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Task queue",
+                speech="I couldn't match that to an active queued task. Nothing changed.",
+                content=format_task_queue(tasks),
+                blocks=task_queue_blocks(tasks),
+            )
+        if len(matches) > 1:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Which task?",
+                speech="More than one queued task matches. Use its queue number or full title.",
+                content=format_task_queue(matches),
+                blocks=task_queue_blocks(matches, title="Matching tasks"),
+            )
+
+        task = matches[0]
+        schedule_cancelled = False
+        if task.scheduled_item_id and self.scheduled_item_repository is not None:
+            schedule_cancelled = self.scheduled_item_repository.cancel(
+                user_id=self.queued_task_user_id,
+                item_id=task.scheduled_item_id,
+            ) is not None
+        if action == "complete":
+            changed = self.queued_task_repository.complete(
+                user_id=self.queued_task_user_id,
+                task_id=task.id,
+            )
+            caption = "Task completed"
+            speech = (
+                "Marked done. Its clock is disarmed too."
+                if schedule_cancelled
+                else "Marked done. No future queue work will run from this row."
+            )
+        else:
+            changed = self.queued_task_repository.cancel(
+                user_id=self.queued_task_user_id,
+                task_id=task.id,
+            )
+            caption = "Task cancelled"
+            speech = (
+                "Cancelled, including its clock. The row stays as a receipt."
+                if schedule_cancelled
+                else "Cancelled. The queue row stays as a receipt, but it will not run."
+            )
+        if changed is None:
+            current = self.queued_task_repository.get_for_user(
+                self.queued_task_user_id,
+                task.id,
+            )
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Task changed",
+                speech="That queue row changed before I could update it. I did not claim success.",
+                content=format_queued_task(current) if current is not None else None,
+                blocks=(
+                    task_queue_blocks([current], title="Current task")
+                    if current is not None
+                    else task_queue_blocks([], title="Current task")
+                ),
+            )
+        return AssistantResponse(
+            face_state=FaceState.DONE,
+            caption=caption,
+            speech=speech,
+            content=format_queued_task(changed),
+            blocks=task_queue_blocks([changed], title="Changed task"),
+        )
+
+    def _queue_storage_unavailable(self) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Task queue unavailable",
+            speech="Task queue storage is not attached, so nothing was saved.",
         )
 
     def respond_to_idle_nudge(self) -> AssistantResponse:
@@ -670,6 +950,7 @@ class AssistantRuntime:
         lateness = scheduled_delivery_lateness(scheduled_for, delivered_at)
         outcome = str(payload.get("outcome") or "failed")
         action = payload.get("action")
+        action_type = str(action.get("type") if isinstance(action, dict) else "")
         reminder_text = str(
             action.get("text") if isinstance(action, dict) else ""
         ).strip()
@@ -699,9 +980,30 @@ class AssistantRuntime:
             )
         elif (
             isinstance(action, dict)
-            and action.get("type") == "briefing"
+            and action_type in {"briefing", "task_due", "banked_tasks"}
             and isinstance(payload.get("prepared_response"), dict)
         ):
+            if action_type == "task_due":
+                task_id = str(action.get("task_id") or "").strip()
+                released = None
+                if (
+                    task_id
+                    and self.queued_task_repository is not None
+                    and self.queued_task_user_id is not None
+                ):
+                    released = self.queued_task_repository.release_due_schedule(
+                        user_id=self.queued_task_user_id,
+                        task_id=task_id,
+                        scheduled_item_id=delivery.scheduled_item_id,
+                    )
+                self.pending_task_due_id = task_id if released is not None else None
+            elif action_type == "banked_tasks":
+                raw_ids = payload.get("banked_task_ids")
+                self.pending_banked_task_ids = (
+                    tuple(str(task_id) for task_id in raw_ids if str(task_id).strip())
+                    if isinstance(raw_ids, list)
+                    else ()
+                )
             prepared = payload["prepared_response"]
             raw_blocks = prepared.get("blocks")
             blocks = (
@@ -713,7 +1015,7 @@ class AssistantRuntime:
                 face_state = FaceState(str(prepared.get("face_state") or "focused"))
             except ValueError:
                 face_state = FaceState.FOCUSED
-            base_speech = str(prepared.get("speech") or "Briefing prepared.").strip()
+            base_speech = str(prepared.get("speech") or "Scheduled item prepared.").strip()
             response = AssistantResponse(
                 face_state=face_state,
                 caption=str(prepared.get("caption") or "Briefing"),
@@ -740,15 +1042,171 @@ class AssistantRuntime:
         return self.finalize_proactive_response(
             response,
             source="server-schedule-delivery",
+            inherit_current_project=False,
         )
+
+    def respond_to_pending_task_due(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        task_id = self.pending_task_due_id
+        if task_id is None:
+            return None
+        if (
+            self.pending_banked_task_ids
+            and parse_banked_task_run_request(text) is not None
+        ):
+            self.pending_task_due_id = None
+            return None
+        if schedule_capture_interrupted(text):
+            self.pending_task_due_id = None
+            return None
+        if command.strip(".! ") in {"yes", "yep", "yeah", "sure", "start it", "run it", "do it", "please do"}:
+            self.pending_task_due_id = None
+            return self._dispatch_queued_task(task_id)
+        if is_schedule_rejection(command):
+            self.pending_task_due_id = None
+            task = self._queued_task(task_id)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Task left queued",
+                speech="Okay. I left it queued and sent nothing.",
+                content=format_queued_task(task) if task is not None else None,
+                blocks=(
+                    task_queue_blocks([task], title="Still queued")
+                    if task is not None
+                    else None
+                ),
+            )
+        task = self._queued_task(task_id)
+        return AssistantResponse(
+            face_state=FaceState.WAITING_FOR_APPROVAL,
+            caption="Start due task?",
+            speech="Need a yes or no before I hand that due task to Codex.",
+            content=format_queued_task(task) if task is not None else None,
+            blocks=(task_queue_blocks([task], title="Due task") if task is not None else None),
+        )
+
+    def _queued_task(self, task_id: str) -> QueuedTaskRecord | None:
+        if self.queued_task_repository is None or self.queued_task_user_id is None:
+            return None
+        return self.queued_task_repository.get_for_user(
+            self.queued_task_user_id,
+            task_id,
+        )
+
+    def _dispatch_queued_task(self, task_id: str) -> AssistantResponse:
+        task = self._queued_task(task_id)
+        if task is None or task.status not in {"queued", "scheduled"}:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Task unavailable",
+                speech="That queue row changed, so I sent nothing.",
+            )
+        prompt = task.title
+        if task.detail:
+            prompt = f"{prompt}\nDetails: {task.detail}"
+        delegated = f"ask codex to {prompt}"
+        response = self.respond_to_codex_intent(
+            delegated,
+            delegated.lower(),
+            project_id=task.project_id,
+            include_current_task=False,
+        )
+        if response is None:  # pragma: no cover - fixed prefix is a Codex intent
+            return AssistantResponse(
+                face_state=FaceState.ERROR,
+                caption="Task dispatch failed",
+                speech="I could not route that queued task, so nothing ran.",
+            )
+        return response
 
     def respond_to_briefing_intent(self, text: str) -> AssistantResponse | None:
         if not is_briefing_request(text):
             return None
         return self.build_briefing_response()
 
-    def build_briefing_response(self) -> AssistantResponse:
-        project = self.current_project()
+    def banked_tasks(self) -> list[QueuedTaskRecord]:
+        if self.queued_task_repository is None or self.queued_task_user_id is None:
+            return []
+        return self.queued_task_repository.list_for_user(self.queued_task_user_id)
+
+    def build_banked_tasks_response(
+        self,
+        *,
+        tasks: list[QueuedTaskRecord] | None = None,
+        scheduled: bool = False,
+        remember: bool = True,
+    ) -> AssistantResponse:
+        rows = self.banked_tasks() if tasks is None else tasks
+        if remember:
+            self.pending_banked_task_ids = tuple(task.id for task in rows)
+        return AssistantResponse(
+            face_state=FaceState.WAITING_FOR_APPROVAL if rows else FaceState.FOCUSED,
+            caption="Banked tasks",
+            speech=(
+                "Tokens should be back. Pick a task number and I can hand it to Codex."
+                if scheduled and rows
+                else "Here are the banked tasks. Say run task N when one should move."
+                if rows
+                else "Nothing is banked right now. The pile is weirdly quiet."
+            ),
+            content=format_task_queue(rows),
+            blocks=task_queue_blocks(rows, title="Banked tasks"),
+        )
+
+    def respond_to_banked_tasks_intent(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if is_banked_tasks_request(text):
+            return self.build_banked_tasks_response()
+        if not self.pending_banked_task_ids:
+            return None
+
+        selected_index = parse_banked_task_run_request(text)
+        stripped = command.strip(".! ")
+        if selected_index is None and stripped in {
+            "yes", "yep", "yeah", "sure", "start it", "run it", "do it", "please do"
+        }:
+            selected_index = 1
+        if selected_index is not None:
+            task_ids = self.pending_banked_task_ids
+            self.pending_banked_task_ids = ()
+            if not 1 <= selected_index <= len(task_ids):
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Banked task missing",
+                    speech="That number was not in the banked list. Nothing ran.",
+                )
+            self.pending_task_due_id = task_ids[selected_index - 1]
+            task_id = self.pending_task_due_id
+            self.pending_task_due_id = None
+            return self._dispatch_queued_task(task_id)
+        if is_schedule_rejection(command):
+            self.pending_banked_task_ids = ()
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Banked tasks left alone",
+                speech="Okay. I left the banked tasks where they were and sent nothing.",
+            )
+        return None
+
+    def build_briefing_response(
+        self,
+        *,
+        project_id: str | None = None,
+        use_current_project: bool = True,
+    ) -> AssistantResponse:
+        project = self.current_project() if use_current_project else None
+        if not use_current_project and project_id is not None:
+            if self.project_repository is None or self.project_user_id is None:
+                raise ValueError("scheduled project target storage is unavailable")
+            project = self.project_repository.get(project_id)
+            if project is None or project.user_id != self.project_user_id:
+                raise ValueError("scheduled project target is unavailable")
         account_connected = self.current_connected_services()
         if project is None:
             profile = self.ensure_user_profile_memory()
@@ -865,6 +1323,7 @@ class AssistantRuntime:
                 face_state=FaceState.CONCERNED if attempted else FaceState.FOCUSED,
                 caption=title,
                 speech=speech,
+                current_project=project.name if project is not None else None,
             )
 
         curation = curate_briefing(
@@ -887,12 +1346,51 @@ class AssistantRuntime:
                 face_state=FaceState.CONCERNED,
                 caption=title,
                 speech="The sources came back oddly empty, so I did not invent a pile.",
+                current_project=project.name if project is not None else None,
             )
         return AssistantResponse(
             face_state=FaceState.FOCUSED,
             caption=title,
             speech="I sorted the useful bits into one small pile; my nap has been invoiced.",
             blocks=(feed.as_dict(),),
+            current_project=project.name if project is not None else None,
+        )
+
+    def build_task_due_response(self, task_id: str) -> AssistantResponse:
+        if self.queued_task_repository is None or self.queued_task_user_id is None:
+            return self._queue_storage_unavailable()
+        task = self.queued_task_repository.get_for_user(
+            self.queued_task_user_id,
+            task_id,
+        )
+        if task is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Scheduled task unavailable",
+                speech="That scheduled queue row is gone. Nothing ran.",
+            )
+
+        project_name: str | None = None
+        if task.project_id and self.project_repository is not None:
+            project = self.project_repository.get(task.project_id)
+            if project is not None and project.user_id == task.user_id:
+                project_name = project.name
+        if task.status not in {"queued", "scheduled"}:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Scheduled task changed",
+                speech=f'Task "{task.title}" is already {task.status}. Nothing ran.',
+                content=format_queued_task(task),
+                blocks=task_queue_blocks([task], title="Due task"),
+                current_project=project_name,
+            )
+        return AssistantResponse(
+            face_state=FaceState.WAITING_FOR_APPROVAL,
+            caption="Task due",
+            speech=f'Task "{task.title}" is due — want me to start it?',
+            content=format_queued_task(task),
+            blocks=task_queue_blocks([task], title="Due task"),
+            current_project=project_name,
         )
 
     def identity_context_lines(self) -> list[str]:
@@ -1146,11 +1644,12 @@ class AssistantRuntime:
         response: AssistantResponse,
         *,
         source: str,
+        inherit_current_project: bool = True,
     ) -> AssistantResponse:
         fresh_response = self.avoid_exact_repeat("", response)
         if fresh_response.response_source != source:
             fresh_response = replace(fresh_response, response_source=source)
-        if fresh_response.current_project is None:
+        if inherit_current_project and fresh_response.current_project is None:
             current_project = self.current_project()
             if current_project is not None:
                 fresh_response = replace(
@@ -1708,6 +2207,98 @@ class AssistantRuntime:
         action: str,
         payload: str,
     ) -> AssistantResponse | None:
+        if action == "status":
+            project = self.current_project()
+            if project is None:
+                return None
+            plan_body = ""
+            if self.project_note_repository is not None:
+                notes = self.project_note_repository.list_for_project(project.id)
+                plan_note = _find_plan_note(notes)
+                plan_body = plan_note.body.strip() if plan_note is not None else ""
+            queue_available = (
+                self.queued_task_repository is not None
+                and self.queued_task_user_id is not None
+            )
+            queued_tasks = (
+                self.queued_task_repository.list_for_project(
+                    user_id=self.queued_task_user_id,
+                    project_id=project.id,
+                )
+                if queue_available
+                else []
+            )
+            current_task = self.current_task()
+            codex_dispatches = self.codex_dispatch_count()
+            queue_preview = (
+                ", ".join(task.title for task in queued_tasks[:3])
+                if queued_tasks
+                else (
+                    "No active queued tasks"
+                    if queue_available
+                    else "Queue storage unavailable"
+                )
+            )
+            capsule_value = current_task.status if current_task is not None else "none"
+            capsule_trend = (
+                f"User-wide: {current_task.objective}"
+                if current_task is not None
+                else "User-wide capsule; none active"
+            )
+            blocks = FeedBlock(
+                title=f"{project.name} status",
+                children=(
+                    StatBlock(
+                        label="Project status",
+                        value=project.status,
+                        trend=project.description or "No description",
+                    ),
+                    StatBlock(
+                        label="Task queue",
+                        value=str(len(queued_tasks)) if queue_available else "unavailable",
+                        trend=queue_preview,
+                    ),
+                    StatBlock(
+                        label="Current capsule",
+                        value=capsule_value,
+                        trend=capsule_trend,
+                    ),
+                    StatBlock(
+                        label="Codex dispatches",
+                        value=str(codex_dispatches),
+                        trend="Real runs retained in this runtime",
+                    ),
+                ),
+            )
+            content_lines = [
+                f"Project: {project.name}",
+                f"Status: {project.status}",
+                f"Description: {format_task_field(project.description)}",
+                "",
+                "Plan:",
+                plan_body or "No Plan note yet.",
+                "",
+                "Task queue:",
+                (
+                    format_task_queue(queued_tasks)
+                    if queue_available
+                    else "Task queue storage unavailable."
+                ),
+                "",
+                "Current task capsule (user-wide):",
+                self.format_current_task(current_task),
+                "",
+                f"Codex dispatches retained in this runtime: {codex_dispatches}",
+            ]
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption=f"{project.name} status",
+                speech="Project state is sorted. The queue and next work are below.",
+                content="\n".join(content_lines),
+                blocks=(blocks.as_dict(),),
+                current_project=project.name,
+            )
+
         if action == "plan_show":
             project = self.current_project()
             if project is None:
@@ -2438,6 +3029,22 @@ class AssistantRuntime:
             del self.activity_events[:-50]
         return execution
 
+    def codex_dispatch_count(self) -> int:
+        policy_only_statuses = {
+            ConnectorExecutionStatus.ACTION_BLOCKED.value,
+            ConnectorExecutionStatus.APPROVAL_REQUIRED.value,
+            ConnectorExecutionStatus.ACTION_NOT_FOUND.value,
+            ConnectorExecutionStatus.CONNECTOR_NOT_FOUND.value,
+            ConnectorExecutionStatus.CONNECTION_REQUIRED.value,
+        }
+        return sum(
+            1
+            for event in self.activity_events
+            if event.service_name == "codex_cloud"
+            and event.action_name in {"ask_code", "submit_task"}
+            and event.status not in policy_only_statuses
+        )
+
     def respond_to_tool_call(self, tool_call: ToolCall) -> AssistantResponse:
         """Validate and execute one fresh model proposal through the server spine."""
         request = ServiceRequest(
@@ -3081,7 +3688,12 @@ class AssistantRuntime:
         )
 
     def respond_to_codex_intent(
-        self, text: str, command: str
+        self,
+        text: str,
+        command: str,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+        include_current_task: bool = True,
     ) -> AssistantResponse | None:
         """Turn a plain-language coding request into a real Codex call.
 
@@ -3111,7 +3723,11 @@ class AssistantRuntime:
 
         if coding_prompt is not None:
             return self.respond_with_codex(
-                self._codex_request_with_context(coding_prompt)
+                self._codex_request_with_context(
+                    coding_prompt,
+                    project_id=project_id,
+                    include_current_task=include_current_task,
+                )
             )
 
         # "use codex for this task" from a live task capsule: dispatch the
@@ -3136,7 +3752,13 @@ class AssistantRuntime:
             speech="On it. What should I send to Codex? Describe the task or paste the code.",
         )
 
-    def _codex_request_with_context(self, prompt: str) -> ServiceRequest:
+    def _codex_request_with_context(
+        self,
+        prompt: str,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+        include_current_task: bool = True,
+    ) -> ServiceRequest:
         """Scope a Codex dispatch to the current project and task.
 
         The connector only sees what the server chooses to send; this is where
@@ -3148,7 +3770,18 @@ class AssistantRuntime:
         profile = self.ensure_user_profile_memory()
         if profile is not None and user_profile_has_details(profile):
             context_lines.append(f"User profile:\n{profile.content.strip()[:600]}")
-        project = self.current_project()
+        if project_id is _CURRENT_PROJECT_CONTEXT:
+            project = self.current_project()
+        elif project_id is not None and self.project_repository is not None:
+            candidate = self.project_repository.get(str(project_id))
+            expected_user_id = self.project_user_id or self.queued_task_user_id
+            project = (
+                candidate
+                if candidate is not None and candidate.user_id == expected_user_id
+                else None
+            )
+        else:
+            project = None
         if project is not None:
             line = f"Project: {project.name}"
             if project.description:
@@ -3166,7 +3799,7 @@ class AssistantRuntime:
                 plan_note = _find_plan_note(notes)
                 if plan_note is not None and plan_note.body.strip():
                     context_lines.append(f"Plan:\n{plan_note.body.strip()[:600]}")
-        task = self.current_task()
+        task = self.current_task() if include_current_task else None
         if task is not None:
             context_lines.append(f"Current task: {task.objective}")
         if not context_lines:
@@ -5879,12 +6512,25 @@ def parse_project_command(
         "what is the plan",
         "show the plan",
         "show me the plan",
+    }
+    if command in plan_show_phrases:
+        return "plan_show", ""
+
+    status_phrases = {
+        "how's it going",
+        "hows it going",
+        "how is it going",
+        "how's the project going",
+        "hows the project going",
+        "how is the project going",
+        "project status",
+        "show project status",
         "what's next",
         "whats next",
         "what is next",
     }
-    if command in plan_show_phrases:
-        return "plan_show", ""
+    if command in status_phrases:
+        return "status", ""
 
     project_prefixes = (
         "create project ",

@@ -11,6 +11,7 @@ from server.assistant_api.schedule_intent import (
 )
 from server.assistant_api.session import TerminalMessage
 from server.storage import (
+    QueuedTaskRepository,
     ScheduledItemRepository,
     UserRecord,
     UserRepository,
@@ -115,9 +116,12 @@ class ScheduleConversationTests(unittest.TestCase):
         initialize_database(self.connection)
         UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
         self.repository = ScheduledItemRepository(self.connection)
+        self.queued_tasks = QueuedTaskRepository(self.connection)
         self.runtime = AssistantRuntime(
             scheduled_item_repository=self.repository,
             schedule_user_id="user-1",
+            queued_task_repository=self.queued_tasks,
+            queued_task_user_id="user-1",
             schedule_timezone=TIMEZONE,
             schedule_clock=lambda: NOW,
         )
@@ -157,6 +161,97 @@ class ScheduleConversationTests(unittest.TestCase):
 
         item = self.repository.list_for_user("user-1")[0]
         self.assertEqual(item.action, {"type": "briefing"})
+
+    def test_banked_tasks_ping_uses_confirmed_user_time_and_no_default(self) -> None:
+        draft = self.runtime.respond(
+            TerminalMessage(text="ping me when my tokens are back around 9")
+        )
+
+        self.assertEqual(draft.caption, "Confirm schedule")
+        self.assertIn("Banked tasks ping", draft.content)
+        self.assertIn("9:00 AM", draft.content)
+        self.assertEqual(self.repository.list_for_user("user-1"), [])
+
+        saved = self.runtime.respond(TerminalMessage(text="yes"))
+        item = self.repository.list_for_user("user-1")[0]
+
+        self.assertEqual(saved.caption, "Scheduled")
+        self.assertEqual(item.action, {"type": "banked_tasks"})
+        self.assertEqual(item.spec_text, "ping me when my tokens are back around 9")
+
+        missing_time = self.runtime.respond(
+            TerminalMessage(text="ping me when my tokens are back")
+        )
+        self.assertEqual(missing_time.caption, "Need a time")
+        self.assertIn("concrete time", missing_time.speech)
+        self.assertEqual(len(self.repository.list_for_user("user-1")), 1)
+
+    def test_queued_task_schedule_confirms_then_links_without_executing(self) -> None:
+        task = self.queued_tasks.create(
+            user_id="user-1",
+            title="Fix the scheduler drift",
+        )
+
+        draft = self.runtime.respond(
+            TerminalMessage(text="schedule task 1 for tomorrow 9am")
+        )
+
+        self.assertEqual(draft.caption, "Confirm task schedule")
+        self.assertIn("Task due", draft.content)
+        self.assertEqual(self.repository.list_for_user("user-1"), [])
+
+        saved = self.runtime.respond(TerminalMessage(text="yes"))
+
+        item = self.repository.list_for_user("user-1")[0]
+        linked = self.queued_tasks.get(task.id)
+        self.assertEqual(saved.caption, "Scheduled")
+        self.assertEqual(item.kind, "scheduled_task")
+        self.assertEqual(item.action, {"type": "task_due", "task_id": task.id})
+        self.assertEqual(linked.status, "scheduled")
+        self.assertEqual(linked.scheduled_item_id, item.id)
+
+    def test_task_schedule_numbers_match_visible_queue_and_refuse_existing_clock(self) -> None:
+        first = self.queued_tasks.create(
+            user_id="user-1",
+            title="Already clocked",
+        )
+        first_item = self.repository.create(
+            user_id="user-1",
+            kind="scheduled_task",
+            spec_text="schedule task 1 for tomorrow 8am",
+            schedule={"kind": "at", "at": "2026-07-14T08:00:00+02:00"},
+            timezone=TIMEZONE,
+            next_fire_at=datetime(2026, 7, 14, 6, tzinfo=UTC),
+            action={"type": "task_due", "task_id": first.id},
+        )
+        self.queued_tasks.mark_scheduled(
+            user_id="user-1",
+            task_id=first.id,
+            scheduled_item_id=first_item.id,
+        )
+        second = self.queued_tasks.create(
+            user_id="user-1",
+            title="Still queued",
+        )
+
+        listed = self.runtime.respond(TerminalMessage(text="show my queue"))
+        draft = self.runtime.respond(
+            TerminalMessage(text="schedule task 2 for tomorrow 9am")
+        )
+
+        self.assertIn("1. Already clocked", listed.content)
+        self.assertIn("2. Still queued", listed.content)
+        self.assertEqual(self.runtime.pending_schedule_draft.task_id, second.id)
+        self.assertIn("Still queued", draft.content)
+
+        self.runtime.respond(TerminalMessage(text="no"))
+        refused = self.runtime.respond(
+            TerminalMessage(text="schedule task 1 for tomorrow 10am")
+        )
+
+        self.assertEqual(refused.caption, "Task already scheduled")
+        self.assertIn("Task 1 already has a clock", refused.speech)
+        self.assertIsNone(self.runtime.pending_schedule_draft)
 
     def test_unparseable_time_is_truthful_and_does_not_persist(self) -> None:
         response = self.runtime.respond(

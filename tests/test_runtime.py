@@ -25,6 +25,7 @@ from server.assistant_api.runtime import (
 from server.assistant_api.session import FaceState, TerminalMessage
 from server.connectors.services import (
     ServiceAction,
+    ServiceActivityEvent,
     ServiceRegistry,
     ServiceRequest,
     ServiceResult,
@@ -36,6 +37,7 @@ from server.storage import (
     MemoryRepository,
     ProjectNoteRepository,
     ProjectRepository,
+    QueuedTaskRepository,
     TaskRepository,
     UserRecord,
     UserRepository,
@@ -2232,6 +2234,10 @@ class ProjectRuntimeTests(unittest.TestCase):
             "project_note_repository": ProjectNoteRepository(connection),
             "project_user_id": "user-1",
             "user_repository": user_repository,
+            "queued_task_repository": QueuedTaskRepository(connection),
+            "queued_task_user_id": "user-1",
+            "task_repository": TaskRepository(connection),
+            "task_user_id": "user-1",
         }
         if reasoning_provider is not None:
             kwargs["reasoning_provider"] = reasoning_provider
@@ -2262,9 +2268,12 @@ class ProjectRuntimeTests(unittest.TestCase):
             ("what is the plan", ("plan_show", "")),
             ("show the plan", ("plan_show", "")),
             ("show me the plan", ("plan_show", "")),
-            ("what's next", ("plan_show", "")),
-            ("whats next", ("plan_show", "")),
-            ("what is next", ("plan_show", "")),
+            ("how's it going", ("status", "")),
+            ("how is the project going", ("status", "")),
+            ("project status", ("status", "")),
+            ("what's next", ("status", "")),
+            ("whats next", ("status", "")),
+            ("what is next", ("status", "")),
         ]
 
         for text, expected in cases:
@@ -2432,6 +2441,48 @@ class ProjectRuntimeTests(unittest.TestCase):
         self.assertEqual(shown.current_project, "demo")
         self.assertEqual(shown.content, planned.content)
         self.assertNotIn(planned.content, shown.speech)
+
+    def test_project_status_keeps_text_and_adds_queue_capsule_and_codex_cards(self) -> None:
+        runtime, _connection = self._runtime()
+        runtime.respond(TerminalMessage(text="create project demo: Ship the demo"))
+        planned = runtime.respond(TerminalMessage(text="plan work for demo"))
+        runtime.respond(TerminalMessage(text="add task Fix the wake flow"))
+        runtime.task_repository.create_current(
+            user_id="user-1",
+            objective="Prepare the demo",
+            next_action="Run the rehearsal",
+        )
+        runtime.activity_events.extend(
+            (
+                ServiceActivityEvent(
+                    service_name="codex_cloud",
+                    action_name="ask_code",
+                    status="success",
+                    summary="Codex answered.",
+                ),
+                ServiceActivityEvent(
+                    service_name="codex_cloud",
+                    action_name="submit_task",
+                    status="approval_required",
+                    summary="Approval needed.",
+                ),
+            )
+        )
+
+        response = runtime.respond(TerminalMessage(text="how's it going"))
+
+        self.assertEqual(response.response_source, "server")
+        self.assertIn(planned.content, response.content)
+        self.assertIn("Fix the wake flow", response.content)
+        self.assertIn("Current task capsule (user-wide)", response.content)
+        feed = response.blocks[0]
+        self.assertEqual(feed["type"], "feed")
+        stats = {child["label"]: child for child in feed["children"]}
+        self.assertEqual(stats["Project status"]["value"], "active")
+        self.assertEqual(stats["Task queue"]["value"], "1")
+        self.assertEqual(stats["Current capsule"]["value"], "active")
+        self.assertEqual(stats["Codex dispatches"]["value"], "1")
+        self.assertNotIn("max", stats["Codex dispatches"])
 
     def test_show_plan_without_current_project_falls_through(self) -> None:
         provider = FixedReasoningProvider(ReasoningResponse(speech="Ordinary next."))

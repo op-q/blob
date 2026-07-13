@@ -13,9 +13,18 @@ from server.assistant_api.scheduler import (
     SchedulerSettings,
     prepare_runtime_delivery,
 )
-from server.assistant_api.session import AssistantResponse, FaceState
+from server.assistant_api.session import AssistantResponse, FaceState, TerminalMessage
+from server.connectors.services import (
+    ServiceAction,
+    ServiceRegistry,
+    ServiceRequest,
+    ServiceResult,
+)
 from server.storage import (
     PendingDeliveryRepository,
+    ProjectNoteRepository,
+    ProjectRepository,
+    QueuedTaskRepository,
     ScheduledItemRepository,
     UserRecord,
     UserRepository,
@@ -26,6 +35,28 @@ from server.storage import (
 NOW = datetime(2026, 7, 13, 9, 0, tzinfo=UTC)
 
 
+class RecordingCodexConnector:
+    name = "codex_cloud"
+    actions = (
+        ServiceAction(name="ask_code", description="Ask Codex."),
+        ServiceAction(
+            name="submit_task",
+            description="Submit coding work.",
+            requires_approval=True,
+        ),
+    )
+
+    def __init__(self) -> None:
+        self.requests: list[ServiceRequest] = []
+
+    def run(self, request: ServiceRequest) -> ServiceResult:
+        self.requests.append(request)
+        return ServiceResult(
+            summary="Codex answered.",
+            data={"answer": "Stored-project answer.", "model": "fake"},
+        )
+
+
 class SchedulerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.connection = sqlite3.connect(":memory:", check_same_thread=False)
@@ -34,6 +65,7 @@ class SchedulerTests(unittest.TestCase):
         initialize_database(self.connection)
         UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
         self.items = ScheduledItemRepository(self.connection)
+        self.queued_tasks = QueuedTaskRepository(self.connection)
         self.deliveries = PendingDeliveryRepository(
             self.connection,
             lock=self.items.lock,
@@ -62,6 +94,48 @@ class SchedulerTests(unittest.TestCase):
             next_fire_at=next_fire_at,
             action=action or {"type": "speak", "text": "Test reminder."},
         )
+
+    def fire_task_due(
+        self,
+        *,
+        runtime: AssistantRuntime,
+        title: str,
+        detail: str = "",
+        project_id: str | None = None,
+    ):
+        task = self.queued_tasks.create(
+            user_id="user-1",
+            project_id=project_id,
+            title=title,
+            detail=detail,
+        )
+        item = self.create_item(
+            schedule={"kind": "at", "at": NOW.isoformat()},
+            next_fire_at=NOW,
+            action={"type": "task_due", "task_id": task.id},
+        )
+        self.queued_tasks.mark_scheduled(
+            user_id="user-1",
+            task_id=task.id,
+            scheduled_item_id=item.id,
+        )
+        scheduler = Scheduler(
+            self.items,
+            self.deliveries,
+            settings=self.settings,
+            clock=lambda: NOW,
+            prepare_delivery=lambda delivery: prepare_runtime_delivery(
+                delivery,
+                lambda _user_id: runtime,
+            ),
+        )
+        scheduler.tick()
+        envelope = DeliveryService(
+            self.deliveries,
+            lambda _user_id: runtime,
+            clock=lambda: NOW,
+        ).drain("user-1")[0]
+        return task, envelope
 
     def test_on_time_one_shot_fires_and_completes(self) -> None:
         item = self.create_item(
@@ -338,7 +412,7 @@ class SchedulerTests(unittest.TestCase):
         )
 
         class BriefingRuntime:
-            def build_briefing_response(self):  # type: ignore[no-untyped-def]
+            def build_briefing_response(self, **_kwargs):  # type: ignore[no-untyped-def]
                 return AssistantResponse(
                     face_state=FaceState.FOCUSED,
                     caption="Briefing",
@@ -380,6 +454,260 @@ class SchedulerTests(unittest.TestCase):
         ).drain("user-1")[0]
         self.assertEqual(envelope.response.blocks[0]["type"], "feed")
         self.assertIn("4 minutes late", envelope.response.speech)
+
+    def test_scheduled_task_fire_prepares_due_prompt_and_never_dispatches(self) -> None:
+        task = self.queued_tasks.create(
+            user_id="user-1",
+            title="Fix the scheduler drift",
+        )
+        item = self.create_item(
+            schedule={"kind": "at", "at": NOW.isoformat()},
+            next_fire_at=NOW,
+            action={"type": "task_due", "task_id": task.id},
+        )
+        self.queued_tasks.mark_scheduled(
+            user_id="user-1",
+            task_id=task.id,
+            scheduled_item_id=item.id,
+        )
+        runtime = AssistantRuntime(
+            queued_task_repository=self.queued_tasks,
+            queued_task_user_id="user-1",
+            scheduled_item_repository=self.items,
+            pending_delivery_repository=self.deliveries,
+            schedule_user_id="user-1",
+        )
+        scheduler = Scheduler(
+            self.items,
+            self.deliveries,
+            settings=self.settings,
+            clock=lambda: NOW,
+            prepare_delivery=lambda delivery: prepare_runtime_delivery(
+                delivery,
+                lambda _user_id: runtime,
+            ),
+        )
+
+        result = scheduler.tick()
+        envelope = DeliveryService(
+            self.deliveries,
+            lambda _user_id: runtime,
+            clock=lambda: NOW,
+        ).drain("user-1")[0]
+
+        self.assertEqual(result.prepared, 1)
+        self.assertIn("Fix the scheduler drift", envelope.response.speech)
+        self.assertIn("want me to start it", envelope.response.speech)
+        self.assertEqual(self.queued_tasks.get(task.id).status, "queued")
+        self.assertIsNone(self.queued_tasks.get(task.id).scheduled_item_id)
+        self.assertEqual(runtime.pending_task_due_id, task.id)
+        self.assertEqual(runtime.activity_events, [])
+
+    def test_due_yes_dispatches_read_task_with_stored_project_context(self) -> None:
+        projects = ProjectRepository(self.connection)
+        project_a = projects.create(user_id="user-1", name="Project A")
+        project_b = projects.create(user_id="user-1", name="Project B")
+        registry = ServiceRegistry()
+        codex = RecordingCodexConnector()
+        registry.register(codex)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"codex_cloud"},
+            queued_task_repository=self.queued_tasks,
+            queued_task_user_id="user-1",
+            project_repository=projects,
+            project_note_repository=ProjectNoteRepository(self.connection),
+            project_user_id="user-1",
+            current_project_id=project_b.id,
+        )
+
+        task, _envelope = self.fire_task_due(
+            runtime=runtime,
+            title="Explain the retry path",
+            detail="Focus on the lease boundary.",
+            project_id=project_a.id,
+        )
+
+        self.assertEqual(codex.requests, [])
+        answer = runtime.respond(TerminalMessage(text="start it"))
+
+        self.assertEqual(answer.caption, "Codex")
+        self.assertIn("Stored-project answer", answer.content)
+        self.assertEqual(len(codex.requests), 1)
+        prompt = str(codex.requests[0].parameters["prompt"])
+        self.assertIn("Explain the retry path", prompt)
+        self.assertIn("Focus on the lease boundary", prompt)
+        self.assertIn("Project: Project A", prompt)
+        self.assertNotIn("Project: Project B", prompt)
+        self.assertEqual(self.queued_tasks.get(task.id).status, "queued")
+
+    def test_due_write_task_stays_behind_existing_codex_approval(self) -> None:
+        registry = ServiceRegistry()
+        codex = RecordingCodexConnector()
+        registry.register(codex)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"codex_cloud"},
+            queued_task_repository=self.queued_tasks,
+            queued_task_user_id="user-1",
+        )
+        self.fire_task_due(
+            runtime=runtime,
+            title="Refactor and commit the scheduler",
+        )
+
+        pending = runtime.respond(TerminalMessage(text="yes"))
+
+        self.assertEqual(codex.requests, [])
+        self.assertEqual(pending.caption, "Approval needed")
+        self.assertIn("/approve", pending.speech)
+        self.assertEqual(len(runtime.pending_approvals), 1)
+
+    def test_due_decline_and_question_send_nothing_and_leave_task_queued(self) -> None:
+        registry = ServiceRegistry()
+        codex = RecordingCodexConnector()
+        registry.register(codex)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"codex_cloud"},
+            queued_task_repository=self.queued_tasks,
+            queued_task_user_id="user-1",
+        )
+        declined_task, _ = self.fire_task_due(
+            runtime=runtime,
+            title="Review the scheduler",
+        )
+
+        declined = runtime.respond(TerminalMessage(text="no"))
+
+        self.assertEqual(declined.caption, "Task left queued")
+        self.assertEqual(self.queued_tasks.get(declined_task.id).status, "queued")
+        self.assertEqual(codex.requests, [])
+        self.assertIsNone(runtime.pending_task_due_id)
+
+        question_task, _ = self.fire_task_due(
+            runtime=runtime,
+            title="Explain the delivery path",
+        )
+        question = runtime.respond(TerminalMessage(text="what time is it?"))
+
+        self.assertNotEqual(question.caption, "Start due task?")
+        self.assertEqual(self.queued_tasks.get(question_task.id).status, "queued")
+        self.assertEqual(codex.requests, [])
+        self.assertIsNone(runtime.pending_task_due_id)
+
+    def test_banked_tasks_fire_lists_cards_and_run_number_dispatches_selected(self) -> None:
+        registry = ServiceRegistry()
+        codex = RecordingCodexConnector()
+        registry.register(codex)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"codex_cloud"},
+            queued_task_repository=self.queued_tasks,
+            queued_task_user_id="user-1",
+        )
+        first = self.queued_tasks.create(
+            user_id="user-1",
+            title="Explain the first task",
+        )
+        second = self.queued_tasks.create(
+            user_id="user-1",
+            title="Explain the selected task",
+        )
+        item = self.create_item(
+            schedule={"kind": "at", "at": NOW.isoformat()},
+            next_fire_at=NOW,
+            action={"type": "banked_tasks"},
+        )
+        scheduler = Scheduler(
+            self.items,
+            self.deliveries,
+            settings=self.settings,
+            clock=lambda: NOW,
+            prepare_delivery=lambda delivery: prepare_runtime_delivery(
+                delivery,
+                lambda _user_id: runtime,
+            ),
+        )
+
+        result = scheduler.tick()
+        self.assertEqual(codex.requests, [])
+        envelope = DeliveryService(
+            self.deliveries,
+            lambda _user_id: runtime,
+            clock=lambda: NOW,
+        ).drain("user-1")[0]
+
+        self.assertEqual(result.prepared, 1)
+        self.assertIn("Tokens should be back", envelope.response.speech)
+        self.assertIn("1. Explain the first task", envelope.response.content)
+        self.assertIn("2. Explain the selected task", envelope.response.content)
+        self.assertEqual(envelope.response.blocks[0]["type"], "feed")
+        self.assertEqual(runtime.pending_banked_task_ids, (first.id, second.id))
+        self.assertEqual(codex.requests, [])
+
+        answer = runtime.respond(TerminalMessage(text="run task 2"))
+
+        self.assertEqual(answer.caption, "Codex")
+        self.assertEqual(len(codex.requests), 1)
+        self.assertIn("Explain the selected task", codex.requests[0].parameters["prompt"])
+        self.assertNotIn("Explain the first task", codex.requests[0].parameters["prompt"])
+        self.assertEqual(runtime.pending_banked_task_ids, ())
+        self.assertEqual(self.items.get(item.id).status, "done")
+
+        runtime.respond(TerminalMessage(text="what's banked?"))
+        runtime.respond(TerminalMessage(text="yes"))
+
+        self.assertEqual(len(codex.requests), 2)
+        self.assertIn("Explain the first task", codex.requests[1].parameters["prompt"])
+
+    def test_scheduled_briefing_keeps_captured_project_after_context_switch(self) -> None:
+        user_repository = UserRepository(self.connection)
+        projects = ProjectRepository(self.connection)
+        runtime = AssistantRuntime(
+            scheduled_item_repository=self.items,
+            pending_delivery_repository=self.deliveries,
+            schedule_user_id="user-1",
+            schedule_timezone="Europe/Stockholm",
+            schedule_clock=lambda: NOW,
+            project_repository=projects,
+            project_note_repository=ProjectNoteRepository(self.connection),
+            project_user_id="user-1",
+            user_repository=user_repository,
+        )
+        runtime.respond(TerminalMessage(text="create project A"))
+        runtime.respond(
+            TerminalMessage(text="remind me to give me my briefing tomorrow at 9")
+        )
+        runtime.respond(TerminalMessage(text="yes"))
+        scheduled = self.items.list_for_user("user-1")[0]
+        project_a_id = runtime.current_project().id
+        self.assertEqual(scheduled.project_id, project_a_id)
+
+        runtime.respond(TerminalMessage(text="create project B"))
+        self.assertEqual(runtime.current_project().name, "B")
+        due_at = datetime.fromisoformat(scheduled.next_fire_at)
+        scheduler = Scheduler(
+            self.items,
+            self.deliveries,
+            settings=self.settings,
+            clock=lambda: due_at,
+            prepare_delivery=lambda delivery: prepare_runtime_delivery(
+                delivery,
+                lambda _user_id: runtime,
+            ),
+        )
+
+        scheduler.tick()
+        envelope = DeliveryService(
+            self.deliveries,
+            lambda _user_id: runtime,
+            clock=lambda: due_at,
+        ).drain("user-1")[0]
+
+        self.assertEqual(runtime.current_project().name, "B")
+        self.assertEqual(envelope.response.caption, "A briefing")
+        self.assertEqual(envelope.response.current_project, "A")
 
     def test_api_composition_wires_briefing_prepare_seam(self) -> None:
         item = self.create_item(

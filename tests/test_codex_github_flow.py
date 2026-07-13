@@ -1,6 +1,14 @@
+import sqlite3
 import unittest
+from datetime import UTC, datetime, timedelta
 
 from server.assistant_api.runtime import AssistantRuntime
+from server.assistant_api.scheduler import (
+    DeliveryService,
+    Scheduler,
+    SchedulerSettings,
+    prepare_runtime_delivery,
+)
 from server.assistant_api.session import TerminalMessage
 from server.connectors.services import (
     ServiceAction,
@@ -10,6 +18,14 @@ from server.connectors.services import (
     ServiceResultStatus,
 )
 from server.reasoning.models import ReasoningResponse
+from server.storage import (
+    PendingDeliveryRepository,
+    QueuedTaskRepository,
+    ScheduledItemRepository,
+    UserRecord,
+    UserRepository,
+    initialize_database,
+)
 
 
 CODEX_ANSWER = "\n".join(
@@ -50,9 +66,11 @@ class FakeCodexConnector:
 
     def __init__(self) -> None:
         self.last_request: ServiceRequest | None = None
+        self.requests: list[ServiceRequest] = []
 
     def run(self, request: ServiceRequest) -> ServiceResult:
         self.last_request = request
+        self.requests.append(request)
         return ServiceResult(
             summary=CODEX_ANSWER[:100],
             data={"answer": CODEX_ANSWER, "model": "fake"},
@@ -73,6 +91,7 @@ class FakeGitHubConnector:
 
     def __init__(self, result: ServiceResult | None = None) -> None:
         self.last_request: ServiceRequest | None = None
+        self.requests: list[ServiceRequest] = []
         self.result = result or ServiceResult(
             summary="Opened PR #1",
             data={
@@ -87,6 +106,7 @@ class FakeGitHubConnector:
 
     def run(self, request: ServiceRequest) -> ServiceResult:
         self.last_request = request
+        self.requests.append(request)
         return self.result
 
 
@@ -145,6 +165,98 @@ class CodexGitHubFlowTests(unittest.TestCase):
         self.assertTrue(github.last_request.approved)
         self.assertIn("PR's up", done.speech)
         self.assertIn("https://github.com/octo/demo/pull/1", done.content or "")
+
+    def test_scheduled_task_fire_to_codex_result_then_pr_approval_request(self) -> None:
+        now = datetime(2026, 7, 13, 9, tzinfo=UTC)
+        capture_now = datetime(2026, 7, 12, 8, tzinfo=UTC)
+        connection = sqlite3.connect(":memory:", check_same_thread=False)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        tasks = QueuedTaskRepository(connection)
+        items = ScheduledItemRepository(connection)
+        deliveries = PendingDeliveryRepository(connection, lock=items.lock)
+
+        registry = ServiceRegistry()
+        codex = FakeCodexConnector()
+        github = FakeGitHubConnector()
+        registry.register(codex)
+        registry.register(github)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"codex_cloud", "github"},
+            reasoning_provider=FixedReasoningProvider(
+                ReasoningResponse(speech="MODEL SPOKE")
+            ),
+            queued_task_repository=tasks,
+            queued_task_user_id="user-1",
+            scheduled_item_repository=items,
+            pending_delivery_repository=deliveries,
+            schedule_user_id="user-1",
+            schedule_timezone="UTC",
+            schedule_clock=lambda: capture_now,
+        )
+        task = tasks.create(user_id="user-1", title="Fix the retry bug")
+        draft = runtime.respond(
+            TerminalMessage(text="schedule task 1 for tomorrow 9am")
+        )
+        confirmed = runtime.respond(TerminalMessage(text="yes"))
+
+        self.assertEqual(draft.caption, "Confirm task schedule")
+        self.assertEqual(confirmed.caption, "Scheduled")
+        self.assertEqual(tasks.get(task.id).status, "scheduled")
+        scheduler = Scheduler(
+            items,
+            deliveries,
+            settings=SchedulerSettings(
+                tick_seconds=30,
+                catchup_max=timedelta(hours=6),
+            ),
+            clock=lambda: now,
+            prepare_delivery=lambda delivery: prepare_runtime_delivery(
+                delivery,
+                lambda _user_id: runtime,
+            ),
+        )
+
+        scheduler.tick()
+        self.assertEqual(codex.requests, [])
+        self.assertEqual(github.requests, [])
+        self.assertEqual(runtime.activity_events, [])
+
+        due = DeliveryService(
+            deliveries,
+            lambda _user_id: runtime,
+            clock=lambda: now,
+        ).drain("user-1")[0]
+
+        self.assertIn("want me to start it", due.response.speech)
+        self.assertEqual(codex.requests, [])
+        self.assertEqual(github.requests, [])
+        self.assertEqual(runtime.activity_events, [])
+
+        codex_result = runtime.respond(TerminalMessage(text="yes"))
+
+        self.assertEqual(len(codex.requests), 1)
+        self.assertIn("Caught 1 proposed file", codex_result.speech)
+        runtime.respond(TerminalMessage(text="open a pull request for this"))
+        approval = runtime.respond(TerminalMessage(text="octo/demo"))
+
+        self.assertEqual(github.requests, [])
+        self.assertEqual(approval.caption, "Approval needed")
+        self.assertIn("/approve", approval.speech)
+        self.assertEqual(len(runtime.pending_approvals), 1)
+        pending = next(iter(runtime.pending_approvals.values()))
+        self.assertEqual(pending.service_name, "github")
+        self.assertEqual(pending.action_name, "open_pr")
+        self.assertEqual(pending.parameters["repo"], "octo/demo")
+        self.assertEqual(
+            pending.parameters["files"],
+            {"app/main.py": 'print("hi")\n'},
+        )
+        self.assertEqual(runtime.activity_events[-1].status, "approval_required")
 
     def test_failed_pr_never_claims_success(self) -> None:
         failed = ServiceResult(

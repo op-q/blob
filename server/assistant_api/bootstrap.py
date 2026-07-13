@@ -19,6 +19,7 @@ from server.storage import (
     PendingDeliveryRepository,
     ProjectNoteRepository,
     ProjectRepository,
+    QueuedTaskRepository,
     ScheduledItemRepository,
     TaskRepository,
     UserRecord,
@@ -81,6 +82,8 @@ def build_runtime_from_environment(user_id: str | None = None) -> AssistantRunti
         "scheduled_item_repository": repos[14] if len(repos) > 14 else None,
         "schedule_user_id": repos[15] if len(repos) > 15 else None,
         "pending_delivery_repository": repos[16] if len(repos) > 16 else None,
+        "queued_task_repository": repos[17] if len(repos) > 17 else None,
+        "queued_task_user_id": repos[18] if len(repos) > 18 else None,
     }
     # The user's stored codex_cloud key must never become Blob's reasoning
     # brain: Codex is a delegated coding tool behind the connector boundary.
@@ -139,10 +142,12 @@ def build_local_repositories_from_environment(
     ScheduledItemRepository | None,
     str | None,
     PendingDeliveryRepository | None,
+    QueuedTaskRepository | None,
+    str | None,
 ]:
     if os.environ.get("ASSISTANT_DISABLE_MEMORY", "").lower() in {"1", "true", "yes"}:
         return (
-            None, None, None, None, None, None, None,
+            None, None, None, None, None, None, None, None, None,
             None, None, None, None, None, None, None, None, None, None,
         )
 
@@ -189,6 +194,8 @@ def build_local_repositories_from_environment(
         scheduled_item_repository,
         resolved_user_id,
         pending_delivery_repository,
+        QueuedTaskRepository(connection),
+        resolved_user_id,
     )
 
 

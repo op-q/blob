@@ -51,6 +51,9 @@ class ScheduleDraft:
     timezone: str
     next_fire_at: datetime
     action_text: str
+    action_type: str = ""
+    task_id: str | None = None
+    project_id: str | None = None
 
 
 def is_schedule_capture_request(text: str) -> bool:
@@ -77,6 +80,35 @@ def is_schedule_capture_request(text: str) -> bool:
     return bool(
         re.match(r"^every\s+", command)
         and (TIME_PATTERN.search(command) or "morning" in command)
+    )
+
+
+def is_banked_tasks_ping_request(text: str) -> bool:
+    command = normalize(text)
+    return bool(
+        re.match(
+            r"^(?:please\s+)?ping\s+me\s+when\s+(?:my\s+)?tokens?\s+"
+            r"(?:are\s+)?back\b",
+            command,
+        )
+    )
+
+
+def banked_tasks_schedule_capture_text(text: str) -> str:
+    normalized = re.sub(
+        r"^(?:please\s+)?ping\s+me\s+when\s+(?:my\s+)?tokens?\s+"
+        r"(?:are\s+)?back\b",
+        "remind me to check banked tasks",
+        text.strip(),
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        r"\baround\s+(?=\d{1,2}(?::\d{2})?(?:\s*(?:a\.?m\.?|p\.?m\.?))?\b)",
+        "at ",
+        normalized,
+        count=1,
+        flags=re.IGNORECASE,
     )
 
 
@@ -315,12 +347,19 @@ def recurrence_matches_date(schedule: dict[str, object], candidate: date) -> boo
 def format_schedule_confirmation(draft: ScheduleDraft) -> str:
     resolved = format_absolute_time(draft.next_fire_at, draft.timezone)
     recurrence = format_recurrence(draft.schedule)
+    item_label = (
+        "Task due"
+        if draft.task_id
+        else "Banked tasks ping"
+        if draft.action_type == "banked_tasks"
+        else "Reminder"
+    )
     if recurrence:
         return (
-            f"{recurrence}. Next one: {resolved}. Reminder: {draft.action_text!r}. "
+            f"{recurrence}. Next one: {resolved}. {item_label}: {draft.action_text!r}. "
             "Lock it in?"
         )
-    return f"{resolved}: {draft.action_text!r}. Lock it in?"
+    return f"{resolved}. {item_label}: {draft.action_text!r}. Lock it in?"
 
 
 def format_scheduled_item(item: ScheduledItemRecord) -> str:

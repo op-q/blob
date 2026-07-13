@@ -360,12 +360,35 @@ def prepare_runtime_delivery(
     action_type = str(action.get("type") if isinstance(action, dict) else "")
     if action_type == "speak":
         return prepare_speak_delivery(delivery)
-    if action_type != "briefing":
+    if action_type not in {"briefing", "task_due", "banked_tasks"}:
         raise UnsupportedScheduledAction(
             "scheduled connector actions are not enabled in v1; nothing ran"
         )
 
-    response = runtime_for_user(delivery.user_id).build_briefing_response()
+    runtime = runtime_for_user(delivery.user_id)
+    banked_task_ids: list[str] | None = None
+    if action_type == "briefing":
+        raw_project_id = delivery.payload.get("project_id")
+        project_id = str(raw_project_id) if raw_project_id else None
+        response = runtime.build_briefing_response(
+            project_id=project_id,
+            use_current_project=False,
+        )
+    elif action_type == "task_due":
+        task_id = str(action.get("task_id") or "").strip() if isinstance(action, dict) else ""
+        if not task_id:
+            raise UnsupportedScheduledAction(
+                "the scheduled task has no queue row; nothing ran"
+            )
+        response = runtime.build_task_due_response(task_id)
+    else:
+        tasks = runtime.banked_tasks()
+        response = runtime.build_banked_tasks_response(
+            tasks=tasks,
+            scheduled=True,
+            remember=False,
+        )
+        banked_task_ids = [task.id for task in tasks]
     prepared_response: dict[str, object] = {
         "face_state": response.face_state.value,
         "caption": response.caption,
@@ -377,7 +400,10 @@ def prepare_runtime_delivery(
         prepared_response["blocks"] = list(response.blocks)
     if response.current_project is not None:
         prepared_response["current_project"] = response.current_project
-    return {**delivery.payload, "prepared_response": prepared_response}
+    prepared_payload = {**delivery.payload, "prepared_response": prepared_response}
+    if banked_task_ids is not None:
+        prepared_payload["banked_task_ids"] = banked_task_ids
+    return prepared_payload
 
 
 def delivery_payload(
@@ -391,6 +417,7 @@ def delivery_payload(
         "action": item.action,
         "claimed_at": claimed_at.astimezone(UTC).isoformat(),
         "outcome": outcome,
+        "project_id": item.project_id,
         "scheduled_for": scheduled_for.astimezone(UTC).isoformat(),
         "spec_text": item.spec_text,
         "timezone": item.timezone,
