@@ -8,6 +8,7 @@ from .elevenlabs import ElevenLabsConnector
 from .github import GitHubConnector
 from .local_tts import LocalTtsConnector
 from .notes import NotesConnector, NotesStore
+from .rss import RssConnector
 from .services import ServiceAction, ServiceConnector, ServiceRequest, ServiceResult
 from .weather import WeatherConnector
 from .web_search import BraveSearchConnector
@@ -34,6 +35,7 @@ def default_connectors(
         LocalTtsConnector(),
         GoogleCalendarConnector(),
         WeatherConnector(),
+        RssConnector(),
         StaticConnector(
             name="files",
             actions=(

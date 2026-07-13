@@ -40,6 +40,7 @@ class PlatformStructureTests(unittest.TestCase):
                 "github",
                 "local_tts",
                 "notes",
+                "rss",
                 "weather",
                 "web_search",
             ],

@@ -159,15 +159,15 @@ class RuntimeTests(unittest.TestCase):
         runtime = AssistantRuntime()
 
         stored = runtime.respond(
-            TerminalMessage(text="remember my meeting at 2 tomorrow")
+            TerminalMessage(text="remember note: my meeting at 2 tomorrow")
         )
 
         self.assertIn("Stored note", stored.speech)
-        self.assertIn("No reminder will fire yet", stored.speech)
+        self.assertIn("not a scheduled reminder", stored.speech)
 
     def test_runtime_list_notes_routes_to_notes_connector(self) -> None:
         runtime = AssistantRuntime()
-        runtime.respond(TerminalMessage(text="remember my meeting at 2 tomorrow"))
+        runtime.respond(TerminalMessage(text="remember note: my meeting at 2 tomorrow"))
 
         listed = runtime.respond(TerminalMessage(text="list notes"))
 
@@ -976,7 +976,10 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(
             response.speech,
-            "Correction. I did not create a routine or scheduled job. No scheduler result yet.",
+            (
+                "Correction. That model reply did not create a routine or scheduled job. "
+                "No persisted schedule result exists for it."
+            ),
         )
         self.assertIsNotNone(provider.last_request)
 
@@ -1989,7 +1992,7 @@ class TimeGroundingTests(unittest.TestCase):
         system_prompt = provider.last_request.messages[0].content
         self.assertIn("Current date and time from the server clock", system_prompt)
 
-    def test_reminder_ask_is_truthful_about_missing_scheduler(self) -> None:
+    def test_reminder_ask_is_truthful_when_schedule_storage_is_unavailable(self) -> None:
         provider = FixedReasoningProvider(
             ReasoningResponse(speech="Sure, scheduled!")
         )
@@ -1999,7 +2002,8 @@ class TimeGroundingTests(unittest.TestCase):
             TerminalMessage(text="remind me to take out the trash at 6pm")
         )
 
-        self.assertIn("can't fire reminders", response.speech)
+        self.assertIn("Schedule storage is not attached", response.speech)
+        self.assertIn("Nothing was saved", response.speech)
         self.assertNotIn("Nice little machine", response.speech)
         self.assertIsNone(provider.last_request)
 

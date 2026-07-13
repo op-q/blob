@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 import json
 import os
 import re
@@ -32,10 +33,14 @@ from server.storage.repositories import (
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
+    PendingDeliveryRecord,
+    PendingDeliveryRepository,
     ProjectNoteRecord,
     ProjectNoteRepository,
     ProjectRecord,
     ProjectRepository,
+    ScheduledItemRecord,
+    ScheduledItemRepository,
     TaskCapsuleRecord,
     TaskRepository,
     TaskRunEntryRecord,
@@ -90,6 +95,13 @@ from .components import (
     ComponentRegistry,
     build_component_registry,
 )
+from .briefing import (
+    BRIEFING_SOURCE_NAMES,
+    briefing_feed,
+    briefing_inputs_from_context,
+    curate_briefing,
+    is_briefing_request,
+)
 from .intent import analyze_intent
 from .memory import (
     MemoryBook,
@@ -112,6 +124,21 @@ from .reflexes import (
     respond_to_conversation_reflex,
 )
 from .session import AssistantResponse, FaceState, TerminalMessage
+from .schedule_intent import (
+    ScheduleDraft,
+    ScheduleParseError,
+    format_absolute_time,
+    format_schedule_confirmation,
+    format_scheduled_item,
+    is_schedule_cancel_request,
+    is_schedule_capture_request,
+    is_schedule_confirmation,
+    is_schedule_list_request,
+    is_schedule_rejection,
+    parse_schedule_draft,
+    schedule_capture_interrupted,
+    server_local_timezone_name,
+)
 from .tool_calls import ToolCall, parse_tool_call, tool_call_proposal_count
 
 MAX_REASONING_HISTORY_MESSAGES = 8
@@ -145,6 +172,11 @@ class AssistantRuntime:
     connector_user_id: str | None = None
     task_repository: TaskRepository | None = None
     task_user_id: str | None = None
+    scheduled_item_repository: ScheduledItemRepository | None = None
+    pending_delivery_repository: PendingDeliveryRepository | None = None
+    schedule_user_id: str | None = None
+    schedule_timezone: str | None = None
+    schedule_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     user_repository: UserRepository | None = None
     project_repository: ProjectRepository | None = None
     project_note_repository: ProjectNoteRepository | None = None
@@ -176,6 +208,7 @@ class AssistantRuntime:
     # The latest successful Codex answer, kept so "open a PR" can turn the
     # proposed change into a GitHub branch + pull request without re-asking.
     last_codex_answer: str = ""
+    pending_schedule_draft: ScheduleDraft | None = None
 
     def __post_init__(self) -> None:
         if self.memory_repository is not None and self.memory_user_id is not None:
@@ -219,6 +252,15 @@ class AssistantRuntime:
         text = message.text.strip()
         command = text.lower()
 
+        schedule_response = self.respond_to_schedule_intent(text, command)
+        if schedule_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                schedule_response,
+                source="server-schedule",
+            )
+
         component_response = self.respond_to_component_command(text, command)
         if component_response is not None:
             return self.finalize_response(
@@ -226,6 +268,15 @@ class AssistantRuntime:
                 command,
                 component_response,
                 source="server",
+            )
+
+        briefing_response = self.respond_to_briefing_intent(text)
+        if briefing_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                briefing_response,
+                source="server-briefing",
             )
 
         # Meet-and-remember runs before other reflexes: capturing the name beats
@@ -411,6 +462,144 @@ class AssistantRuntime:
             source=f"model:{self.reasoning_provider.name}",
         )
 
+    def respond_to_schedule_intent(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if self.pending_schedule_draft is not None:
+            if is_schedule_confirmation(command):
+                draft = self.pending_schedule_draft
+                self.pending_schedule_draft = None
+                if self.scheduled_item_repository is None or self.schedule_user_id is None:
+                    return self._schedule_storage_unavailable()
+                item = self.scheduled_item_repository.create(
+                    user_id=self.schedule_user_id,
+                    kind=draft.kind,
+                    spec_text=draft.spec_text,
+                    schedule=draft.schedule,
+                    timezone=draft.timezone,
+                    next_fire_at=draft.next_fire_at,
+                    action=(
+                        {"type": "briefing"}
+                        if is_briefing_request(draft.action_text)
+                        else {"type": "speak", "text": draft.action_text}
+                    ),
+                )
+                return AssistantResponse(
+                    face_state=FaceState.DONE,
+                    caption="Scheduled",
+                    speech="Locked in. Tiny clock acquired; no forms survived.",
+                    content=format_scheduled_item(item),
+                )
+            if is_schedule_rejection(command):
+                self.pending_schedule_draft = None
+                return AssistantResponse(
+                    face_state=FaceState.IDLE,
+                    caption="Not scheduled",
+                    speech="Nope. Draft dropped. Nothing will fire.",
+                )
+            if schedule_capture_interrupted(command):
+                self.pending_schedule_draft = None
+                return None
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Confirm schedule",
+                speech="Need a yes or no on that resolved time before I write it.",
+                content=format_schedule_confirmation(self.pending_schedule_draft),
+            )
+
+        if is_schedule_list_request(command):
+            if self.scheduled_item_repository is None or self.schedule_user_id is None:
+                return self._schedule_storage_unavailable()
+            items = self.scheduled_item_repository.list_for_user(self.schedule_user_id)
+            if not items:
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Schedule",
+                    speech="Nothing ticking in the pile right now.",
+                )
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Schedule",
+                speech="Found the clocks. Suspicious little things —",
+                content="\n".join(
+                    f"{index}. {format_scheduled_item(item)}"
+                    for index, item in enumerate(items, start=1)
+                ),
+            )
+
+        if is_schedule_cancel_request(command):
+            if self.scheduled_item_repository is None or self.schedule_user_id is None:
+                return self._schedule_storage_unavailable()
+            items = self.scheduled_item_repository.list_for_user(self.schedule_user_id)
+            matches = schedule_cancel_matches(command, items)
+            if not matches:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Schedule",
+                    speech=(
+                        "I couldn't match that to an active reminder. "
+                        "Ask what's scheduled and point at one."
+                    ),
+                )
+            if len(matches) > 1:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Which one?",
+                    speech=(
+                        "More than one clock matches. Tell me the reminder text "
+                        "or exact time."
+                    ),
+                    content="\n".join(format_scheduled_item(item) for item in matches),
+                )
+            cancelled = self.scheduled_item_repository.cancel(
+                user_id=self.schedule_user_id,
+                item_id=matches[0].id,
+            )
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Cancelled",
+                speech="Clock disarmed. It won't fire.",
+                content=format_scheduled_item(cancelled or matches[0]),
+            )
+
+        if not is_schedule_capture_request(command):
+            return None
+
+        timezone_name = self.schedule_timezone or server_local_timezone_name()
+        try:
+            draft = parse_schedule_draft(
+                text,
+                now=self.schedule_clock(),
+                timezone_name=timezone_name,
+            )
+        except ScheduleParseError as exc:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Need a time",
+                speech=str(exc),
+            )
+        if self.scheduled_item_repository is None or self.schedule_user_id is None:
+            return self._schedule_storage_unavailable()
+        self.pending_schedule_draft = draft
+        return AssistantResponse(
+            face_state=FaceState.WAITING_FOR_APPROVAL,
+            caption="Confirm schedule",
+            speech="I resolved the clock. Check it before I let the tiny tyrant loose.",
+            content=format_schedule_confirmation(draft),
+        )
+
+    def _schedule_storage_unavailable(self) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Schedule unavailable",
+            speech=(
+                "Schedule storage is not attached, so I can't promise a reminder. "
+                "Nothing was saved."
+            ),
+        )
+
     def respond_to_idle_nudge(self) -> AssistantResponse:
         self.idle_nudge_count += 1
         intent_lines = [
@@ -462,6 +651,248 @@ class AssistantRuntime:
         return self.finalize_proactive_response(
             response,
             source=f"proactive-model:{self.reasoning_provider.name}",
+        )
+
+    def respond_to_scheduled_delivery(
+        self,
+        delivery: PendingDeliveryRecord,
+        *,
+        delivered_at: datetime,
+    ) -> AssistantResponse:
+        if delivered_at.tzinfo is None:
+            raise ValueError("Scheduled delivery needs an aware clock.")
+        payload = delivery.payload
+        scheduled_for = datetime.fromisoformat(
+            delivery.scheduled_for.replace("Z", "+00:00")
+        )
+        timezone_name = str(payload.get("timezone") or "UTC")
+        scheduled_label = format_absolute_time(scheduled_for, timezone_name)
+        lateness = scheduled_delivery_lateness(scheduled_for, delivered_at)
+        outcome = str(payload.get("outcome") or "failed")
+        action = payload.get("action")
+        reminder_text = str(
+            action.get("text") if isinstance(action, dict) else ""
+        ).strip()
+        if not reminder_text:
+            reminder_text = str(payload.get("spec_text") or "scheduled item").strip()
+
+        if outcome == "missed":
+            response = AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Missed reminder",
+                speech=(
+                    f"I missed this one. It was set for {scheduled_label}; "
+                    f"you're seeing it {lateness}. I did not pretend it fired."
+                ),
+                content=reminder_text,
+            )
+        elif outcome == "failed":
+            error = str(payload.get("error") or delivery.last_error or "unknown failure")
+            response = AssistantResponse(
+                face_state=FaceState.ERROR,
+                caption="Scheduled work failed",
+                speech=(
+                    f"That scheduled thing hit a wall. It was due {scheduled_label}; "
+                    f"this notice is {lateness}. Nothing ran."
+                ),
+                content=f"{reminder_text}\nFailure: {error}",
+            )
+        elif (
+            isinstance(action, dict)
+            and action.get("type") == "briefing"
+            and isinstance(payload.get("prepared_response"), dict)
+        ):
+            prepared = payload["prepared_response"]
+            raw_blocks = prepared.get("blocks")
+            blocks = (
+                tuple(dict(block) for block in raw_blocks if isinstance(block, dict))
+                if isinstance(raw_blocks, list)
+                else None
+            )
+            try:
+                face_state = FaceState(str(prepared.get("face_state") or "focused"))
+            except ValueError:
+                face_state = FaceState.FOCUSED
+            base_speech = str(prepared.get("speech") or "Briefing prepared.").strip()
+            response = AssistantResponse(
+                face_state=face_state,
+                caption=str(prepared.get("caption") or "Briefing"),
+                speech=f"{base_speech.rstrip('.')} — delivered {lateness}.",
+                content=(
+                    str(prepared["content"])
+                    if prepared.get("content") is not None
+                    else None
+                ),
+                blocks=blocks,
+                current_project=(
+                    str(prepared["current_project"])
+                    if prepared.get("current_project") is not None
+                    else None
+                ),
+            )
+        else:
+            response = AssistantResponse(
+                face_state=FaceState.SPEAKING,
+                caption="Reminder",
+                speech=f"Reminder, {lateness}: {reminder_text}",
+                content=f"Scheduled for {scheduled_label}",
+            )
+        return self.finalize_proactive_response(
+            response,
+            source="server-schedule-delivery",
+        )
+
+    def respond_to_briefing_intent(self, text: str) -> AssistantResponse | None:
+        if not is_briefing_request(text):
+            return None
+        return self.build_briefing_response()
+
+    def build_briefing_response(self) -> AssistantResponse:
+        project = self.current_project()
+        account_connected = self.current_connected_services()
+        if project is None:
+            profile = self.ensure_user_profile_memory()
+            context = profile.content if profile is not None else ""
+            eligible = set(account_connected)
+            title = "Briefing"
+        else:
+            overview = self.project_overview_note(project)
+            context = overview.body if overview is not None else ""
+            project_connected = {
+                row.connector_name
+                for row in (
+                    self.project_repository.list_connectors(project.id)
+                    if self.project_repository is not None
+                    else []
+                )
+                if row.status == "connected"
+            }
+            eligible = project_connected.intersection(
+                account_connected.union(ConnectorPolicyGate.internal_services)
+            )
+            title = f"{project.name} briefing"
+
+        inputs = briefing_inputs_from_context(context)
+        if project is None and inputs.location:
+            eligible.add("weather")
+        eligible.intersection_update(BRIEFING_SOURCE_NAMES)
+
+        weather: dict[str, object] | None = None
+        calendar_events: list[dict[str, object]] = []
+        news_items: list[dict[str, object]] = []
+        calendar_was_empty = False
+        rss_was_empty = False
+        attempted = False
+
+        if "weather" in eligible and inputs.location:
+            attempted = True
+            execution = self.execute_connector(
+                ServiceRequest(
+                    service_name="weather",
+                    action_name="current",
+                    parameters={"location": inputs.location},
+                )
+            )
+            if execution.result is not None and execution.result.ok:
+                weather = dict(execution.result.data)
+
+        if "calendar" in eligible:
+            attempted = True
+            execution = self.execute_connector(
+                ServiceRequest(
+                    service_name="calendar",
+                    action_name="list_events",
+                    parameters={"max_results": 8},
+                )
+            )
+            if execution.result is not None and execution.result.ok:
+                raw_events = execution.result.data.get("events")
+                calendar_events = (
+                    [
+                        dict(event)
+                        for event in raw_events
+                        if isinstance(event, dict)
+                    ]
+                    if isinstance(raw_events, list)
+                    else []
+                )
+                calendar_was_empty = not calendar_events
+
+        if "rss" in eligible and inputs.feed_urls:
+            attempted = True
+            rss_succeeded = False
+            for url in inputs.feed_urls:
+                execution = self.execute_connector(
+                    ServiceRequest(
+                        service_name="rss",
+                        action_name="read_feed",
+                        parameters={"url": url, "limit": 8},
+                    )
+                )
+                if execution.result is None or not execution.result.ok:
+                    continue
+                rss_succeeded = True
+                raw_items = execution.result.data.get("items")
+                if isinstance(raw_items, list):
+                    news_items.extend(
+                        dict(item) for item in raw_items if isinstance(item, dict)
+                    )
+            rss_was_empty = rss_succeeded and not news_items
+
+        has_source_result = bool(
+            weather or calendar_events or calendar_was_empty or news_items or rss_was_empty
+        )
+        if not has_source_result:
+            if attempted:
+                speech = (
+                    "The wired sources returned nothing usable, so I left the page "
+                    "blank instead of making up breakfast facts."
+                )
+            elif (
+                ("weather" in eligible and not inputs.location)
+                or ("rss" in eligible and not inputs.feed_urls)
+            ):
+                speech = (
+                    "A briefing source is connected but still needs its location or "
+                    "feed; give me that detail and I'll wire the pile up."
+                )
+            else:
+                speech = (
+                    "Nothing is wired into this briefing yet; connect a source and "
+                    "I'll sort the pile."
+                )
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED if attempted else FaceState.FOCUSED,
+                caption=title,
+                speech=speech,
+            )
+
+        curation = curate_briefing(
+            self.reasoning_provider,
+            weather=weather,
+            calendar_events=calendar_events,
+            news_items=news_items,
+        )
+        feed = briefing_feed(
+            title=title,
+            weather=weather,
+            calendar_events=calendar_events,
+            news_items=news_items,
+            curation=curation,
+            calendar_was_empty=calendar_was_empty,
+            rss_was_empty=rss_was_empty,
+        )
+        if feed is None:  # defensive: successful source results should make a block
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption=title,
+                speech="The sources came back oddly empty, so I did not invent a pile.",
+            )
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption=title,
+            speech="I sorted the useful bits into one small pile; my nap has been invoiced.",
+            blocks=(feed.as_dict(),),
         )
 
     def identity_context_lines(self) -> list[str]:
@@ -906,10 +1337,7 @@ class AssistantRuntime:
                 item.kind.value,
                 item.content,
             ):
-                speech = (
-                    f"{speech} No reminder will fire yet; scheduler work is "
-                    "still not built."
-                )
+                speech = f"{speech} This is a note, not a scheduled reminder."
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Memory",
@@ -3931,6 +4359,74 @@ def memory_needs_no_reminder_notice(kind: str, content: str) -> bool:
     return False
 
 
+def schedule_cancel_matches(
+    command: str,
+    items: list[ScheduledItemRecord],
+) -> list[ScheduledItemRecord]:
+    if len(items) <= 1:
+        return items
+    query_words = {
+        word
+        for word in re.findall(r"[a-z0-9:]+", command.lower())
+        if word not in {
+            "cancel",
+            "delete",
+            "remove",
+            "stop",
+            "the",
+            "a",
+            "my",
+            "reminder",
+            "routine",
+            "scheduled",
+            "one",
+        }
+    }
+    if not query_words:
+        return items
+    matches: list[ScheduledItemRecord] = []
+    for item in items:
+        haystack = " ".join(
+            (
+                item.spec_text,
+                str(item.action.get("text") or ""),
+                format_scheduled_item(item),
+            )
+        ).lower()
+        if all(word in haystack for word in query_words):
+            matches.append(item)
+    return matches
+
+
+def scheduled_delivery_lateness(
+    scheduled_for: datetime,
+    delivered_at: datetime,
+) -> str:
+    seconds = max(
+        int(
+            (
+                delivered_at.astimezone(UTC) - scheduled_for.astimezone(UTC)
+            ).total_seconds()
+        ),
+        0,
+    )
+    if seconds < 5:
+        return "right on time"
+    if seconds < 60:
+        return f"{seconds} seconds late"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} minute{'s' if minutes != 1 else ''} late"
+    hours = minutes // 60
+    remaining_minutes = minutes % 60
+    if remaining_minutes:
+        return (
+            f"{hours} hour{'s' if hours != 1 else ''} and "
+            f"{remaining_minutes} minute{'s' if remaining_minutes != 1 else ''} late"
+        )
+    return f"{hours} hour{'s' if hours != 1 else ''} late"
+
+
 def can_repeat_exactly(command: str) -> bool:
     return command.strip(" .!?") in {
         "blob",
@@ -5609,6 +6105,7 @@ _CONNECTOR_DISPLAY_NAMES: dict[str, str] = {
     "codex_cloud": "Codex",
     "elevenlabs": "Blob voice",
     "local_tts": "local voice",
+    "rss": "RSS news",
     "web_search": "web search",
 }
 
@@ -5619,6 +6116,7 @@ _CONNECTOR_LABELS: dict[str, str] = {
     "elevenlabs": "Voice",
     "github": "GitHub",
     "local_tts": "Local Voice",
+    "rss": "RSS News",
     "web_search": "Web Search",
 }
 
@@ -5689,6 +6187,9 @@ _CONNECTOR_ALIASES: dict[str, str] = {
     "file": "files",
     "notes": "notes",
     "note": "notes",
+    "rss": "rss",
+    "rss news": "rss",
+    "news feed": "rss",
     "web search": "web_search",
     "websearch": "web_search",
     "web_search": "web_search",
@@ -6031,8 +6532,8 @@ def guard_unsupported_tool_claim(speech: str) -> str:
             for domain in ("routine", "scheduled job", "daily brief", "every morning")
         ):
             return (
-                "Correction. I did not create a routine or scheduled job. "
-                "No scheduler result yet."
+                "Correction. That model reply did not create a routine or scheduled job. "
+                "No persisted schedule result exists for it."
             )
 
         return "Correction. I do not have a tool result for that yet. No fake searching."

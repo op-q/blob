@@ -78,6 +78,7 @@ class ConnectorActionSchemaTests(unittest.TestCase):
                 "append": ("note_id", "text"),
                 "update": ("note_id", "title", "body"),
             },
+            "rss": {"read_feed": ("url", "limit")},
             "weather": {"current": ("location",)},
             "web_search": {"search_pages": ("query", "count", "freshness")},
         }

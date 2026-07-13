@@ -8,6 +8,7 @@ values
     ('github', 'GitHub', 'Connect GitHub with a personal access token so Blob can open branches and pull requests.', 'api_key', 'available', 'github'),
     ('local_tts', 'Local Voice', 'Keyless self-hosted Blob voice text-to-speech (piper).', 'manual', 'available', 'local_tts'),
     ('notes', 'Notes Connector', 'Create, search, list, append, and update Blob notes.', 'manual', 'available', 'notes'),
+    ('rss', 'RSS News', 'Connect public RSS or Atom feeds for read-only briefing news.', 'manual', 'available', 'rss'),
     ('web_search', 'Web Search Connector', 'Connect and use web_search.', 'api_key', 'available', 'web_search')
 on conflict (name) do update set
     display_name = excluded.display_name,
@@ -36,6 +37,7 @@ values
     ('notes', 'list', 'List recent notes.', false),
     ('notes', 'append', 'Append text to an existing note.', false),
     ('notes', 'update', 'Replace an existing note title or body.', false),
+    ('rss', 'read_feed', 'Read recent items from one public RSS or Atom feed.', false),
     ('web_search', 'search_pages', 'Search public web pages with Brave Search.', false)
 on conflict (connector_name, name) do update set
     description = excluded.description,
