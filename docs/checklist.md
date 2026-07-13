@@ -190,13 +190,13 @@ flows share a spine: one scheduler + one card vocabulary.
      string-`content` backward-compat and tests.
    - [x] Mobile renders the block channel as cards (first real client).
 2. Phase 2 — Flow 1 demoable (Jul 15–21):
-   - [ ] Minimal user/project-set trigger, no hardcoded default time (shared
+   - [x] Minimal user/project-set trigger, no hardcoded default time (shared
      scheduler seam; also powers Flow 2).
      - [x] User-owned scheduler spine: confirmed capture, durable records,
        API tick, claim-once jobs, and honest pending delivery.
      - [x] Read-only scheduled briefing action uses the same prepare/delivery
        seam, with no default time.
-     - [ ] Associate schedules with a project target during briefing/task
+     - [x] Associate schedules with a project target during briefing/task
        integration.
    - [x] Keyless, connect-gated RSS news connector + service doc + model
      rank/dedup/summarize curation builder.
@@ -206,13 +206,18 @@ flows share a spine: one scheduler + one card vocabulary.
    - [x] Deterministic on-demand briefing turn proven through the terminal
      session harness; data stays in `blocks`, never `speech`.
 3. Phase 3 — Flow 2 front half (Jul 22–28):
-   - [ ] Real multi-item task queue (add/list) rendered as cards.
-   - [ ] Schedule tasks for later on the shared scheduler.
-   - [ ] Project status ("how's it going + next") as cards; Codex-usage meter.
+   - [x] Real multi-item task queue (add/list/complete/cancel) rendered as cards.
+   - [x] Schedule tasks for later on the shared scheduler; fires deliver a due
+     prompt and never execute work.
+   - [x] Project status ("how's it going + next") as cards; truthful retained-
+     runtime Codex dispatch stat (no quota-backed meter exists).
 4. Phase 4 — Headline + polish (Jul 29–31):
-   - [ ] Token-reset ping (push-to-phone; honest prompt fallback).
-   - [ ] Bank scheduled tasks → GitHub branch (reuse GitHub connector +
-     autopilot loop).
+   - [x] User-set token-back ping with confirm-before-persist and an honest
+     banked-task prompt fallback; on-demand "what's banked" works without a
+     schedule. OS push and real budget-signal detection remain out of scope.
+   - [x] Task-due consent dispatches stored task/project context through the
+     existing Codex gates; Codex proposed files flow into the approval-gated
+     GitHub branch/PR request with zero connector activity before consent.
    - [ ] Both flows rehearsed end-to-end on a real mobile build.
 
 ## Milestone 1: Baseline Stabilization
@@ -627,8 +632,14 @@ Multi-step work:
 
 - [ ] Compose multi-step plans across connectors: read -> draft -> approve ->
   write, with each step visible.
-- [ ] Grow the background work lane into durable queued task records that
-  survive restarts and resume from stored state.
+- [x] Add durable conversational queued task records that survive restarts,
+  support project scope, and link to confirmed schedules.
+- [x] Let a drained task-due prompt resume stored queue work only after an
+  explicit yes, through the existing Codex connection and approval gates; the
+  fire itself never executes and a decline leaves the row queued.
+- [ ] Grow the background work lane so execution can resume autonomously from
+  stored queue state; current due follow-through is conversational and
+  consent-gated.
 - [ ] Add scheduled routines that run from records with owner, schedule,
   approval policy, and run log.
 - [ ] Add proactive follow-ups when watched work changes state ("your PR went

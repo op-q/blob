@@ -88,10 +88,12 @@ Blob should create or suggest queued tasks only when the user asks for task
 capture or when the user is explicitly planning work. It can still make a small
 next-step statement in normal conversation without creating a task.
 
-The first implementation form is a task capsule: one compact current-objective
+The first working-state form is a task capsule: one compact current-objective
 record with objective, scope, status, next action, blocker, budget, and recent
-run log. This is the local prototype substrate for Blob continuing work without
-asking the user to rebuild context after every small step.
+run log. A separate durable `queued_tasks` collection now holds multiple pending
+intents with optional project scope and `queued`, `scheduled`, `done`, or
+`cancelled` status. Users add, list, complete, cancel, and schedule these rows by
+talking to Blob; there is no task CRUD surface.
 
 ## Scheduled Tasks
 
@@ -163,14 +165,31 @@ Blob response event; otherwise the next message, nudge, or deliveries poll
 drains the response and names any material lateness. A fire beyond the catch-up
 window becomes an honest missed notice instead of pretending it ran on time.
 
+Schedules capture the current project when one is active. Scheduled briefings
+therefore build the stored project even if the user enters another project
+before the fire. Scheduling a queued task links the queue row to the schedule;
+its fire prepares a due prompt and asks whether to start, but does not execute
+the task. Draining that prompt returns the row to the queue. Only a later
+explicit yes/start-it turn sends the stored title, detail, and project context
+through the normal Codex conversation path, including its existing connection
+and approval gates; declining leaves the row queued.
+
+A user may also set a normal confirmed banked-tasks ping by naming the clock in
+conversation. Its fire lists active queued and scheduled tasks as cards and
+waits for an explicit task number; on-demand "what's banked?" needs no schedule.
+This is a user-set reminder, not token-budget detection or automatic reset-aware
+dispatch.
+
 This slice has explicit limits:
 
 - OS push notifications are not implemented. If the app is closed, Blob cannot
   wake the phone; the durable delivery appears when the client reconnects or
   polls.
-- Scheduled connector actions are not enabled yet. Reminder speech is the only
-  executable action in this slice, so a scheduled read or write action refuses
-  and reports that nothing ran. Future scheduled writes must ask for approval
-  at every fire.
-- Project association for schedules is still deferred; the current records are
-  user-owned.
+- Generic scheduled connector actions are not enabled. The prepare seam accepts
+  reminder speech, read-only briefing construction, task-due prompts, and
+  banked-task list prompts; every other action kind refuses and reports that
+  nothing ran. Future scheduled writes must ask for approval at every fire.
+- A due fire itself does not start Codex, a connector, or background work. A
+  separate explicit conversational yes may use the existing Codex path. Real
+  token-signal detection and reset-aware automatic dispatch remain separate,
+  approval-aware milestones.

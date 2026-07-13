@@ -1,8 +1,8 @@
 # Morning Briefing / Scrollable Content Feed — Plan (2026-07-08)
 
-Status: ACTIVE — approved 2026-07-09. Phase 1 and Phase 2 work orders A+B are
-complete locally; mobile rehearsal and project-targeted schedule association
-remain.
+Status: ACTIVE — approved 2026-07-09. Server work orders A–D (Phases 1–4) are
+complete locally; the real mobile rehearsals and optional persistent named
+briefing specs remain.
 Owner: L-Lifbom. Author: Claude (Opus 4.8).
 
 ## Decisions locked (2026-07-08 owner Q&A)
@@ -434,15 +434,20 @@ catalog if env vars change, and append a save-file Recent Message Log row.
   Completed locally 2026-07-13 with deterministic intent, executor-gated reads,
   brain curation, typed blocks, truthful empty behavior, and scheduled briefing
   preparation.
+- [x] C — durable multi-item task queue, confirmed due scheduling, project-
+  targeted schedules/briefings, project status cards, and a truthful retained-
+  runtime Codex dispatch stat. Completed locally 2026-07-13; scheduled task
+  fires prepare a due prompt only and never dispatch work.
+- [x] D — stable queue numbering, consent-gated task-due follow-through,
+  confirmed banked-task pings/on-demand cards, and fake-connector plus terminal
+  proof from scheduled task to Codex result to approval-gated GitHub PR request.
+  Completed locally 2026-07-13; fires still make zero connector calls.
 
-Implementation deviation: work order A follows the adopted `scheduled_items`
-schema and therefore stores user ownership only; it does not yet associate a
-schedule durably with a project. On-demand and scheduled briefing builds resolve
-the user's live `current_project`; a future durable project target on a schedule
-remains Flow 2 work. Generic scheduled connector action kinds remain refused
-until out-of-scope Phase 5 supplies per-fire approval handling. The new
-`briefing` kind is a read-only server action whose source reads still pass
-through `ConnectorExecutor`.
+Work order C closes work order A's project-target deviation forward in migration
+`0020`; migration `0019` remains unchanged. Generic scheduled connector action
+kinds remain refused until out-of-scope Phase 5 supplies per-fire approval
+handling. The read-only `briefing` action still routes source reads through
+`ConnectorExecutor`, while `task_due` only prepares a stored-row prompt.
 
 ### Fable review — work order B + review fixes (2026-07-13)
 
@@ -493,11 +498,11 @@ Non-blocking watch-items:
 
 ### Phase 2 — Flow 1 demoable (Jul 15–21)
 
-- [ ] Minimal user/project-set trigger, no hardcoded default time (shared
+- [x] Minimal user/project-set trigger, no hardcoded default time (shared
   scheduler seam — also powers Flow 2)
   - [x] User-owned scheduler seam, with no default time.
   - [x] Read-only scheduled briefing action prepared through that seam.
-  - [ ] Project-target association and resolution.
+  - [x] Project-target association and resolution.
 - [x] News source connector + service doc + model curation builder
 - [x] Weather + calendar blocks wired into the briefing
 - [x] Derived connected-source spec with global vs live-current-project
@@ -545,6 +550,36 @@ Phase 3 is **work order C**. Pinned decisions:
    of real, locally-known dispatch counts instead of a fake quota
    `MeterBlock`, and record the deviation — never invent numbers.
 
+**Codex verification before work order C (2026-07-13):**
+
+- `0020` is the next free migration after `0019_scheduled_items.sql`.
+  Neither SQLite nor Supabase has a `queued_tasks` table, and the existing
+  `task_capsules` constraint still permits only one current working capsule
+  per user. Pin 1 therefore fits the current storage boundary unchanged.
+- The scheduler prepare seam currently accepts `speak` and the read-only
+  `briefing` action, while its regression test refuses every other action
+  kind with "nothing ran." A `task_due` preparation branch can stay inside
+  that seam without enabling connector execution or weakening the refusal.
+- `scheduled_items` has no `project_id`; confirmed capture stores no project
+  target; and `prepare_runtime_delivery` calls `build_briefing_response()`
+  against the runtime's live current project. Pin 3 is required to close the
+  reproduced fire-time drift rather than duplicating an existing association.
+- Project "what's next" currently returns only the `Plan` note, while "how's
+  it going" is not a deterministic project route. Neither path emits blocks.
+  The active task capsule is user-wide because `task_capsules` has no
+  `project_id`; the new project card will label that capsule scope instead of
+  implying it belongs to the project.
+- `codex_cloud` exposes `ask_code`, `submit_task`, and `check_key`, but no
+  quota or usage source. The runtime does retain up to 50 real connector
+  activity events. Phase 3 therefore deliberately ships a `StatBlock` named
+  `Codex dispatches` scoped to that retained runtime activity, not the
+  originally sketched Codex `MeterBlock` or an invented maximum.
+- For Supabase RLS, `queued_tasks` follows the server-owned-state pattern:
+  owning users may read their rows, while Blob's service role is the only
+  writer. This uses the existing read-only pattern from account-owned server
+  state rather than copying the older client-write CRUD policies, which would
+  contradict the pin that Blob is the only writer.
+
 **Codex kickoff prompt (work order C), issued 2026-07-13:**
 
 ```text
@@ -585,21 +620,258 @@ plan's Phase 3 boxes, docs/checklist.md (Phase 3 mirror + Milestone 10
 queued-task box), and append a save-file Recent Message Log row.
 ```
 
+### Fable review — work order C (2026-07-13)
+
+Reviewer: Claude Fable. Independently re-ran the full suite (556 OK, 0
+skips, matching the implementation report). Verdict: **approve — one low
+finding, nothing blocking.**
+
+Verified against the pins:
+
+- Migration 0020 follows the tightened RLS pattern (users read-only,
+  service-role writes) — better than 0019, matching the earlier review
+  recommendation. `project_id` lands on `scheduled_items` by amending
+  forward; 0019 untouched. SQLite mirrors via `ensure_column` (pre-existing
+  local DBs get the column without the FK — SQLite limitation, cosmetic).
+- **Never-auto-execute holds**: `build_task_due_response` only reads the
+  queue row and returns a WAITING_FOR_APPROVAL prompt; the prepare seam
+  accepts exactly `speak`/`briefing`/`task_due` and the
+  refusal test now uses a real connector-action payload and still refuses.
+- **Project drift closed**: capture stores `project_id`; scheduled
+  briefings build the stored project with `use_current_project=False` and
+  validate project ownership;
+  `test_scheduled_briefing_keeps_captured_project_after_context_switch`
+  pins it. Deliveries no longer inherit the live current project
+  (`inherit_current_project=False`).
+- Queue conversation is CAS-honest: complete/cancel return the changed row
+  or a truthful "row changed" refusal; scheduling a task links the queue
+  row with a compensating schedule-cancel if the link fails; cancelling or
+  completing a task disarms its linked clock and says so.
+- The Codex meter is truthful: real retained-runtime dispatch counts
+  excluding policy refusals, labeled as runtime-retained — no invented
+  quota (pin 5 deviation path taken, recorded).
+- The cancel-detector regression phrases are re-pinned in the new queue
+  tests; queue patterns are start/end anchored.
+
+Findings:
+
+1. **LOW — numeric task references use two different numberings.** The
+   visible queue list numbers `queued` + `scheduled` rows together
+   (repository default), but "schedule task N for …" matches against a
+   `queued`-only list. With a scheduled task sitting at position 1,
+   "schedule task 2" points at the wrong offset and produces a confusing
+   refusal (never a wrong-task action — match + confirm still gate). Fix
+   shape: match schedule requests against the same default-status list and
+   refuse already-scheduled rows explicitly ("task 1 already has a clock").
+2. **Note — "queue …" as a leading verb is broad by design** ("queue up
+   the song" becomes an add). Accepted: a leading "queue" verb IS queue
+   intent; the add echoes what was saved and cancel is one phrase away.
+
 ### Phase 3 — Flow 2 front half (Jul 22–28)
 
-- [ ] Real multi-item task **queue** (add/list) rendered as cards
-- [ ] **Schedule** tasks for later on the shared scheduler
-- [ ] Project status/"how's it going + next" as cards (reuses Layer 1)
-- [ ] Codex-usage `MeterBlock`
+- [x] Real multi-item task **queue** (add/list/complete/cancel) rendered as cards
+- [x] **Schedule** tasks for later on the shared scheduler; the fire prompts
+  truthfully and never executes the task
+- [x] Project status/"how's it going + next" as cards (reuses Layer 1)
+- [x] Truthful Codex dispatch `StatBlock` from retained runtime activity;
+  no quota-backed `MeterBlock` exists
+
+**Work order C validation (2026-07-13):** `.venv` discovery ran 556 tests,
+all green with zero skips. `npm run check` passed the same backend suite,
+mobile + desktop + web typechecks, and 39 web tests. An isolated terminal-
+session probe exercised queue add (`server-queue` + cards), project status
+(four stat cards), and a fake-clock scheduled-task fire
+(`server-schedule-delivery`, due prompt, zero connector events). No dev server,
+real-time sleep, connector dispatch, `.env.example` edit, commit, or push was
+used. Preflight passed with the work order's named migration-`0020` grant:
+0 failures, 1 owner-gated-path warning, 18 changed paths, and 556 tests green.
+
+### Fable architecture decision — Phase 4 orchestration (2026-07-13)
+
+Reviewer: Claude Fable. Implementer: Codex Sol. Codex verifies every pin
+against the repo before building and records material deviations here.
+
+Phase 4 is **work order D**. Pinned decisions:
+
+1. **Fix the work-order-C LOW finding first**: "schedule task N" must match
+   against the same default-status list the user saw numbered
+   (queued + scheduled) and refuse an already-scheduled row explicitly
+   ("task 1 already has a clock"), instead of silently matching a
+   queued-only list.
+2. **Task-due follow-through is the keystone.** After a `task_due`
+   delivery is drained by a user's runtime, hold a pending-task-due state
+   on that runtime (reuse the pending-confirmation reflex pattern —
+   questions interrupt it, like schedule capture). "Yes"/"start it" routes
+   the task title + detail + its stored project context into the EXISTING
+   Codex do-loop (`respond_to_codex_intent` path) — read answers return
+   directly, write-ish work stays behind the existing approval gate.
+   "No" leaves the row queued with a truthful note. NOTHING new touches
+   `ConnectorExecutor` policy; the follow-through is conversation-path
+   dispatch, so every existing gate applies unchanged.
+3. **Token-reset ping v1 = the plan's own cut-line shape, not detection.**
+   Real budget-signal capture belongs to the token-aware-delegation plan
+   and is OUT of this work order. Instead: the user may say "ping me when
+   my tokens are back around 9" — a normal user-set scheduled item
+   whose fire delivers a banked-tasks prompt ("tokens should be back —
+   run the N you scheduled?") listing the user's scheduled/queued tasks as
+   cards. Never assume a reset time; on-demand "what's banked?" works with
+   nothing scheduled. On "yes", dispatch the first/selected banked task
+   through pin 2's follow-through.
+4. **GitHub branch glue reuses what exists**: the Codex diff →
+   approval-gated GitHub branch/PR path. No new GitHub actions. The
+   end-to-end proof runs with fake connectors in tests plus a terminal
+   proof; the real-key GitHub run is an owner rehearsal, not an agent
+   step.
+5. **No OS push** (out of v1 per the scheduler plan), no new migration
+   expected, no new env vars expected — if any of these look necessary,
+   stop and surface it instead of building it.
+
+**Codex verification before work order D (2026-07-13):**
+
+- Pin 1 reproduces exactly: queue display uses the repository default
+  `queued` + `scheduled` ordering, while task-schedule capture filters to
+  `queued` before resolving a number. The fix can use the default list and
+  reject a matched `scheduled` row before parsing or persisting a clock.
+- The API runtime provider is cached per user and `DeliveryService` drains
+  through that same runtime, so pending follow-through can remain an in-memory
+  conversation reflex like the existing confirmation captures. The current
+  due drain does not change the queue row from `scheduled`; to satisfy the
+  pinned truthful decline state, drain must CAS that row back to `queued` and
+  clear its spent schedule link before setting pending state. No schema change
+  is needed.
+- The Codex do-loop already centralizes connection checks, read-vs-write action
+  selection, `ConnectorExecutor`, and approval storage. Its context helper
+  currently reads the live project, however, so queued-task follow-through
+  must pass the row's stored project explicitly (including an explicit global
+  `None`) without switching the user's current project or weakening any gate.
+- `scheduled_items.action` already carries arbitrary JSON, so a read-only
+  `banked_tasks` preparation kind fits the existing seam without a migration.
+  The schedule parser requires `at`; the pinned user phrase says `around 9`,
+  so work order D narrowly normalizes that banked-ping phrase to the existing
+  confirmed `at 9` parser. A ping without a user clock still gets the existing
+  concrete-time refusal; no default is introduced.
+- The Codex-result-to-GitHub path and fake connectors already exist in
+  `tests/test_codex_github_flow.py`: Codex captures proposed files, `open_pr`
+  creates an approval request, and only `/approve` executes GitHub. The Phase 4
+  proof extends this path from schedule fire rather than adding GitHub actions
+  or changing policy.
+- Documentation wording asks for three Fable review sections in this plan, but
+  the current file has two (`work order B` and `work order C`); the scheduler
+  plan contains the separate `work order A` review. All three extant review
+  sections were verified.
+
+**Codex kickoff prompt (work order D), issued 2026-07-13:**
+
+```text
+Read AGENTS.md, docs/saves/current-handoff.md, then the "Fable architecture
+decision — Phase 4 orchestration (2026-07-13)" section and the three Fable
+review sections of docs/plans/morning-briefing-plan-2026-07-08.md, plus
+the scheduler plan's review section. Verify every pin against the current
+repo before building; record material deviations in the plan.
+
+Implement morning-briefing Phase 4 (work order D), in this order:
+1. Fix the recorded LOW finding: task-schedule references must match the
+   same numbered list the user saw (queued + scheduled) and refuse an
+   already-scheduled row by saying it already has a clock. Regression
+   tests: a scheduled row at position 1 no longer shifts numbering, and
+   re-scheduling it is refused truthfully.
+2. Task-due follow-through per pin 2: draining a task_due delivery sets a
+   pending-task-due state on that user's runtime; "yes"/"start it"
+   dispatches the task (title, detail, stored project context) through the
+   existing Codex intent path with all existing approval gates unchanged;
+   "no" declines truthfully and the row stays queued; real questions
+   interrupt the pending state like schedule capture does. Tests must
+   prove: read-shaped task answers return directly, write-shaped work
+   still requires approval, a declined prompt changes nothing, and no
+   connector call happens without the yes.
+3. Banked-tasks ping per pin 3: "ping me when my tokens are back around
+   9" captures a normal user-set scheduled item (confirm-before-persist,
+   no assumed time) whose fire delivers a banked-tasks prompt listing
+   scheduled/queued tasks as cards; "run task N" flows into step 2's
+   follow-through. On-demand "what's banked" works with zero schedule.
+4. Headline proof per pin 4: an integration test with fake Codex + GitHub
+   connectors driving schedule task -> fire -> yes -> Codex result ->
+   approval -> branch/PR request, plus one isolated terminal proof of the
+   same flow; assert zero connector events before the yes and that the
+   write step emits an approval request, not an execution.
+Constraints: no new migration, env var, or OS push — stop and surface if
+one seems needed. Work stays local on dev; never push; owner commits.
+Never start dev servers; fake clocks, no sleeps. Validation: full venv
+suite + npm run check + the terminal proof. Run
+.venv/bin/python scripts/agent_preflight.py before finishing; update this
+plan's Phase 4 boxes, docs/checklist.md mirrors, and append a save-file
+Recent Message Log row.
+```
+
+### Fable review — work order D (2026-07-13)
+
+Reviewer: Claude Fable. Independently re-ran the full suite (564 OK, 0
+skips). Verdict: **approve — one low finding, nothing blocking.** The
+sprint's server side (Phases 1–4) is now complete.
+
+Verified against the pins:
+
+- **Numbering finding CLOSED**: task-schedule references match the same
+  default-status list the user saw, and an already-scheduled row gets the
+  explicit "already has a clock" refusal.
+- **No connector call without the yes** — the headline integration test
+  asserts empty Codex requests, empty GitHub requests, AND empty activity
+  events at two checkpoints (after the fire, after the due prompt), then
+  one Codex call after the yes, then the GitHub write halting as a pending
+  `open_pr` approval with `approval_required` in the activity log. The
+  fire-time path never dispatches
+  (`test_scheduled_task_fire_prepares_due_prompt_and_never_dispatches`).
+- **Consent state is armed safely**: the pending-task-due state is set
+  only when `release_due_schedule` CAS-succeeds (task still linked to that
+  exact scheduled item); the yes-vocabulary is a closed set; questions
+  clear the state; any other reply re-prompts, so a later bare "yes"
+  always directly follows a visible "need a yes or no" prompt. Decline
+  leaves the row queued and sends nothing (test-pinned).
+- **Dispatch reuses the existing path**: `_dispatch_queued_task` re-checks
+  the row status, then routes "ask codex to …" through
+  `respond_to_codex_intent` with the stored project id — zero
+  `ConnectorExecutor` policy changes, read tasks answer directly, writes
+  stop at the existing approval gate (both test-pinned).
+- **Banked ping follows the cut-line pin**: a user-set confirmed schedule
+  with no default time (test-pinned), the fire lists banked tasks as cards
+  with the id snapshot carried in the payload (numbering stable against
+  queue churn), "run task N" dispatches through the same follow-through,
+  and on-demand "what's banked" works with zero schedule.
+- No new migration, env var, or OS push. Fake clocks throughout.
+
+Finding:
+
+1. **LOW — bare "yes" after a banked list silently means "run task 1".**
+   `respond_to_banked_tasks_intent` treats a plain "yes" as
+   `selected_index = 1`, but neither banked prompt says so ("pick a task
+   number" / "say run task N"). Contained: the numbered list is the
+   immediately preceding turn, dispatch re-checks the row, and writes
+   still gate on approval — but the consent wording and the behavior
+   should agree. Fix shape: either drop the bare-yes default or change the
+   prompt speech to "say yes to run task 1, or run task N for another."
+   Same wording applies to the on-demand "what's banked" list, which also
+   arms the run state.
 
 ### Phase 4 — Flow 2 headline + polish + buffer (Jul 29–31)
 
-- [ ] Token-reset ping (push-to-phone; honest fallback if push not ready)
-- [ ] Bank scheduled tasks → GitHub branch glue (reuses existing GitHub
-  connector + autopilot loop)
+- [x] User-set token-back ping with an honest banked-task prompt fallback;
+  on-demand banked cards work with no schedule. OS push and real token-budget
+  detection remain deliberately out of scope.
+- [x] Bank scheduled tasks → Codex result → approval-gated GitHub branch/PR
+  request, reusing the existing connector paths with no new actions.
 - [ ] End-to-end rehearsal of both flows on a real mobile build
 - [ ] "Maybe more": persistent source-spec-by-talking for named briefing types
-- [ ] Checklist + handoff + plan sync
+- [x] Checklist + handoff + plan sync
+
+**Work order D validation (2026-07-13):** `.venv` discovery ran 564 tests,
+all green with zero skips. `npm run check` passed the same backend suite,
+mobile + desktop + web typechecks, and 39 web tests. An isolated awake terminal
+session drove queue add → confirmed task schedule → fake-clock fire → yes →
+fake Codex proposed file → GitHub `open_pr` approval request; connector activity
+was empty before yes and GitHub executed zero calls. No dev server, sleep, new
+migration/env/policy, OS push, commit, or remote action was used. Preflight
+passed with the standing work-order-C grant for the still-uncommitted migration
+`0020`: 0 failures, 1 warning, 19 changed paths, and 564 tests green.
 
 ### Cut-in-emergency order (if end-July slips)
 
