@@ -160,6 +160,63 @@ SCHEMA_STATEMENTS = (
     ON task_run_entries (task_id, created_at)
     """,
     """
+    CREATE TABLE IF NOT EXISTS scheduled_items (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        spec_text TEXT NOT NULL,
+        schedule TEXT NOT NULL,
+        timezone TEXT NOT NULL,
+        next_fire_at TEXT,
+        action TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        last_fired_at TEXT,
+        last_result TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS scheduled_items_due_idx
+    ON scheduled_items (status, next_fire_at)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS pending_deliveries (
+        id TEXT PRIMARY KEY,
+        scheduled_item_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        scheduled_for TEXT NOT NULL,
+        payload TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'pending',
+        delivery_status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        run_after TEXT NOT NULL,
+        last_error TEXT NOT NULL DEFAULT '',
+        claimed_at TEXT,
+        delivered_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (scheduled_item_id, scheduled_for),
+        FOREIGN KEY (scheduled_item_id)
+            REFERENCES scheduled_items (id)
+            ON DELETE CASCADE,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS pending_deliveries_jobs_idx
+    ON pending_deliveries (status, run_after)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS pending_deliveries_user_status_idx
+    ON pending_deliveries (user_id, delivery_status, created_at)
+    """,
+    """
     CREATE TABLE IF NOT EXISTS autopilot_activity_log (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,

@@ -3,6 +3,7 @@ import time
 import unittest
 import importlib.util
 import sqlite3
+from datetime import UTC, datetime
 from unittest import mock
 
 from server.assistant_api.app import create_app
@@ -21,8 +22,10 @@ from server.connectors.services import (
 from server.storage import (
     ConnectorRepository,
     MemoryRepository,
+    PendingDeliveryRepository,
     ProjectNoteRepository,
     ProjectRepository,
+    ScheduledItemRepository,
     TaskRepository,
     UserRecord,
     UserRepository,
@@ -718,6 +721,138 @@ class HttpApiTests(unittest.TestCase):
         self.assertTrue(payload["speech"])
         self.assertIn("response_source", payload)
 
+    def test_delivery_poll_drains_once_with_normal_response_contract(self) -> None:
+        runtime, connection, scheduled_items = runtime_with_schedule_repositories()
+        self.addCleanup(connection.close)
+        application = create_app(runtime=runtime)
+        due = datetime(2026, 7, 13, 9, 0, tzinfo=UTC)
+        item = scheduled_items.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to stretch.",
+            schedule={"kind": "at", "at": due.isoformat()},
+            timezone="Europe/Stockholm",
+            next_fire_at=due,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        application.scheduler.tick(now=due)
+        app = create_fastapi_app(application)
+        deliveries_route = route_endpoint(app, "/v1/deliveries")
+
+        first = deliveries_route(FakeRequest({}))
+        second = deliveries_route(FakeRequest({}))
+
+        self.assertEqual(len(first["deliveries"]), 1)
+        self.assertEqual(first["deliveries"][0]["response"]["caption"], "Reminder")
+        self.assertEqual(
+            first["deliveries"][0]["response"]["response_source"],
+            "server-schedule-delivery",
+        )
+        self.assertEqual(first["deliveries"][0]["scheduled_for"], due.isoformat())
+        self.assertEqual(second["deliveries"], [])
+        self.assertEqual(runtime.pending_delivery_repository.list_for_item(item.id)[0].delivery_status, "delivered")
+
+    def test_nudge_poll_returns_waiting_delivery_as_primary_turn(self) -> None:
+        runtime, connection, scheduled_items = runtime_with_schedule_repositories()
+        self.addCleanup(connection.close)
+        application = create_app(runtime=runtime)
+        due = datetime(2026, 7, 13, 9, 0, tzinfo=UTC)
+        scheduled_items.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to stretch.",
+            schedule={"kind": "at", "at": due.isoformat()},
+            timezone="Europe/Stockholm",
+            next_fire_at=due,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        application.scheduler.tick(now=due)
+        app = create_fastapi_app(application)
+        nudge_route = route_endpoint(app, "/v1/nudge")
+
+        payload = asyncio.run(nudge_route(FakeRequest({})))
+
+        self.assertEqual(payload["caption"], "Reminder")
+        self.assertEqual(payload["response_source"], "server-schedule-delivery")
+        self.assertEqual(len(payload["deliveries"]), 1)
+
+    def test_message_poll_attaches_waiting_delivery_without_losing_reply(self) -> None:
+        runtime, connection, scheduled_items = runtime_with_schedule_repositories()
+        self.addCleanup(connection.close)
+        application = create_app(runtime=runtime)
+        due = datetime(2026, 7, 13, 9, 0, tzinfo=UTC)
+        scheduled_items.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to stretch.",
+            schedule={"kind": "at", "at": due.isoformat()},
+            timezone="Europe/Stockholm",
+            next_fire_at=due,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        application.scheduler.tick(now=due)
+        app = create_fastapi_app(application)
+        message_route = route_endpoint(app, "/v1/message")
+
+        payload = asyncio.run(message_route(FakeRequest({"text": "hello Blob"})))
+
+        self.assertTrue(payload["speech"])
+        self.assertNotEqual(payload["response_source"], "server-schedule-delivery")
+        self.assertEqual(
+            payload["deliveries"][0]["response"]["response_source"],
+            "server-schedule-delivery",
+        )
+
+    def test_connected_websocket_gets_scheduler_delivery_event(self) -> None:
+        runtime, connection, scheduled_items = runtime_with_schedule_repositories()
+        self.addCleanup(connection.close)
+        application = create_app(runtime=runtime)
+        session = application.live_sessions.create(
+            session_id="live-schedule",
+            runtime_factory=lambda: runtime,
+        )
+        session.handle_client_event({"type": "session.wake"})
+        due = datetime(2026, 7, 13, 9, 0, tzinfo=UTC)
+        scheduled_items.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to stretch.",
+            schedule={"kind": "at", "at": due.isoformat()},
+            timezone="Europe/Stockholm",
+            next_fire_at=due,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        app = create_fastapi_app(application)
+        stream_route = route_endpoint(app, "/v1/sessions/{session_id}/stream")
+
+        async def exercise() -> list[dict[str, object]]:
+            from fastapi import WebSocketDisconnect
+
+            websocket = FakeWebSocket(WebSocketDisconnect)
+            stream_task = asyncio.create_task(
+                stream_route(websocket, "live-schedule")
+            )
+            await asyncio.wait_for(websocket.receive_started.wait(), timeout=1)
+
+            tick = application.scheduler.tick(now=due)
+            await application.delivery_notifier.publish(tick.ready_user_ids)
+            await asyncio.wait_for(websocket.delivery_sent.wait(), timeout=1)
+            websocket.disconnect()
+            await asyncio.wait_for(stream_task, timeout=1)
+            return websocket.sent
+
+        events = asyncio.run(exercise())
+
+        delivery_events = [
+            event
+            for event in events
+            if event.get("type") == "assistant.response"
+            and event.get("payload", {}).get("response_source")
+            == "server-schedule-delivery"
+        ]
+        self.assertEqual(len(delivery_events), 1)
+        self.assertIn("Stretch", delivery_events[0]["payload"]["speech"])
+
     def test_text_message_returns_structured_connect_need(self) -> None:
         runtime = AssistantRuntime()
         app = create_fastapi_app(create_app(runtime=runtime))
@@ -790,6 +925,45 @@ class FakeRequest:
 
     async def json(self) -> dict:
         return self._body
+
+
+class FakeWebSocket:
+    headers: dict[str, str] = {}
+
+    def __init__(self, disconnect_error) -> None:  # type: ignore[no-untyped-def]
+        self.disconnect_error = disconnect_error
+        self.incoming: asyncio.Queue[object] = asyncio.Queue()
+        self.receive_started = asyncio.Event()
+        self.delivery_sent = asyncio.Event()
+        self.sent: list[dict[str, object]] = []
+        self.accepted = False
+        self.close_code: int | None = None
+
+    async def accept(self) -> None:
+        self.accepted = True
+
+    async def send_json(self, payload: dict[str, object]) -> None:
+        self.sent.append(payload)
+        event_payload = payload.get("payload")
+        if (
+            payload.get("type") == "assistant.response"
+            and isinstance(event_payload, dict)
+            and event_payload.get("response_source") == "server-schedule-delivery"
+        ):
+            self.delivery_sent.set()
+
+    async def receive_json(self):  # type: ignore[no-untyped-def]
+        self.receive_started.set()
+        value = await self.incoming.get()
+        if value is self:
+            raise self.disconnect_error()
+        return value
+
+    async def close(self, code: int) -> None:
+        self.close_code = code
+
+    def disconnect(self) -> None:
+        self.incoming.put_nowait(self)
 
 
 class FakeUploadFile:
@@ -922,6 +1096,31 @@ def runtime_with_task_repository() -> tuple[AssistantRuntime, sqlite3.Connection
         ),
         connection,
     )
+
+
+def runtime_with_schedule_repositories() -> tuple[
+    AssistantRuntime,
+    sqlite3.Connection,
+    ScheduledItemRepository,
+]:
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_database(connection)
+
+    UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+    scheduled_items = ScheduledItemRepository(connection)
+    pending_deliveries = PendingDeliveryRepository(
+        connection,
+        lock=scheduled_items.lock,
+    )
+    runtime = AssistantRuntime(
+        scheduled_item_repository=scheduled_items,
+        pending_delivery_repository=pending_deliveries,
+        schedule_user_id="user-1",
+        schedule_timezone="Europe/Stockholm",
+    )
+    return runtime, connection, scheduled_items
 
 
 def runtime_with_elevenlabs_repository() -> tuple[AssistantRuntime, sqlite3.Connection]:

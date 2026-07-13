@@ -2,6 +2,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 from server.connectors.builtin import default_connectors
@@ -15,6 +16,7 @@ from server.storage import (
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
+    ScheduledItemRepository,
     TaskCapsuleRecord,
     TaskRepository,
     UserRecord,
@@ -96,6 +98,7 @@ class StorageTests(unittest.TestCase):
                 "github",
                 "local_tts",
                 "notes",
+                "rss",
                 "weather",
                 "web_search",
             ],
@@ -112,6 +115,10 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(
             [action.name for action in repository.actions_for("notes")],
             ["append", "create", "list", "search", "update"],
+        )
+        self.assertEqual(
+            [action.name for action in repository.actions_for("rss")],
+            ["read_feed"],
         )
         self.assertEqual(
             [action.name for action in repository.actions_for("web_search")],
@@ -274,6 +281,103 @@ class StorageTests(unittest.TestCase):
 
         self.assertEqual(repository.get_current("user-1"), second)
         self.assertEqual(repository.get(first.id).status, "stopped")
+
+    def test_scheduled_item_repository_round_trips_due_and_advance(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = ScheduledItemRepository(self.connection)
+        scheduled_for = datetime(2026, 7, 13, 16, 0, tzinfo=UTC)
+
+        item = repository.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to call mom at 6pm.",
+            schedule={"kind": "at", "at": "2026-07-13T18:00:00+02:00"},
+            timezone="Europe/Stockholm",
+            next_fire_at=scheduled_for,
+            action={"type": "speak", "text": "Call mom."},
+        )
+
+        self.assertEqual(repository.list_for_user("user-1"), [item])
+        self.assertEqual(repository.due(datetime(2026, 7, 13, 15, 59, tzinfo=UTC)), [])
+        self.assertEqual(repository.due(scheduled_for), [item])
+
+        advanced = repository.mark_fired(
+            item_id=item.id,
+            fired_at=scheduled_for,
+            next_fire_at=datetime(2026, 7, 14, 16, 0, tzinfo=UTC),
+            last_result="Queued delivery.",
+        )
+
+        self.assertEqual(advanced.status, "active")
+        self.assertEqual(advanced.last_result, "Queued delivery.")
+        self.assertEqual(repository.due(scheduled_for), [])
+
+    def test_scheduled_item_repository_pause_cancel_and_one_shot_completion(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = ScheduledItemRepository(self.connection)
+        scheduled_for = datetime(2026, 7, 13, 16, 0, tzinfo=UTC)
+        item = repository.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Call mom.",
+            schedule={"kind": "at", "at": "2026-07-13T18:00:00+02:00"},
+            timezone="Europe/Stockholm",
+            next_fire_at=scheduled_for,
+            action={"type": "speak", "text": "Call mom."},
+        )
+
+        self.assertEqual(repository.pause(user_id="user-1", item_id=item.id).status, "paused")
+        self.assertEqual(repository.cancel(user_id="user-1", item_id=item.id).status, "cancelled")
+
+        second = repository.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Stretch.",
+            schedule={"kind": "at", "at": "2026-07-13T18:00:00+02:00"},
+            timezone="Europe/Stockholm",
+            next_fire_at=scheduled_for,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        completed = repository.mark_fired(
+            item_id=second.id,
+            fired_at=scheduled_for,
+            next_fire_at=None,
+            last_result="Queued delivery.",
+        )
+        self.assertEqual(completed.status, "done")
+
+    def test_scheduled_item_survives_database_reopen(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "assistant.sqlite3"
+            connection = connect(path)
+            initialize_database(connection)
+            UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+            item = ScheduledItemRepository(connection).create(
+                user_id="user-1",
+                kind="routine",
+                spec_text="Every weekday at 8:30, give me a brief.",
+                schedule={"kind": "weekdays", "time": "08:30"},
+                timezone="Europe/Stockholm",
+                next_fire_at=datetime(2026, 7, 14, 6, 30, tzinfo=UTC),
+                action={"type": "speak", "text": "Your brief is due."},
+            )
+            connection.close()
+
+            reopened = connect(path)
+            self.addCleanup(reopened.close)
+            initialize_database(reopened)
+
+            self.assertEqual(ScheduledItemRepository(reopened).get(item.id), item)
+
+    def test_schedule_tables_are_initialized(self) -> None:
+        tables = {
+            row["name"]
+            for row in self.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+
+        self.assertIn("scheduled_items", tables)
 
     def test_autopilot_activity_repository_round_trips_records(self) -> None:
         UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+import json
 import sqlite3
 from dataclasses import dataclass, field
+from threading import RLock
 from uuid import uuid4
 
 from server.connectors.services import ServiceAction, ServiceConnector, ServiceRegistry
@@ -86,6 +89,39 @@ class TaskRunEntryRecord:
     id: str
     task_id: str
     summary: str
+
+
+@dataclass(frozen=True)
+class ScheduledItemRecord:
+    id: str
+    user_id: str
+    kind: str
+    spec_text: str
+    schedule: dict[str, object]
+    timezone: str
+    next_fire_at: str | None
+    action: dict[str, object]
+    status: str = "active"
+    last_fired_at: str | None = None
+    last_result: str = ""
+    created_at: str = ""
+
+
+@dataclass(frozen=True)
+class PendingDeliveryRecord:
+    id: str
+    scheduled_item_id: str
+    user_id: str
+    scheduled_for: str
+    payload: dict[str, object]
+    status: str = "pending"
+    delivery_status: str = "pending"
+    attempts: int = 0
+    run_after: str = ""
+    last_error: str = ""
+    claimed_at: str | None = None
+    delivered_at: str | None = None
+    created_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -873,6 +909,533 @@ class TaskRepository:
         return [task_run_entry_from_row(row) for row in rows]
 
 
+class ScheduledItemRepository:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        lock: RLock | None = None,
+    ) -> None:
+        self.connection = connection
+        self.lock = lock or RLock()
+
+    def create(
+        self,
+        *,
+        user_id: str,
+        kind: str,
+        spec_text: str,
+        schedule: dict[str, object],
+        timezone: str,
+        next_fire_at: datetime | str,
+        action: dict[str, object],
+    ) -> ScheduledItemRecord:
+        item = ScheduledItemRecord(
+            id=str(uuid4()),
+            user_id=user_id,
+            kind=kind.strip(),
+            spec_text=spec_text.strip(),
+            schedule=dict(schedule),
+            timezone=timezone.strip(),
+            next_fire_at=utc_timestamp_text(next_fire_at),
+            action=dict(action),
+        )
+        if not item.kind or not item.spec_text or not item.timezone:
+            raise ValueError("Scheduled items need kind, spec text, and timezone.")
+        with self.lock:
+            with self.connection:
+                self.connection.execute(
+                    """
+                    INSERT INTO scheduled_items
+                        (
+                            id, user_id, kind, spec_text, schedule, timezone,
+                            next_fire_at, action, status
+                        )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        item.id,
+                        item.user_id,
+                        item.kind,
+                        item.spec_text,
+                        json.dumps(item.schedule, sort_keys=True),
+                        item.timezone,
+                        item.next_fire_at,
+                        json.dumps(item.action, sort_keys=True),
+                        item.status,
+                    ),
+                )
+        return self.get(item.id) or item
+
+    def get(self, item_id: str) -> ScheduledItemRecord | None:
+        with self.lock:
+            row = self.connection.execute(
+                """
+                SELECT
+                    id, user_id, kind, spec_text, schedule, timezone,
+                    next_fire_at, action, status, last_fired_at, last_result,
+                    created_at
+                FROM scheduled_items
+                WHERE id = ?
+                """,
+                (item_id,),
+            ).fetchone()
+        return scheduled_item_from_row(row) if row is not None else None
+
+    def list_for_user(
+        self,
+        user_id: str,
+        *,
+        statuses: tuple[str, ...] = ("active", "paused"),
+    ) -> list[ScheduledItemRecord]:
+        if not statuses:
+            return []
+        placeholders = ", ".join("?" for _ in statuses)
+        with self.lock:
+            rows = self.connection.execute(
+                f"""
+                SELECT
+                    id, user_id, kind, spec_text, schedule, timezone,
+                    next_fire_at, action, status, last_fired_at, last_result,
+                    created_at
+                FROM scheduled_items
+                WHERE user_id = ? AND status IN ({placeholders})
+                ORDER BY next_fire_at, created_at
+                """,
+                (user_id, *statuses),
+            ).fetchall()
+        return [scheduled_item_from_row(row) for row in rows]
+
+    def due(self, now: datetime | str) -> list[ScheduledItemRecord]:
+        with self.lock:
+            rows = self.connection.execute(
+                """
+                SELECT
+                    id, user_id, kind, spec_text, schedule, timezone,
+                    next_fire_at, action, status, last_fired_at, last_result,
+                    created_at
+                FROM scheduled_items
+                WHERE status = 'active'
+                  AND next_fire_at IS NOT NULL
+                  AND next_fire_at <= ?
+                ORDER BY next_fire_at, created_at
+                """,
+                (utc_timestamp_text(now),),
+            ).fetchall()
+        return [scheduled_item_from_row(row) for row in rows]
+
+    def pause(self, *, user_id: str, item_id: str) -> ScheduledItemRecord | None:
+        return self._set_status(user_id=user_id, item_id=item_id, status="paused")
+
+    def cancel(self, *, user_id: str, item_id: str) -> ScheduledItemRecord | None:
+        return self._set_status(user_id=user_id, item_id=item_id, status="cancelled")
+
+    def mark_fired(
+        self,
+        *,
+        item_id: str,
+        fired_at: datetime | str,
+        next_fire_at: datetime | str | None,
+        last_result: str,
+    ) -> ScheduledItemRecord | None:
+        next_fire_text = (
+            utc_timestamp_text(next_fire_at) if next_fire_at is not None else None
+        )
+        with self.lock:
+            with self.connection:
+                self.connection.execute(
+                    """
+                    UPDATE scheduled_items
+                    SET last_fired_at = ?,
+                        next_fire_at = ?,
+                        last_result = ?,
+                        status = CASE WHEN ? IS NULL THEN 'done' ELSE 'active' END,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND status = 'active'
+                    """,
+                    (
+                        utc_timestamp_text(fired_at),
+                        next_fire_text,
+                        last_result.strip(),
+                        next_fire_text,
+                        item_id,
+                    ),
+                )
+        return self.get(item_id)
+
+    def claim_fire(
+        self,
+        *,
+        item: ScheduledItemRecord,
+        expected_next_fire_at: datetime | str,
+        scheduled_for: datetime | str,
+        claimed_at: datetime | str,
+        next_fire_at: datetime | str | None,
+        payload: dict[str, object],
+        last_result: str,
+    ) -> PendingDeliveryRecord | None:
+        expected_text = utc_timestamp_text(expected_next_fire_at)
+        scheduled_for_text = utc_timestamp_text(scheduled_for)
+        claimed_at_text = utc_timestamp_text(claimed_at)
+        next_fire_text = (
+            utc_timestamp_text(next_fire_at) if next_fire_at is not None else None
+        )
+        delivery_id = str(uuid4())
+        with self.lock:
+            with self.connection:
+                cursor = self.connection.execute(
+                    """
+                    UPDATE scheduled_items
+                    SET last_fired_at = ?,
+                        next_fire_at = ?,
+                        last_result = ?,
+                        status = CASE WHEN ? IS NULL THEN 'done' ELSE 'active' END,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                      AND user_id = ?
+                      AND status = 'active'
+                      AND next_fire_at = ?
+                      AND next_fire_at <= ?
+                    """,
+                    (
+                        claimed_at_text,
+                        next_fire_text,
+                        last_result.strip(),
+                        next_fire_text,
+                        item.id,
+                        item.user_id,
+                        expected_text,
+                        claimed_at_text,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    return None
+                self.connection.execute(
+                    """
+                    INSERT INTO pending_deliveries
+                        (
+                            id, scheduled_item_id, user_id, scheduled_for,
+                            payload, status, delivery_status, attempts, run_after
+                        )
+                    VALUES (?, ?, ?, ?, ?, 'pending', 'pending', 0, ?)
+                    """,
+                    (
+                        delivery_id,
+                        item.id,
+                        item.user_id,
+                        scheduled_for_text,
+                        json.dumps(payload, sort_keys=True),
+                        claimed_at_text,
+                    ),
+                )
+            row = self.connection.execute(
+                """
+                SELECT * FROM pending_deliveries WHERE id = ?
+                """,
+                (delivery_id,),
+            ).fetchone()
+        return pending_delivery_from_row(row)
+
+    def update_last_result(self, item_id: str, result: str) -> None:
+        with self.lock:
+            with self.connection:
+                self.connection.execute(
+                    """
+                    UPDATE scheduled_items
+                    SET last_result = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (result.strip(), item_id),
+                )
+
+    def _set_status(
+        self,
+        *,
+        user_id: str,
+        item_id: str,
+        status: str,
+    ) -> ScheduledItemRecord | None:
+        with self.lock:
+            with self.connection:
+                cursor = self.connection.execute(
+                    """
+                    UPDATE scheduled_items
+                    SET status = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND user_id = ? AND status IN ('active', 'paused')
+                    """,
+                    (status, item_id, user_id),
+                )
+        if cursor.rowcount != 1:
+            return None
+        return self.get(item_id)
+
+
+class PendingDeliveryRepository:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        lock: RLock | None = None,
+    ) -> None:
+        self.connection = connection
+        self.lock = lock or RLock()
+
+    def get(self, delivery_id: str) -> PendingDeliveryRecord | None:
+        with self.lock:
+            row = self.connection.execute(
+                "SELECT * FROM pending_deliveries WHERE id = ?",
+                (delivery_id,),
+            ).fetchone()
+        return pending_delivery_from_row(row) if row is not None else None
+
+    def list_for_item(self, item_id: str) -> list[PendingDeliveryRecord]:
+        with self.lock:
+            rows = self.connection.execute(
+                """
+                SELECT * FROM pending_deliveries
+                WHERE scheduled_item_id = ?
+                ORDER BY scheduled_for, created_at
+                """,
+                (item_id,),
+            ).fetchall()
+        return [pending_delivery_from_row(row) for row in rows]
+
+    def claim_jobs(
+        self,
+        now: datetime | str,
+        *,
+        lease_until: datetime | str,
+        limit: int = 100,
+    ) -> list[PendingDeliveryRecord]:
+        now_text = utc_timestamp_text(now)
+        lease_until_text = utc_timestamp_text(lease_until)
+        claimed: list[PendingDeliveryRecord] = []
+        with self.lock:
+            rows = self.connection.execute(
+                """
+                SELECT id FROM pending_deliveries
+                WHERE status IN ('pending', 'processing') AND run_after <= ?
+                ORDER BY run_after, created_at
+                LIMIT ?
+                """,
+                (now_text, limit),
+            ).fetchall()
+            with self.connection:
+                for row in rows:
+                    cursor = self.connection.execute(
+                        """
+                        UPDATE pending_deliveries
+                        SET status = 'processing',
+                            attempts = attempts + 1,
+                            run_after = ?,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                          AND status IN ('pending', 'processing')
+                          AND run_after <= ?
+                        """,
+                        (lease_until_text, row["id"], now_text),
+                    )
+                    if cursor.rowcount != 1:
+                        continue
+                    claimed_row = self.connection.execute(
+                        "SELECT * FROM pending_deliveries WHERE id = ?",
+                        (row["id"],),
+                    ).fetchone()
+                    claimed.append(pending_delivery_from_row(claimed_row))
+        return claimed
+
+    def mark_ready(
+        self,
+        delivery_id: str,
+        *,
+        payload: dict[str, object],
+    ) -> PendingDeliveryRecord | None:
+        return self._finish_job(
+            delivery_id,
+            status="waiting",
+            payload=payload,
+            last_error="",
+        )
+
+    def mark_retry(
+        self,
+        delivery_id: str,
+        *,
+        run_after: datetime | str,
+        error: str,
+    ) -> PendingDeliveryRecord | None:
+        with self.lock:
+            with self.connection:
+                self.connection.execute(
+                    """
+                    UPDATE pending_deliveries
+                    SET status = 'pending',
+                        run_after = ?,
+                        last_error = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND status = 'processing'
+                    """,
+                    (utc_timestamp_text(run_after), error.strip(), delivery_id),
+                )
+        return self.get(delivery_id)
+
+    def mark_failed(
+        self,
+        delivery_id: str,
+        *,
+        payload: dict[str, object],
+        error: str,
+    ) -> PendingDeliveryRecord | None:
+        return self._finish_job(
+            delivery_id,
+            status="failed",
+            payload=payload,
+            last_error=error,
+        )
+
+    def claim_ready_for_user(
+        self,
+        user_id: str,
+        *,
+        claimed_at: datetime | str,
+        reclaim_before: datetime | str,
+        limit: int = 20,
+    ) -> list[PendingDeliveryRecord]:
+        claimed_at_text = utc_timestamp_text(claimed_at)
+        reclaim_before_text = utc_timestamp_text(reclaim_before)
+        claimed: list[PendingDeliveryRecord] = []
+        with self.lock:
+            rows = self.connection.execute(
+                """
+                SELECT id FROM pending_deliveries
+                WHERE user_id = ?
+                  AND status IN ('waiting', 'failed')
+                  AND (
+                      delivery_status = 'pending'
+                      OR (
+                          delivery_status = 'claimed'
+                          AND claimed_at <= ?
+                      )
+                  )
+                ORDER BY scheduled_for, created_at
+                LIMIT ?
+                """,
+                (user_id, reclaim_before_text, limit),
+            ).fetchall()
+            with self.connection:
+                for row in rows:
+                    cursor = self.connection.execute(
+                        """
+                        UPDATE pending_deliveries
+                        SET delivery_status = 'claimed',
+                            claimed_at = ?,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                          AND (
+                              delivery_status = 'pending'
+                              OR (
+                                  delivery_status = 'claimed'
+                                  AND claimed_at <= ?
+                              )
+                          )
+                        """,
+                        (claimed_at_text, row["id"], reclaim_before_text),
+                    )
+                    if cursor.rowcount != 1:
+                        continue
+                    claimed_row = self.connection.execute(
+                        "SELECT * FROM pending_deliveries WHERE id = ?",
+                        (row["id"],),
+                    ).fetchone()
+                    claimed.append(pending_delivery_from_row(claimed_row))
+        return claimed
+
+    def mark_delivered(
+        self,
+        delivery_ids: list[str],
+        *,
+        delivered_at: datetime | str,
+    ) -> None:
+        if not delivery_ids:
+            return
+        delivered_at_text = utc_timestamp_text(delivered_at)
+        with self.lock:
+            with self.connection:
+                self.connection.executemany(
+                    """
+                    UPDATE pending_deliveries
+                    SET delivery_status = 'delivered',
+                        delivered_at = ?,
+                        status = CASE WHEN status = 'waiting' THEN 'done' ELSE status END,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND delivery_status = 'claimed'
+                    """,
+                    [(delivered_at_text, delivery_id) for delivery_id in delivery_ids],
+                )
+
+    def release_claim(self, delivery_id: str, *, error: str) -> None:
+        with self.lock:
+            with self.connection:
+                self.connection.execute(
+                    """
+                    UPDATE pending_deliveries
+                    SET delivery_status = 'pending',
+                        claimed_at = NULL,
+                        last_error = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND delivery_status = 'claimed'
+                    """,
+                    (error.strip(), delivery_id),
+                )
+
+    def ready_user_ids(self, *, reclaim_before: datetime | str) -> set[str]:
+        reclaim_before_text = utc_timestamp_text(reclaim_before)
+        with self.lock:
+            rows = self.connection.execute(
+                """
+                SELECT DISTINCT user_id FROM pending_deliveries
+                WHERE status IN ('waiting', 'failed')
+                  AND (
+                      delivery_status = 'pending'
+                      OR (
+                          delivery_status = 'claimed'
+                          AND claimed_at <= ?
+                      )
+                  )
+                """,
+                (reclaim_before_text,),
+            ).fetchall()
+        return {str(row["user_id"]) for row in rows}
+
+    def _finish_job(
+        self,
+        delivery_id: str,
+        *,
+        status: str,
+        payload: dict[str, object],
+        last_error: str,
+    ) -> PendingDeliveryRecord | None:
+        with self.lock:
+            with self.connection:
+                self.connection.execute(
+                    """
+                    UPDATE pending_deliveries
+                    SET status = ?,
+                        payload = ?,
+                        last_error = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND status = 'processing'
+                    """,
+                    (
+                        status,
+                        json.dumps(payload, sort_keys=True),
+                        last_error.strip(),
+                        delivery_id,
+                    ),
+                )
+        return self.get(delivery_id)
+
+
 class WorkerRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -1106,6 +1669,51 @@ def task_run_entry_from_row(row: sqlite3.Row) -> TaskRunEntryRecord:
         task_id=row["task_id"],
         summary=row["summary"],
     )
+
+
+def scheduled_item_from_row(row: sqlite3.Row) -> ScheduledItemRecord:
+    return ScheduledItemRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        kind=row["kind"],
+        spec_text=row["spec_text"],
+        schedule=json.loads(row["schedule"]),
+        timezone=row["timezone"],
+        next_fire_at=row["next_fire_at"],
+        action=json.loads(row["action"]),
+        status=row["status"],
+        last_fired_at=row["last_fired_at"],
+        last_result=row["last_result"],
+        created_at=row["created_at"],
+    )
+
+
+def pending_delivery_from_row(row: sqlite3.Row) -> PendingDeliveryRecord:
+    return PendingDeliveryRecord(
+        id=row["id"],
+        scheduled_item_id=row["scheduled_item_id"],
+        user_id=row["user_id"],
+        scheduled_for=row["scheduled_for"],
+        payload=json.loads(row["payload"]),
+        status=row["status"],
+        delivery_status=row["delivery_status"],
+        attempts=row["attempts"],
+        run_after=row["run_after"],
+        last_error=row["last_error"],
+        claimed_at=row["claimed_at"],
+        delivered_at=row["delivered_at"],
+        created_at=row["created_at"],
+    )
+
+
+def utc_timestamp_text(value: datetime | str) -> str:
+    if isinstance(value, str):
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    else:
+        parsed = value
+    if parsed.tzinfo is None:
+        raise ValueError("Scheduled timestamps must include a timezone.")
+    return parsed.astimezone(UTC).isoformat()
 
 
 def autopilot_activity_from_row(row: sqlite3.Row) -> AutopilotActivityRecord:

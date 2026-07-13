@@ -44,6 +44,8 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | ASSISTANT_TERMINAL_IDLE_NUDGE_SECONDS | 45 (min 10) | server/assistant_api/terminal.py:312 | Terminal idle nudges | dev | **no** |
 | BLOB_ENCRYPTION_KEY | "" (loud failure if needed) | server/auth/encryption.py:38 | Fernet master key for connector credentials (PBKDF2 + per-credential salt) | production | yes |
 | BLOB_DEV | "" | runtime.py (~:4031) | In-reply brain-failure surfacing | dev | **no** |
+| BLOB_SCHEDULER_TICK_SECONDS | 30 (non-positive/unparseable → 30) | server/assistant_api/scheduler.py | API scheduler poll interval in seconds | production | yes |
+| BLOB_SCHEDULER_CATCHUP_MAX | 6h (accepts numeric seconds or s/m/h suffix) | server/assistant_api/scheduler.py | Maximum lateness that still fires; older occurrences become missed notices | production | yes |
 
 ## Server — autopilot
 

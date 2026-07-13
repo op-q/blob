@@ -147,3 +147,30 @@ user approves the connector and scopes.
 Blob-owned calendar state and external calendar state should remain distinct.
 Blob should be clear about whether something is on Blob's own schedule or on the
 user's connected calendar.
+
+## Current V1 Scheduling Slice
+
+Blob can now hold user-owned one-shot reminders and narrow recurring routines
+in its own durable schedule. The supported recurrence vocabulary is deliberately
+small: one-shot `at`, `daily`, `weekdays`, and `weekly`. The user sets every
+clock by talking; Blob never chooses a default time. It repeats the resolved
+absolute time, timezone, and UTC offset and persists only after an explicit
+confirmation.
+
+The API process owns the scheduler tick. Fires are claimed once into durable,
+retryable `pending_deliveries`. A connected live WebSocket receives a normal
+Blob response event; otherwise the next message, nudge, or deliveries poll
+drains the response and names any material lateness. A fire beyond the catch-up
+window becomes an honest missed notice instead of pretending it ran on time.
+
+This slice has explicit limits:
+
+- OS push notifications are not implemented. If the app is closed, Blob cannot
+  wake the phone; the durable delivery appears when the client reconnects or
+  polls.
+- Scheduled connector actions are not enabled yet. Reminder speech is the only
+  executable action in this slice, so a scheduled read or write action refuses
+  and reports that nothing ran. Future scheduled writes must ask for approval
+  at every fire.
+- Project association for schedules is still deferred; the current records are
+  user-owned.

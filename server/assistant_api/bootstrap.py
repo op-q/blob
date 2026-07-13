@@ -16,8 +16,10 @@ from server.storage import (
     AutopilotPermissionRepository,
     ConnectorRepository,
     MemoryRepository,
+    PendingDeliveryRepository,
     ProjectNoteRepository,
     ProjectRepository,
+    ScheduledItemRepository,
     TaskRepository,
     UserRecord,
     UserRepository,
@@ -76,6 +78,9 @@ def build_runtime_from_environment(user_id: str | None = None) -> AssistantRunti
         "autopilot_permission_repository": repos[11],
         "autopilot_permission_user_id": repos[12],
         "user_repository": repos[13] if len(repos) > 13 else None,
+        "scheduled_item_repository": repos[14] if len(repos) > 14 else None,
+        "schedule_user_id": repos[15] if len(repos) > 15 else None,
+        "pending_delivery_repository": repos[16] if len(repos) > 16 else None,
     }
     # The user's stored codex_cloud key must never become Blob's reasoning
     # brain: Codex is a delegated coding tool behind the connector boundary.
@@ -131,11 +136,14 @@ def build_local_repositories_from_environment(
     AutopilotPermissionRepository | None,
     str | None,
     UserRepository | None,
+    ScheduledItemRepository | None,
+    str | None,
+    PendingDeliveryRepository | None,
 ]:
     if os.environ.get("ASSISTANT_DISABLE_MEMORY", "").lower() in {"1", "true", "yes"}:
         return (
             None, None, None, None, None, None, None,
-            None, None, None, None, None, None, None,
+            None, None, None, None, None, None, None, None, None, None,
         )
 
     connection = connect()
@@ -154,6 +162,11 @@ def build_local_repositories_from_environment(
         )
     )
     connector_repository = ConnectorRepository(connection)
+    scheduled_item_repository = ScheduledItemRepository(connection)
+    pending_delivery_repository = PendingDeliveryRepository(
+        connection,
+        lock=scheduled_item_repository.lock,
+    )
     registry = ServiceRegistry()
     for connector in default_connectors():
         registry.register(connector)
@@ -173,6 +186,9 @@ def build_local_repositories_from_environment(
         AutopilotPermissionRepository(connection),
         resolved_user_id,
         user_repository,
+        scheduled_item_repository,
+        resolved_user_id,
+        pending_delivery_repository,
     )
 
 

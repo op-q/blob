@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import os
 import sys
 import time
@@ -31,6 +33,7 @@ from .security import (
     websocket_origin_allowed,
 )
 from .session import AssistantResponse, FaceState, TerminalMessage
+from .scheduler import DeliveryEnvelope, run_scheduler_loop
 
 SPEECH_AUDIO_TTL_SECONDS = 10 * 60
 ACCESS_GATE_RESPONSE_SOURCE = "server-access-gate"
@@ -88,7 +91,27 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             runtime_for_user=cached_runtime_provider(build_runtime_from_environment)
         )
 
-    fastapi_app = FastAPI(title="Blob Assistant API")
+    @asynccontextmanager
+    async def lifespan(_fastapi_app: Any):
+        stop_event = asyncio.Event()
+        scheduler_task = None
+        if application.scheduler is not None:
+            scheduler_task = asyncio.create_task(
+                run_scheduler_loop(
+                    application.scheduler,
+                    stop_event,
+                    on_ready=application.delivery_notifier.publish,
+                ),
+                name="blob-scheduler",
+            )
+        try:
+            yield
+        finally:
+            if scheduler_task is not None:
+                stop_event.set()
+                await scheduler_task
+
+    fastapi_app = FastAPI(title="Blob Assistant API", lifespan=lifespan)
     fastapi_app.state.blob_application = application
     security_settings = ApiSecuritySettings.from_environment()
     install_api_security(fastapi_app, security_settings)
@@ -265,6 +288,30 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             "response": assistant_response_to_dict(response),
         }
 
+    @fastapi_app.get("/v1/deliveries")
+    def get_pending_deliveries(request: Request) -> dict[str, object]:
+        caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return {
+                "deliveries": [],
+                "response": assistant_response_to_dict(access_response),
+            }
+        runtime = _runtime_for_caller(application, caller)
+        envelopes = drain_pending_deliveries(
+            application,
+            caller,
+            runtime,
+            chat_logger,
+        )
+        return {
+            "deliveries": delivery_envelopes_to_dicts(
+                envelopes,
+                runtime,
+                speech_audio_cache,
+            )
+        }
+
     @fastapi_app.post("/v1/message")
     async def send_message(request: Request) -> dict[str, object]:
         caller = _caller_from_request_if_configured(request)
@@ -294,17 +341,33 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             chat_logger.log_response("http.work.ack", response)
             payload = assistant_response_to_dict(response)
             payload["work_run"] = work_run_to_dict(run)
-            return attach_speech_audio(
+            payload = attach_speech_audio(
                 payload,
                 runtime,
+                speech_audio_cache,
+            )
+            return attach_pending_deliveries(
+                payload,
+                application,
+                caller,
+                runtime,
+                chat_logger,
                 speech_audio_cache,
             )
 
         response = runtime.respond(message)
         chat_logger.log_response("http.message.response", response)
-        return attach_speech_audio(
+        payload = attach_speech_audio(
             assistant_response_to_dict(response),
             runtime,
+            speech_audio_cache,
+        )
+        return attach_pending_deliveries(
+            payload,
+            application,
+            caller,
+            runtime,
+            chat_logger,
             speech_audio_cache,
         )
 
@@ -334,6 +397,21 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             chat_logger.log_response("http.locked.nudge", access_response)
             return assistant_response_to_dict(access_response)
         runtime = _runtime_for_caller(application, caller)
+        envelopes = drain_pending_deliveries(
+            application,
+            caller,
+            runtime,
+            chat_logger,
+        )
+        if envelopes:
+            delivery_payloads = delivery_envelopes_to_dicts(
+                envelopes,
+                runtime,
+                speech_audio_cache,
+            )
+            primary = dict(delivery_payloads[0]["response"])
+            primary["deliveries"] = delivery_payloads
+            return primary
         response = runtime.respond_to_idle_nudge()
         chat_logger.log_response("http.nudge.response", response)
         return attach_speech_audio(
@@ -502,13 +580,29 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             result = assistant_response_to_dict(response)
             result["transcript"] = transcript
             result["work_run"] = work_run_to_dict(run)
-            return attach_speech_audio(result, runtime, speech_audio_cache)
+            result = attach_speech_audio(result, runtime, speech_audio_cache)
+            return attach_pending_deliveries(
+                result,
+                application,
+                caller,
+                runtime,
+                chat_logger,
+                speech_audio_cache,
+            )
 
         response = runtime.respond(message)
         chat_logger.log_response("http.audio.response", response)
         result = assistant_response_to_dict(response)
         result["transcript"] = transcript
-        return attach_speech_audio(result, runtime, speech_audio_cache)
+        result = attach_speech_audio(result, runtime, speech_audio_cache)
+        return attach_pending_deliveries(
+            result,
+            application,
+            caller,
+            runtime,
+            chat_logger,
+            speech_audio_cache,
+        )
 
     @fastapi_app.websocket("/v1/sessions/{session_id}/stream")
     async def live_session_stream(websocket: WebSocket, session_id: str) -> None:
@@ -570,36 +664,98 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         for event in session.status_events():
             await websocket.send_json(event.to_dict())
 
-        while True:
-            try:
-                raw_event = await websocket.receive_json()
-            except WebSocketDisconnect:
-                return
+        runtime = session.assistant_session.runtime or _runtime_for_caller(
+            application,
+            caller,
+        )
+        delivery_user_id = delivery_user_id_for(caller, runtime)
+        delivery_queue = (
+            application.delivery_notifier.subscribe(delivery_user_id)
+            if delivery_user_id is not None and application.deliveries is not None
+            else None
+        )
 
-            access_response = _access_gate_response(caller)
-            if access_response is not None:
-                await websocket.send_json(
-                    _access_gate_live_event(access_response, session_id).to_dict()
+        async def send_waiting_deliveries() -> None:
+            if delivery_user_id is None or application.deliveries is None:
+                return
+            envelopes = drain_pending_deliveries(
+                application,
+                caller,
+                runtime,
+                chat_logger,
+            )
+            for envelope in envelopes:
+                for event in session.proactive_response_events(envelope.response):
+                    await websocket.send_json(event.to_dict())
+
+        try:
+            await send_waiting_deliveries()
+            while True:
+                receive_task = asyncio.create_task(websocket.receive_json())
+                notification_task = (
+                    asyncio.create_task(delivery_queue.get())
+                    if delivery_queue is not None
+                    else None
                 )
-                await websocket.close(code=1008)
-                return
+                waiters = {receive_task}
+                if notification_task is not None:
+                    waiters.add(notification_task)
+                done, pending = await asyncio.wait(
+                    waiters,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for pending_task in pending:
+                    pending_task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
 
-            if not isinstance(raw_event, dict):
-                events = [
-                    LiveServerEvent(
-                        "error",
-                        {
-                            "code": "invalid_event",
-                            "message": "Live stream events must be JSON objects.",
-                            "session_id": session_id,
-                        },
+                if notification_task is not None and notification_task in done:
+                    access_response = _access_gate_response(caller)
+                    if access_response is not None:
+                        await websocket.send_json(
+                            _access_gate_live_event(access_response, session_id).to_dict()
+                        )
+                        await websocket.close(code=1008)
+                        return
+                    await send_waiting_deliveries()
+
+                if receive_task not in done:
+                    continue
+                try:
+                    raw_event = receive_task.result()
+                except WebSocketDisconnect:
+                    return
+
+                access_response = _access_gate_response(caller)
+                if access_response is not None:
+                    await websocket.send_json(
+                        _access_gate_live_event(access_response, session_id).to_dict()
                     )
-                ]
-            else:
-                events = session.handle_client_event(raw_event)
+                    await websocket.close(code=1008)
+                    return
 
-            for event in events:
-                await websocket.send_json(event.to_dict())
+                if not isinstance(raw_event, dict):
+                    events = [
+                        LiveServerEvent(
+                            "error",
+                            {
+                                "code": "invalid_event",
+                                "message": "Live stream events must be JSON objects.",
+                                "session_id": session_id,
+                            },
+                        )
+                    ]
+                else:
+                    events = session.handle_client_event(raw_event)
+
+                for event in events:
+                    await websocket.send_json(event.to_dict())
+        finally:
+            if delivery_queue is not None and delivery_user_id is not None:
+                application.delivery_notifier.unsubscribe(
+                    delivery_user_id,
+                    delivery_queue,
+                )
 
     return fastapi_app
 
@@ -622,6 +778,70 @@ def assistant_response_to_dict(response: Any) -> dict[str, object]:
         "response_source": getattr(response, "response_source", None),
     }
     add_visual_response_fields(payload, response)
+    return payload
+
+
+def delivery_user_id_for(caller: CallerContext, runtime: Any) -> str | None:
+    return caller.user_id or getattr(runtime, "schedule_user_id", None)
+
+
+def drain_pending_deliveries(
+    application: ApiApplication,
+    caller: CallerContext,
+    runtime: Any,
+    chat_logger: ChatSessionLogger,
+) -> list[DeliveryEnvelope]:
+    user_id = delivery_user_id_for(caller, runtime)
+    if user_id is None or application.deliveries is None:
+        return []
+    envelopes = application.deliveries.drain(user_id)
+    for envelope in envelopes:
+        chat_logger.log_response("http.schedule.delivery", envelope.response)
+    return envelopes
+
+
+def delivery_envelopes_to_dicts(
+    envelopes: list[DeliveryEnvelope],
+    runtime: Any,
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry],
+) -> list[dict[str, object]]:
+    payloads = []
+    for envelope in envelopes:
+        response_payload = attach_speech_audio(
+            assistant_response_to_dict(envelope.response),
+            runtime,
+            speech_audio_cache,
+        )
+        payloads.append(
+            {
+                "id": envelope.delivery.id,
+                "scheduled_for": envelope.delivery.scheduled_for,
+                "response": response_payload,
+            }
+        )
+    return payloads
+
+
+def attach_pending_deliveries(
+    payload: dict[str, object],
+    application: ApiApplication,
+    caller: CallerContext,
+    runtime: Any,
+    chat_logger: ChatSessionLogger,
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry],
+) -> dict[str, object]:
+    envelopes = drain_pending_deliveries(
+        application,
+        caller,
+        runtime,
+        chat_logger,
+    )
+    if envelopes:
+        payload["deliveries"] = delivery_envelopes_to_dicts(
+            envelopes,
+            runtime,
+            speech_audio_cache,
+        )
     return payload
 
 
