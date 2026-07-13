@@ -66,6 +66,10 @@ review. The proposal fields and evaluation rules live in
   — activated 2026-07-08; Phases A (Fable-patch reconcile + retire) and C
   (sprint-first ranking) done. Next: Phase B loop→executor wiring. Also
   holds the duplicate-`0011_` migration-numbering owner decision.
+- [`scheduler-and-routines-plan-2026-07-07.md`](./scheduler-and-routines-plan-2026-07-07.md)
+  — work order A of the morning-briefing sprint: Phases 1–4 are complete
+  locally as of 2026-07-13; Phases 5–6 remain deferred. Pinned defaults live
+  in the morning-briefing plan's Fable architecture decision section.
 - [`docs-organization-plan-2026-07-07.md`](./docs-organization-plan-2026-07-07.md)
   — checklist/docs split.
 - [`local-model-dev-lane-plan-2026-07-10.md`](./local-model-dev-lane-plan-2026-07-10.md)
@@ -98,9 +102,6 @@ decisions, and a kickoff prompt for a fresh agent.
   becomes usable in conversation. Closes checklist M9. The most direct path to
   "use anything, help with anything."
 
-- [`scheduler-and-routines-plan-2026-07-07.md`](./scheduler-and-routines-plan-2026-07-07.md)
-  — reminders/routines that actually fire: durable schedule storage, tick
-  engine, honest late delivery, approval-aware scheduled actions.
 - [`companion-concurrency-plan-2026-07-07.md`](./companion-concurrency-plan-2026-07-07.md)
   — talking while working: unlock read-only work parallelism, named
   threads, proactive follow-ups, the blind-log-review evidence run.

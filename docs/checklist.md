@@ -192,9 +192,19 @@ flows share a spine: one scheduler + one card vocabulary.
 2. Phase 2 — Flow 1 demoable (Jul 15–21):
    - [ ] Minimal user/project-set trigger, no hardcoded default time (shared
      scheduler seam; also powers Flow 2).
-   - [ ] News source connector + service doc + model curation builder.
-   - [ ] Weather + calendar blocks in the briefing; conversation-set briefing
-     spec with global vs project-scoped resolution.
+     - [x] User-owned scheduler spine: confirmed capture, durable records,
+       API tick, claim-once jobs, and honest pending delivery.
+     - [x] Read-only scheduled briefing action uses the same prepare/delivery
+       seam, with no default time.
+     - [ ] Associate schedules with a project target during briefing/task
+       integration.
+   - [x] Keyless, connect-gated RSS news connector + service doc + model
+     rank/dedup/summarize curation builder.
+   - [x] Weather + calendar blocks in the briefing; source set derived from
+     connected services globally or the live project's services + Overview.
+     Persistent conversation-set specs remain deferred.
+   - [x] Deterministic on-demand briefing turn proven through the terminal
+     session harness; data stays in `blocks`, never `speech`.
 3. Phase 3 — Flow 2 front half (Jul 22–28):
    - [ ] Real multi-item task queue (add/list) rendered as cards.
    - [ ] Schedule tasks for later on the shared scheduler.
@@ -466,11 +476,11 @@ permission.
   format.
 - [ ] Add durable task/routine records with owner, objective, scope, status,
   schedule, approval policy, and recent run log.
-- [ ] Add a scheduler worker for narrow local routines.
+- [x] Add a scheduler worker for narrow local routines.
 - [ ] Add budget and rate limits per routine and connector.
 - [ ] Add user-visible "what are you doing / waiting on" activity summaries.
 - [ ] Add stop/pause controls for any autonomous routine.
-- [ ] Make background/scheduled jobs claim-once and retryable with persisted
+- [x] Make background/scheduled jobs claim-once and retryable with persisted
   `status`, `attempts`, `run_after`, and `last_error`.
 - [ ] Add audit retention rules for connector reads, writes, approvals, and
   routine runs.

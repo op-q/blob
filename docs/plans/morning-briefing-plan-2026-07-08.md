@@ -1,6 +1,8 @@
 # Morning Briefing / Scrollable Content Feed — Plan (2026-07-08)
 
-Status: ACTIVE — approved 2026-07-09. Phase 1 (Keystone) landed the same day.
+Status: ACTIVE — approved 2026-07-09. Phase 1 and Phase 2 work orders A+B are
+complete locally; mobile rehearsal and project-targeted schedule association
+remain.
 Owner: L-Lifbom. Author: Claude (Opus 4.8).
 
 ## Decisions locked (2026-07-08 owner Q&A)
@@ -267,15 +269,321 @@ The block vocabulary + contract channel + mobile rendering. Unblocks everything.
   skips); `npm run check` OK (449 tests, 25 expected skips outside venv,
   mobile/desktop/web typechecks all clean).
 
+### Fable architecture decision — Phase 2 orchestration (2026-07-13)
+
+Reviewer: Claude Fable. Implementer: Codex Sol. Codex verifies every claim
+below against the repo before building (per `AGENTS.md`); record material
+deviations here.
+
+**Codex verification (2026-07-13):** `0019` is free and the server has no
+scheduler substrate or user timezone beyond server-local time. Material anchor
+corrections: `test_storage.py` has no expected-table pin; the background-work
+manager has no startup loop (it launches daemon threads per run); and the
+current WebSocket is receive-driven, so work order A needs a notifier/wait seam
+for immediate delivery. Phase 5 is still deferred: Phases 1-4 fire `speak`
+actions only, which prevents scheduled connector writes from bypassing the
+pinned per-fire approval rule.
+
+Phase 2 splits into two work orders. **A (scheduler spine)** ships first —
+it is the seam both demo flows share; **B (briefing builder)** is
+independent (the on-demand path needs no scheduler) and follows.
+
+**Work order A — the scheduler spine.** Execute
+`docs/plans/scheduler-and-routines-plan-2026-07-07.md` Phases 1–4 at
+reduced scope (that plan's schema, tick, and delivery design is adopted
+as-is; its Phases 5–6 stay out of this sprint). Pinned decisions:
+
+- Migration number **0019** (`ls supabase/migrations/` verified 2026-07-13;
+  the duplicate-0011 issue no longer exists) + the SQLite mirror in
+  `database.py` and the `test_storage.py` expected-table update.
+- Recurrence vocabulary v1: `at` (one-shot) / `daily` / `weekdays` /
+  `weekly`, structured JSON in `schedule` — no cron strings. Unparseable
+  times get a truthful "give me a concrete time"; the model never invents a
+  schedule.
+- **No default time anywhere.** Unset schedule = on-demand only; Blob may
+  offer to schedule, never assume (locked decision 2).
+- Tick loop in `http.py` startup mirroring `BackgroundWorkManager`:
+  `BLOB_SCHEDULER_TICK_SECONDS` default 30, claim-once UPDATE, catch-up
+  window `BLOB_SCHEDULER_CATCHUP_MAX` default 6h, fire only the latest
+  missed occurrence, lateness always named. Fake-clock tests only.
+- Delivery v1: `pending_deliveries` claimed once; live WS gets an event,
+  otherwise the next message/nudge poll drains it. OS push is out of scope.
+- Scheduled **write** actions never auto-run: every fire asks (no standing
+  approvals in v1). Read actions run and report through `ConnectorExecutor`.
+- Timezone: store a per-item tz string (default server-local) and always
+  repeat the resolved absolute time back in the confirmation — the
+  confirm-before-persist step is the ambiguity guard. Codex: verify what
+  user time context actually exists before choosing the default.
+
+**Work order B — briefing builder + first sources.** On-demand
+"give me my briefing" → builder walks the user's **connected** sources via
+`ConnectorExecutor` → brain curates (rank/dedup/summarize) → `blocks`
+(FeedBlock/NewsCard/StatBlock/MeterBlock) with a one-line personality
+`speech`, data never in speech. Pinned decisions:
+
+- **Spec v1 = derived from connected sources** (global) or the project's
+  connected services + Overview (scoped, via `current_project`). The
+  persistent conversation-set spec record is deferred — this plan already
+  lists "source-spec-by-talking" under Phase 4 maybe-more. Memory items are
+  free-text kinds, wrong shape for a structured spec; do not force it there.
+- First sources: **weather + calendar** (cheapest existing connector paths)
+  prove the pipeline; then a **keyless RSS news connector** (+ service doc
+  per `docs/rules/SERVICE_DOCS.md`, seed.sql row, connect-gated like every
+  source) for the headline NewsCard path.
+- Empty briefing = truthful gentle offer ("nothing wired yet — want to set
+  a source up?"), never silence, never invented content.
+- Scheduled briefing = a `scheduled_items` row whose `action` is the
+  briefing build; it rides work order A unchanged.
+
+**Codex verification before work order B (2026-07-13):** the current response
+contract already serializes `FeedBlock`, `NewsCard`, `StatBlock`, and
+`MeterBlock`; calendar and weather already have read-only `ServiceConnector`
+paths, and runtime connector calls already pass through `ConnectorExecutor`.
+Calendar is account-connection gated. Weather is intentionally an internal,
+keyless service in the current policy gate rather than an account connection,
+so this work treats it as eligible only when existing derived context supplies
+an explicit location; project scope additionally requires weather in that
+project's connected-service list. There is no RSS connector, service doc, or
+seed row yet.
+
+Material input-shape correction: neither connected-service records nor the
+current project schema hold a weather location or RSS feed URLs, and adding
+such fields would require the forbidden migration or a new persistent settings
+surface. Migration-free v1 therefore derives those source inputs from the
+existing user profile text for a global briefing, or the project's existing
+Overview note for a scoped briefing. Missing inputs skip that source and lead
+to the truthful setup offer when nothing else is usable; no location, feed,
+time, or briefing spec is invented or defaulted. This is context extraction,
+not the deferred persistent conversation-set spec. The scheduler's durable
+JSON `action` column can represent a read-only `briefing` action without a
+schema change, but its current prepare seam accepts only `speak`; work order B
+must extend that seam while keeping every connector-write action refused.
+
+**Codex kickoff prompt (work order A):** see the scheduler plan's kickoff
+prompt; it now reflects this scope.
+
+**Codex kickoff prompt (review fixes + work order B), issued 2026-07-13:**
+
+```text
+Read AGENTS.md, docs/saves/current-handoff.md, then
+docs/plans/scheduler-and-routines-plan-2026-07-07.md (especially "Fable
+review — work order A") and the "Fable architecture decision" section of
+docs/plans/morning-briefing-plan-2026-07-08.md. Verify every claim against
+the current repo before building; record material deviations in the plans.
+
+PART 1 — land the two confirmed review fixes first, as their own commit-
+sized change:
+1. DST-gap tick stall: wrap the per-item body of Scheduler.tick in
+   try/except so one poisoned item writes a truthful last_result and is
+   skipped or paused without aborting the loop; make recurrence candidates
+   in next_occurrence and latest_occurrence_at_or_before treat a
+   nonexistent local time as "no occurrence that day" (advance to the next
+   day) instead of raising; keep the raise for one-shot capture only.
+   Regression test: daily 02:30 Europe/Stockholm across the 2027-03-28
+   spring-forward, fake clock, proving the tick keeps processing other due
+   items and the item resumes after the gap day.
+2. Cancel-detector overreach: is_schedule_cancel_request must require an
+   explicit schedule noun (reminder/routine/scheduled/schedule) or a
+   concrete time token; drop the bare "the "/" one" markers. Regression
+   tests: "delete the note about milk", "cancel the codex task", "stop the
+   current task", "remove the github connector" are NOT intercepted;
+   "cancel the 6pm reminder" and "cancel my daily reminder" still are.
+Do NOT act on review findings 3-5: the WS race is deferred, the RLS
+tightening is an owner decision (do not edit migrations), and at-most-once
+delivery is accepted.
+
+PART 2 — work order B, the on-demand briefing (morning-briefing plan
+Phase 2). Follow the pinned decisions exactly:
+- "give me my briefing" (and close variants) -> deterministic intent ->
+  builder walks the user's CONNECTED sources only, each read through
+  ConnectorExecutor; the brain curates (rank/dedup/summarize); output goes
+  in the blocks channel (FeedBlock/NewsCard/StatBlock/MeterBlock) with a
+  one-line personality speech. Data never in speech.
+- Prove the pipeline with weather + calendar blocks first, then add a
+  keyless RSS news connector: ServiceConnector + service doc per
+  docs/rules/SERVICE_DOCS.md + seed.sql catalog row, connect-gated like
+  every source, read-only actions only.
+- Scope: global briefing by default; project-scoped via current_project
+  (project's connected services + Overview note). Spec v1 is derived from
+  connected sources — do NOT build a persistent conversation-set spec or
+  any settings surface.
+- Empty briefing = truthful gentle offer to set up a source; never invented
+  content, never silence.
+- Scheduled briefing rides the work-order-A spine: a scheduled_items row
+  whose action is a new read-only "briefing" action kind supported through
+  the same prepare seam; scheduled connector WRITES stay refused (Phase 5
+  contract unchanged). No hardcoded default time anywhere; Blob may offer
+  to schedule, never assume.
+Constraints: no new Supabase migration should be needed — if you conclude
+one is, stop and surface it instead of writing it. Never start dev
+servers. Work stays local on dev or a topic branch; never push; owner
+commits. Validation: full venv suite + npm run check; scheduler tests use
+fake clocks, no sleeps; drive one end-to-end briefing turn in the terminal
+harness as proof. Run .venv/bin/python scripts/agent_preflight.py before
+finishing (declare only the already-granted work-order-A paths if they
+still show); update both plans' checkboxes, docs/checklist.md, the config
+catalog if env vars change, and append a save-file Recent Message Log row.
+```
+
+**Work-order progress:**
+
+- [x] A — scheduler spine, Phases 1–4: user-owned confirmed capture, migration
+  `0019` + SQLite mirror, API tick, claim-once retryable fires, and durable
+  delivery with lateness named. Completed locally 2026-07-13.
+- [x] B — on-demand briefing builder + weather/calendar + RSS news source.
+  Completed locally 2026-07-13 with deterministic intent, executor-gated reads,
+  brain curation, typed blocks, truthful empty behavior, and scheduled briefing
+  preparation.
+
+Implementation deviation: work order A follows the adopted `scheduled_items`
+schema and therefore stores user ownership only; it does not yet associate a
+schedule durably with a project. On-demand and scheduled briefing builds resolve
+the user's live `current_project`; a future durable project target on a schedule
+remains Flow 2 work. Generic scheduled connector action kinds remain refused
+until out-of-scope Phase 5 supplies per-fire approval handling. The new
+`briefing` kind is a read-only server action whose source reads still pass
+through `ConnectorExecutor`.
+
+### Fable review — work order B + review fixes (2026-07-13)
+
+Reviewer: Claude Fable. Independently re-ran the full suite (546 OK, 0
+skips, matching the implementation report) and re-verified both work-order-A
+fixes by repeating the original repros (closed; details in the scheduler
+plan). Verdict for work order B: **approve — no blocking findings.**
+
+Verified strengths:
+
+- The RSS connector's SSRF posture is real, not decorative: http/https
+  only, credentials banned in URLs, localhost/.local refused, resolved
+  addresses must be globally routable, every redirect hop is re-validated
+  (redirects handled manually, auto-follow disabled), 1 MB body cap,
+  timeout, and the executor still requires an explicit Connect even though
+  the connector is keyless (test-pinned).
+- Curation is index-based: the model can only select, reorder, and
+  summarize items the server supplied — it cannot inject items, URLs, or
+  sources — and every model output field is schema-validated with a
+  deterministic fallback when the brain misbehaves. The prompt marks the
+  feed data untrusted.
+- All source reads go through `ConnectorExecutor`; the scheduled `briefing`
+  action is read-only and built fresh at fire time through the same
+  prepare seam, which still refuses every other action kind — the Phase 5
+  per-fire-approval contract is intact.
+- Speech stays personality-only with data in `blocks`; the three empty/
+  partial states are truthful (nothing wired / connected-but-missing-detail
+  / sources returned nothing), and the no-sources path never calls the
+  brain.
+
+Non-blocking watch-items:
+
+1. **Scheduled briefing scope drifts with `current_project`** (recorded
+   deviation, accepted): the fire resolves the LIVE current project, so a
+   briefing scheduled while inside a project builds whatever project is
+   current at fire time. The capture confirmation makes no scope promise,
+   so nothing lies — but Flow 2's durable project target should land
+   before project-scoped scheduled briefings are demoed as a feature.
+2. **DNS rebinding gap in the SSRF guard (low):** the URL is validated by
+   resolving the host, then urllib re-resolves at fetch time — a malicious
+   DNS server could answer differently twice. Acceptable for v1 local use;
+   fix shape if hosted multi-user arrives: resolve once and connect to the
+   pinned IP with a Host header.
+3. **Cosmetic:** when weather is auto-eligible from a profile location but
+   not actually connected, the empty-briefing speech says "the wired
+   sources returned nothing usable" though the executor refused the read;
+   the executor remains the enforcement point, so this is wording only.
+
 ### Phase 2 — Flow 1 demoable (Jul 15–21)
 
 - [ ] Minimal user/project-set trigger, no hardcoded default time (shared
   scheduler seam — also powers Flow 2)
-- [ ] News source connector + service doc + model curation builder
-- [ ] Weather + calendar blocks wired into the briefing
-- [ ] Briefing spec (conversation-set, per user/project) + global vs
-  project-scoped resolution
+  - [x] User-owned scheduler seam, with no default time.
+  - [x] Read-only scheduled briefing action prepared through that seam.
+  - [ ] Project-target association and resolution.
+- [x] News source connector + service doc + model curation builder
+- [x] Weather + calendar blocks wired into the briefing
+- [x] Derived connected-source spec with global vs live-current-project
+  resolution; persistent conversation-set spec remains deliberately deferred.
+- [x] End-to-end terminal-session briefing turn with weather + calendar blocks
 - [ ] End-to-end: morning briefing renders weather + news + calendar on mobile
+
+### Fable architecture decision — Phase 3 orchestration (2026-07-13)
+
+Reviewer: Claude Fable. Implementer: Codex Sol. Codex verifies every pin
+against the repo before building and records material deviations here.
+
+Phase 3 is **work order C**. Pinned decisions:
+
+1. **Durable task queue = new `queued_tasks` table** (SQLite mirror + the
+   next free Supabase migration, expected **0020** — verify with
+   `ls supabase/migrations/`): `id`, `user_id`, optional `project_id`,
+   `title`, `detail`, `status` (`queued` | `scheduled` | `done` |
+   `cancelled`), `scheduled_item_id` (nullable link), timestamps. Do NOT
+   extend `task_capsules` — capsules hold one active working state, the
+   queue holds many pending intents. Conversational add/list/complete/
+   cancel only (Blob is the only writer); confirm-before-persist is NOT
+   required for queue adds (low stakes, easy undo), but destructive
+   cancel/complete must echo what changed.
+2. **Scheduling a task never auto-executes it.** A scheduled task is a
+   `scheduled_items` row with action `{"type": "task_due", "task_id": …}`
+   prepared through the existing seam into a truthful delivery prompt
+   ("your task X is due — want me to start it?"). No dispatch, no
+   connector call, no Codex run at fire time — the Phase 5 per-fire
+   approval contract and the token-delegation plan own auto-execution
+   later.
+3. **Schedules gain a durable project target.** Add nullable `project_id`
+   to `scheduled_items` in the SAME 0020 migration (0019 is committed but
+   not yet pushed to hosted, so amend forward, never rewrite 0019).
+   Capture stores the current project at creation; scheduled briefings
+   build THAT project's briefing (or global when null). This closes the
+   review watch-item about fire-time `current_project` drift and the
+   checklist's deferred project-association box.
+4. **Project status as cards**: "how's it going / what's next" inside a
+   project renders Layer 1 blocks — a `StatBlock` status summary, the
+   task-queue preview, and the active capsule state — while keeping the
+   existing text `content` so terminal and old clients lose nothing.
+5. **Codex-usage meter must be truthful.** If no real usage/quota source
+   exists on the `codex_cloud` connector (expected), render a `StatBlock`
+   of real, locally-known dispatch counts instead of a fake quota
+   `MeterBlock`, and record the deviation — never invent numbers.
+
+**Codex kickoff prompt (work order C), issued 2026-07-13:**
+
+```text
+Read AGENTS.md, docs/saves/current-handoff.md, then the "Fable architecture
+decision — Phase 3 orchestration (2026-07-13)" section of
+docs/plans/morning-briefing-plan-2026-07-08.md and the scheduler plan's
+Fable review sections. Verify every pin against the current repo before
+building; record material deviations in the plan.
+
+Implement morning-briefing Phase 3 (work order C), in this order:
+1. Durable queued_tasks storage per pin 1 (SQLite + Supabase migration
+   0020 with RLS following the repo's existing pattern) plus repository
+   round-trip/ordering/status tests.
+2. Conversational queue: add/list/complete/cancel routed
+   deterministically, results in content plus Layer 1 block cards; Blob is
+   the only writer, no CRUD surface, destructive actions echo what
+   changed. Guard against the cancel-detector overreach class fixed on
+   2026-07-13 — reuse its regression phrases in your tests.
+3. Scheduled tasks per pin 2: "schedule task N for tomorrow 9am" links the
+   queue row to a scheduled_items row via the existing confirmed-capture
+   flow; the fire delivers a truthful due prompt through the existing
+   prepare seam and NEVER executes work. Unsupported action kinds must
+   still refuse (keep that test green).
+4. Project target per pin 3: nullable project_id on scheduled_items in the
+   same 0020 migration; capture stores it; scheduled briefings build the
+   stored project's briefing. Add a regression test proving a briefing
+   scheduled inside project A still renders project A after the user
+   switches to project B.
+5. Project status cards per pin 4 and the truthful Codex meter per pin 5.
+Constraints: work stays local on dev; never push; owner commits. Migration
+0020 and any .env.example change are owner-gated — this work order is the
+named grant; declare them to preflight. Never start dev servers. No sleeps
+in tests; fake clocks for anything scheduled. Validation: full venv suite,
+npm run check, and drive one end-to-end terminal turn each for queue add,
+project status cards, and a scheduled-task fire. Run
+.venv/bin/python scripts/agent_preflight.py before finishing; update this
+plan's Phase 3 boxes, docs/checklist.md (Phase 3 mirror + Milestone 10
+queued-task box), and append a save-file Recent Message Log row.
+```
 
 ### Phase 3 — Flow 2 front half (Jul 22–28)
 
@@ -290,7 +598,7 @@ The block vocabulary + contract channel + mobile rendering. Unblocks everything.
 - [ ] Bank scheduled tasks → GitHub branch glue (reuses existing GitHub
   connector + autopilot loop)
 - [ ] End-to-end rehearsal of both flows on a real mobile build
-- [ ] "Maybe more": project-scoped investing briefing, source-spec-by-talking
+- [ ] "Maybe more": persistent source-spec-by-talking for named briefing types
 - [ ] Checklist + handoff + plan sync
 
 ### Cut-in-emergency order (if end-July slips)
