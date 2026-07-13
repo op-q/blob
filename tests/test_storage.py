@@ -16,6 +16,9 @@ from server.storage import (
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
+    ProjectRepository,
+    QueuedTaskRecord,
+    QueuedTaskRepository,
     ScheduledItemRepository,
     TaskCapsuleRecord,
     TaskRepository,
@@ -312,6 +315,85 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(advanced.last_result, "Queued delivery.")
         self.assertEqual(repository.due(scheduled_for), [])
 
+    def test_queued_task_repository_round_trips_orders_and_updates_status(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        project = ProjectRepository(self.connection).create(
+            user_id="user-1",
+            name="Blob",
+        )
+        repository = QueuedTaskRepository(self.connection)
+
+        first = repository.create(
+            user_id="user-1",
+            project_id=project.id,
+            title="Fix the wake flow",
+            detail="Keep the mic honest.",
+        )
+        second = repository.create(
+            user_id="user-1",
+            title="Write the release note",
+        )
+
+        self.assertEqual(repository.get(first.id), first)
+        self.assertEqual(repository.list_for_user("user-1"), [first, second])
+        self.assertEqual(
+            repository.list_for_project(user_id="user-1", project_id=project.id),
+            [first],
+        )
+
+        scheduled = repository.mark_scheduled(
+            user_id="user-1",
+            task_id=first.id,
+            scheduled_item_id=ScheduledItemRepository(self.connection).create(
+                user_id="user-1",
+                project_id=project.id,
+                kind="scheduled_task",
+                spec_text="Schedule task 1 for tomorrow at 9am.",
+                schedule={"kind": "at", "at": "2026-07-14T09:00:00+02:00"},
+                timezone="Europe/Stockholm",
+                next_fire_at=datetime(2026, 7, 14, 7, 0, tzinfo=UTC),
+                action={"type": "task_due", "task_id": first.id},
+            ).id,
+        )
+        released = repository.release_due_schedule(
+            user_id="user-1",
+            task_id=first.id,
+            scheduled_item_id=scheduled.scheduled_item_id,
+        )
+        rescheduled = repository.mark_scheduled(
+            user_id="user-1",
+            task_id=first.id,
+            scheduled_item_id=scheduled.scheduled_item_id,
+        )
+        completed = repository.complete(user_id="user-1", task_id=first.id)
+        cancelled = repository.cancel(user_id="user-1", task_id=second.id)
+
+        self.assertEqual(scheduled.status, "scheduled")
+        self.assertEqual(released.status, "queued")
+        self.assertIsNone(released.scheduled_item_id)
+        self.assertEqual(rescheduled.status, "scheduled")
+        self.assertEqual(completed.status, "done")
+        self.assertEqual(cancelled.status, "cancelled")
+        self.assertEqual(repository.list_for_user("user-1"), [])
+        self.assertEqual(
+            repository.list_for_user(
+                "user-1",
+                statuses=("queued", "scheduled", "done", "cancelled"),
+            ),
+            [completed, cancelled],
+        )
+
+    def test_queued_task_repository_is_user_scoped(self) -> None:
+        users = UserRepository(self.connection)
+        users.upsert(UserRecord(id="user-1", display_name="O"))
+        users.upsert(UserRecord(id="user-2", display_name="P"))
+        repository = QueuedTaskRepository(self.connection)
+        task = repository.create(user_id="user-1", title="Private task")
+
+        self.assertIsNone(repository.get_for_user("user-2", task.id))
+        self.assertIsNone(repository.cancel(user_id="user-2", task_id=task.id))
+        self.assertEqual(repository.get(task.id).status, "queued")
+
     def test_scheduled_item_repository_pause_cancel_and_one_shot_completion(self) -> None:
         UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
         repository = ScheduledItemRepository(self.connection)
@@ -378,6 +460,39 @@ class StorageTests(unittest.TestCase):
         }
 
         self.assertIn("scheduled_items", tables)
+        self.assertIn("queued_tasks", tables)
+
+    def test_existing_scheduled_items_table_gets_project_target_column(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            """
+            CREATE TABLE scheduled_items (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                spec_text TEXT NOT NULL,
+                schedule TEXT NOT NULL,
+                timezone TEXT NOT NULL,
+                next_fire_at TEXT,
+                action TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                last_fired_at TEXT,
+                last_result TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        self.addCleanup(connection.close)
+
+        initialize_database(connection)
+
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(scheduled_items)")
+        }
+        self.assertIn("project_id", columns)
 
     def test_autopilot_activity_repository_round_trips_records(self) -> None:
         UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))

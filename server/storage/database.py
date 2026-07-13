@@ -163,6 +163,7 @@ SCHEMA_STATEMENTS = (
     CREATE TABLE IF NOT EXISTS scheduled_items (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
+        project_id TEXT,
         kind TEXT NOT NULL,
         spec_text TEXT NOT NULL,
         schedule TEXT NOT NULL,
@@ -176,12 +177,46 @@ SCHEMA_STATEMENTS = (
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id)
             REFERENCES users (id)
-            ON DELETE CASCADE
+            ON DELETE CASCADE,
+        FOREIGN KEY (project_id)
+            REFERENCES projects (id)
+            ON DELETE SET NULL
     )
     """,
     """
     CREATE INDEX IF NOT EXISTS scheduled_items_due_idx
     ON scheduled_items (status, next_fire_at)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS queued_tasks (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        project_id TEXT,
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'queued'
+            CHECK (status IN ('queued', 'scheduled', 'done', 'cancelled')),
+        scheduled_item_id TEXT UNIQUE,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id)
+            REFERENCES users (id)
+            ON DELETE CASCADE,
+        FOREIGN KEY (project_id)
+            REFERENCES projects (id)
+            ON DELETE SET NULL,
+        FOREIGN KEY (scheduled_item_id)
+            REFERENCES scheduled_items (id)
+            ON DELETE SET NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS queued_tasks_user_status_created_idx
+    ON queued_tasks (user_id, status, created_at)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS queued_tasks_project_status_created_idx
+    ON queued_tasks (project_id, status, created_at)
     """,
     """
     CREATE TABLE IF NOT EXISTS pending_deliveries (
@@ -377,6 +412,12 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             connection,
             table_name="users",
             column_name="current_project_id",
+            definition="TEXT",
+        )
+        ensure_column(
+            connection,
+            table_name="scheduled_items",
+            column_name="project_id",
             definition="TEXT",
         )
         ensure_column(

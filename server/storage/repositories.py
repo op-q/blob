@@ -101,10 +101,24 @@ class ScheduledItemRecord:
     timezone: str
     next_fire_at: str | None
     action: dict[str, object]
+    project_id: str | None = None
     status: str = "active"
     last_fired_at: str | None = None
     last_result: str = ""
     created_at: str = ""
+
+
+@dataclass(frozen=True)
+class QueuedTaskRecord:
+    id: str
+    user_id: str
+    title: str
+    detail: str = ""
+    status: str = "queued"
+    project_id: str | None = None
+    scheduled_item_id: str | None = None
+    created_at: str = ""
+    updated_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -929,6 +943,7 @@ class ScheduledItemRepository:
         timezone: str,
         next_fire_at: datetime | str,
         action: dict[str, object],
+        project_id: str | None = None,
     ) -> ScheduledItemRecord:
         item = ScheduledItemRecord(
             id=str(uuid4()),
@@ -939,6 +954,7 @@ class ScheduledItemRepository:
             timezone=timezone.strip(),
             next_fire_at=utc_timestamp_text(next_fire_at),
             action=dict(action),
+            project_id=project_id,
         )
         if not item.kind or not item.spec_text or not item.timezone:
             raise ValueError("Scheduled items need kind, spec text, and timezone.")
@@ -949,9 +965,9 @@ class ScheduledItemRepository:
                     INSERT INTO scheduled_items
                         (
                             id, user_id, kind, spec_text, schedule, timezone,
-                            next_fire_at, action, status
+                            next_fire_at, action, project_id, status
                         )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         item.id,
@@ -962,6 +978,7 @@ class ScheduledItemRepository:
                         item.timezone,
                         item.next_fire_at,
                         json.dumps(item.action, sort_keys=True),
+                        item.project_id,
                         item.status,
                     ),
                 )
@@ -974,7 +991,7 @@ class ScheduledItemRepository:
                 SELECT
                     id, user_id, kind, spec_text, schedule, timezone,
                     next_fire_at, action, status, last_fired_at, last_result,
-                    created_at
+                    created_at, project_id
                 FROM scheduled_items
                 WHERE id = ?
                 """,
@@ -997,7 +1014,7 @@ class ScheduledItemRepository:
                 SELECT
                     id, user_id, kind, spec_text, schedule, timezone,
                     next_fire_at, action, status, last_fired_at, last_result,
-                    created_at
+                    created_at, project_id
                 FROM scheduled_items
                 WHERE user_id = ? AND status IN ({placeholders})
                 ORDER BY next_fire_at, created_at
@@ -1013,7 +1030,7 @@ class ScheduledItemRepository:
                 SELECT
                     id, user_id, kind, spec_text, schedule, timezone,
                     next_fire_at, action, status, last_fired_at, last_result,
-                    created_at
+                    created_at, project_id
                 FROM scheduled_items
                 WHERE status = 'active'
                   AND next_fire_at IS NOT NULL
@@ -1168,6 +1185,199 @@ class ScheduledItemRepository:
         if cursor.rowcount != 1:
             return None
         return self.get(item_id)
+
+
+class QueuedTaskRepository:
+    STATUSES = ("queued", "scheduled", "done", "cancelled")
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    def create(
+        self,
+        *,
+        user_id: str,
+        title: str,
+        detail: str = "",
+        project_id: str | None = None,
+    ) -> QueuedTaskRecord:
+        task = QueuedTaskRecord(
+            id=str(uuid4()),
+            user_id=user_id,
+            project_id=project_id,
+            title=title.strip(),
+            detail=detail.strip(),
+        )
+        if not task.title:
+            raise ValueError("Queued tasks need a title.")
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO queued_tasks
+                    (id, user_id, project_id, title, detail, status)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task.id,
+                    task.user_id,
+                    task.project_id,
+                    task.title,
+                    task.detail,
+                    task.status,
+                ),
+            )
+        return self.get(task.id) or task
+
+    def get(self, task_id: str) -> QueuedTaskRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT
+                id, user_id, project_id, title, detail, status,
+                scheduled_item_id, created_at, updated_at
+            FROM queued_tasks
+            WHERE id = ?
+            """,
+            (task_id,),
+        ).fetchone()
+        return queued_task_from_row(row) if row is not None else None
+
+    def get_for_user(self, user_id: str, task_id: str) -> QueuedTaskRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT
+                id, user_id, project_id, title, detail, status,
+                scheduled_item_id, created_at, updated_at
+            FROM queued_tasks
+            WHERE id = ? AND user_id = ?
+            """,
+            (task_id, user_id),
+        ).fetchone()
+        return queued_task_from_row(row) if row is not None else None
+
+    def list_for_user(
+        self,
+        user_id: str,
+        *,
+        statuses: tuple[str, ...] = ("queued", "scheduled"),
+    ) -> list[QueuedTaskRecord]:
+        return self._list(
+            "user_id = ?",
+            (user_id,),
+            statuses=statuses,
+        )
+
+    def list_for_project(
+        self,
+        *,
+        user_id: str,
+        project_id: str,
+        statuses: tuple[str, ...] = ("queued", "scheduled"),
+    ) -> list[QueuedTaskRecord]:
+        return self._list(
+            "user_id = ? AND project_id = ?",
+            (user_id, project_id),
+            statuses=statuses,
+        )
+
+    def complete(self, *, user_id: str, task_id: str) -> QueuedTaskRecord | None:
+        return self._set_status(user_id=user_id, task_id=task_id, status="done")
+
+    def cancel(self, *, user_id: str, task_id: str) -> QueuedTaskRecord | None:
+        return self._set_status(user_id=user_id, task_id=task_id, status="cancelled")
+
+    def mark_scheduled(
+        self,
+        *,
+        user_id: str,
+        task_id: str,
+        scheduled_item_id: str,
+    ) -> QueuedTaskRecord | None:
+        with self.connection:
+            cursor = self.connection.execute(
+                """
+                UPDATE queued_tasks
+                SET status = 'scheduled',
+                    scheduled_item_id = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND user_id = ? AND status = 'queued'
+                """,
+                (scheduled_item_id, task_id, user_id),
+            )
+        if cursor.rowcount != 1:
+            return None
+        return self.get(task_id)
+
+    def release_due_schedule(
+        self,
+        *,
+        user_id: str,
+        task_id: str,
+        scheduled_item_id: str,
+    ) -> QueuedTaskRecord | None:
+        """Return a fired task to the queue without touching another clock."""
+        with self.connection:
+            cursor = self.connection.execute(
+                """
+                UPDATE queued_tasks
+                SET status = 'queued',
+                    scheduled_item_id = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND user_id = ? AND status = 'scheduled'
+                  AND scheduled_item_id = ?
+                """,
+                (task_id, user_id, scheduled_item_id),
+            )
+        if cursor.rowcount != 1:
+            return None
+        return self.get(task_id)
+
+    def _set_status(
+        self,
+        *,
+        user_id: str,
+        task_id: str,
+        status: str,
+    ) -> QueuedTaskRecord | None:
+        if status not in {"done", "cancelled"}:
+            raise ValueError(f"Unsupported queued task status: {status}")
+        with self.connection:
+            cursor = self.connection.execute(
+                """
+                UPDATE queued_tasks
+                SET status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND user_id = ?
+                  AND status IN ('queued', 'scheduled')
+                """,
+                (status, task_id, user_id),
+            )
+        if cursor.rowcount != 1:
+            return None
+        return self.get(task_id)
+
+    def _list(
+        self,
+        where: str,
+        parameters: tuple[object, ...],
+        *,
+        statuses: tuple[str, ...],
+    ) -> list[QueuedTaskRecord]:
+        if not statuses:
+            return []
+        if any(status not in self.STATUSES for status in statuses):
+            raise ValueError("Queued task status filter is invalid.")
+        placeholders = ", ".join("?" for _ in statuses)
+        rows = self.connection.execute(
+            f"""
+            SELECT
+                id, user_id, project_id, title, detail, status,
+                scheduled_item_id, created_at, updated_at
+            FROM queued_tasks
+            WHERE {where} AND status IN ({placeholders})
+            ORDER BY created_at ASC, rowid ASC
+            """,
+            (*parameters, *statuses),
+        ).fetchall()
+        return [queued_task_from_row(row) for row in rows]
 
 
 class PendingDeliveryRepository:
@@ -1681,10 +1891,25 @@ def scheduled_item_from_row(row: sqlite3.Row) -> ScheduledItemRecord:
         timezone=row["timezone"],
         next_fire_at=row["next_fire_at"],
         action=json.loads(row["action"]),
+        project_id=row["project_id"],
         status=row["status"],
         last_fired_at=row["last_fired_at"],
         last_result=row["last_result"],
         created_at=row["created_at"],
+    )
+
+
+def queued_task_from_row(row: sqlite3.Row) -> QueuedTaskRecord:
+    return QueuedTaskRecord(
+        id=row["id"],
+        user_id=row["user_id"],
+        project_id=row["project_id"],
+        title=row["title"],
+        detail=row["detail"],
+        status=row["status"],
+        scheduled_item_id=row["scheduled_item_id"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
     )
 
 
