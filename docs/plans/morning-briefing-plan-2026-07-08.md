@@ -839,7 +839,7 @@ Verified against the pins:
   and on-demand "what's banked" works with zero schedule.
 - No new migration, env var, or OS push. Fake clocks throughout.
 
-Finding:
+Finding — **CLOSED 2026-07-14 in work order E slice 1**:
 
 1. **LOW — bare "yes" after a banked list silently means "run task 1".**
    `respond_to_banked_tasks_intent` treats a plain "yes" as
@@ -851,6 +851,11 @@ Finding:
    prompt speech to "say yes to run task 1, or run task N for another."
    Same wording applies to the on-demand "what's banked" list, which also
    arms the run state.
+
+   Resolution: kept the one-word resume behavior and updated both arming
+   prompts to say that bare "yes" runs task 1 while "run task N" selects
+   another. Focused tests pin both prompt variants, task-1/task-N dispatch,
+   and unchanged decline/question handling.
 
 ### Phase 4 — Flow 2 headline + polish + buffer (Jul 29–31)
 
