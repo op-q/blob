@@ -640,6 +640,10 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertEqual(result.prepared, 1)
         self.assertIn("Tokens should be back", envelope.response.speech)
+        self.assertIn("yes to run task 1", envelope.response.speech.lower())
+        self.assertIn("run task N", envelope.response.speech)
+        self.assertNotIn("Explain the first task", envelope.response.speech)
+        self.assertNotIn("Explain the selected task", envelope.response.speech)
         self.assertIn("1. Explain the first task", envelope.response.content)
         self.assertIn("2. Explain the selected task", envelope.response.content)
         self.assertEqual(envelope.response.blocks[0]["type"], "feed")
@@ -660,6 +664,35 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertEqual(len(codex.requests), 2)
         self.assertIn("Explain the first task", codex.requests[1].parameters["prompt"])
+
+    def test_banked_tasks_decline_and_question_leave_the_queue_untouched(self) -> None:
+        registry = ServiceRegistry()
+        codex = RecordingCodexConnector()
+        registry.register(codex)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connected_services={"codex_cloud"},
+            queued_task_repository=self.queued_tasks,
+            queued_task_user_id="user-1",
+        )
+        task = self.queued_tasks.create(
+            user_id="user-1",
+            title="Explain the guarded path",
+        )
+        runtime.respond(TerminalMessage(text="what's banked?"))
+
+        question = runtime.respond(TerminalMessage(text="which one should I run?"))
+
+        self.assertNotEqual(question.caption, "Codex")
+        self.assertEqual(codex.requests, [])
+        self.assertEqual(runtime.pending_banked_task_ids, (task.id,))
+
+        declined = runtime.respond(TerminalMessage(text="no"))
+
+        self.assertEqual(declined.caption, "Banked tasks left alone")
+        self.assertEqual(codex.requests, [])
+        self.assertEqual(runtime.pending_banked_task_ids, ())
+        self.assertEqual(self.queued_tasks.get(task.id).status, "queued")
 
     def test_scheduled_briefing_keeps_captured_project_after_context_switch(self) -> None:
         user_repository = UserRepository(self.connection)

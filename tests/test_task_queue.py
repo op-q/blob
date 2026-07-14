@@ -108,6 +108,9 @@ class TaskQueueConversationTests(unittest.TestCase):
         self.assertEqual(empty.response_source, "server-banked-tasks")
         self.assertEqual(empty.content, "No queued tasks.")
         self.assertIn("Review the retry path", listed.content)
+        self.assertIn("yes to run task 1", listed.speech.lower())
+        self.assertIn("run task N", listed.speech)
+        self.assertNotIn("Review the retry path", listed.speech)
         self.assertEqual(listed.blocks[0]["type"], "feed")
         self.assertEqual(len(self.schedules.list_for_user("user-1")), 0)
 

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from server.assistant_api.runtime import AssistantRuntime
 from server.assistant_api.session import TerminalMessage
-from server.autopilot import AutopilotExecutor, CycleResult
+from server.autopilot import AutopilotExecutor, AutopilotReview, CycleResult
 from server.storage import (
     AutopilotActivityRepository,
     AutopilotPermissionRepository,
@@ -256,7 +256,7 @@ class FakeCycleExecutor:
                 reason=reason,
                 files_changed=["docs/product/x.md"],
                 checks_run="check: passed",
-                review_result="guardrails and checks only; reviewer pass not built yet",
+                review_result="review approved",
                 commit_hash=f"commit{index}",
                 detail="task completed and committed",
                 next_planned_task=next_planned_task,
@@ -281,6 +281,18 @@ def git(repo: Path, *args: str) -> str:
         check=True,
     )
     return completed.stdout
+
+
+class RecordingReviewer:
+    def __init__(self, verdict: AutopilotReview) -> None:
+        self.verdict = verdict
+        self.calls: list[dict[str, str]] = []
+
+    def review(self, *, task: str, packet: str, staged_diff: str) -> AutopilotReview:
+        self.calls.append(
+            {"task": task, "packet": packet, "staged_diff": staged_diff}
+        )
+        return self.verdict
 
 
 class AutopilotCycleTests(unittest.TestCase):
@@ -437,10 +449,13 @@ class AutopilotCycleTests(unittest.TestCase):
                 "import pathlib; "
                 "pathlib.Path('docs/product/generated.md').write_text('done\\n')"
             )
+            reviewer = RecordingReviewer(AutopilotReview.approve())
             executor = AutopilotExecutor(
                 repo,
                 delegate_command=("python3", "-c", delegate),
                 check_command=("python3", "-c", "raise SystemExit(0)"),
+                reviewer=reviewer,
+                review_mode="required",
             )
             runtime, repository = self.make_runtime(repo, executor=executor)
 
@@ -454,12 +469,64 @@ class AutopilotCycleTests(unittest.TestCase):
             self.assertEqual(
                 rows[0].checks_run, " ".join(executor.check_command) + ": passed"
             )
+            self.assertEqual(rows[0].review_result, "review approved")
             self.assertTrue(rows[0].commit_hash)
+            self.assertEqual(len(reviewer.calls), 1)
+            self.assertIn("generated.md", reviewer.calls[0]["staged_diff"])
             self.assertIn("committed", response.speech)
             self.assertIn(
                 "Autopilot:", git(repo, "log", "-1", "--format=%s")
             )
             self.assertEqual(git(repo, "status", "--porcelain"), "")
+
+    def test_rejected_review_reverts_and_preserves_reasons_in_activity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "--initial-branch=dev")
+            git(repo, "config", "user.email", "t@example.com")
+            git(repo, "config", "user.name", "Test")
+            self.write_backlog(
+                repo,
+                "## Current Sprint\n\n- [ ] Tighten the autopilot gate.\n",
+            )
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", "seed")
+
+            delegate = (
+                "import pathlib; "
+                "pathlib.Path('docs/product/generated.md').write_text('unsafe\\n')"
+            )
+            reviewer = RecordingReviewer(
+                AutopilotReview.reject("unsafe authorization boundary")
+            )
+            executor = AutopilotExecutor(
+                repo,
+                delegate_command=("python3", "-c", delegate),
+                check_command=("python3", "-c", "raise SystemExit(0)"),
+                reviewer=reviewer,
+                review_mode="required",
+            )
+            runtime, repository = self.make_runtime(repo, executor=executor)
+
+            response = self.start(runtime)
+
+            self.assertFalse(runtime.autopilot_loop.active)
+            rows = repository.list_for_user("owner-1")
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0].commit_hash, "")
+            self.assertIn(
+                "review rejected: unsafe authorization boundary",
+                rows[0].review_result,
+            )
+            self.assertIn("failed", rows[0].review_result)
+            self.assertIn("reverted", rows[0].review_result)
+            self.assertEqual(len(reviewer.calls), 1)
+            self.assertFalse((repo / "docs/product/generated.md").exists())
+            self.assertEqual(git(repo, "status", "--porcelain"), "")
+            self.assertEqual(git(repo, "log", "-1", "--format=%s").strip(), "seed")
+            self.assertIn("could not finish", response.speech)
 
 
 class AutopilotOwnerScopingTests(unittest.TestCase):

@@ -39,6 +39,7 @@ secrets go through `fly secrets set` (owner-only).
 | `ASSISTANT_DB_PATH` | `data/assistant.sqlite3` | `server/storage/database.py` | `/data/assistant.sqlite3` in the container |
 | `BLOB_SCHEDULER_TICK_SECONDS` | 30 | `server/assistant_api/scheduler.py` | API scheduler poll interval; invalid/non-positive values fall back |
 | `BLOB_SCHEDULER_CATCHUP_MAX` | 6h | same | Maximum catch-up lateness; accepts seconds or s/m/h suffixes |
+| `BLOB_AUTOPILOT_REVIEW` | `required` | `server/autopilot/executor.py` | `off` skips review explicitly; unknown values stay strict and require an online reviewer |
 | `BLOB_ENCRYPTION_KEY` | "" — required for credential storage | `server/auth/encryption.py` | Fernet master key; missing → loud failure on connect (by design) |
 | `BLOB_DEV` | "" | `runtime.py` | `1` = show `[brain unavailable — …]` in-reply; UNDOCUMENTED in .env.example |
 | `ASSISTANT_ALLOWED_ORIGINS` | `*` | `server/assistant_api/security.py` | CORS + WS origin list; prod locked in fly.toml |

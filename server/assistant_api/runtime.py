@@ -1146,9 +1146,11 @@ class AssistantRuntime:
             face_state=FaceState.WAITING_FOR_APPROVAL if rows else FaceState.FOCUSED,
             caption="Banked tasks",
             speech=(
-                "Tokens should be back. Pick a task number and I can hand it to Codex."
+                "Tokens should be back. Say yes to run task 1, or run task N "
+                "to pick another."
                 if scheduled and rows
-                else "Here are the banked tasks. Say run task N when one should move."
+                else "Here are the banked tasks. Say yes to run task 1, or run "
+                "task N to pick another."
                 if rows
                 else "Nothing is banked right now. The pile is weirdly quiet."
             ),
@@ -4247,8 +4249,14 @@ class AssistantRuntime:
         review_result = result.review_result
         if not result.committed:
             # Truthful failure: no rubber-stamp review, say what went wrong and
-            # that the tree was returned to a clean state.
-            review_result = f"{result.status}: {result.detail}"
+            # that the tree was returned to a clean state. Preserve any actual
+            # reviewer reasons instead of replacing them with the cycle status.
+            failure_result = f"{result.status}: {result.detail}"
+            review_result = (
+                f"{review_result}; {failure_result}"
+                if review_result
+                else failure_result
+            )
         return self.autopilot_activity_repository.create(
             user_id=self.autopilot_activity_user_id,
             task=result.task or candidate.task,

@@ -4,11 +4,12 @@ import os
 import sys
 from pathlib import Path
 
-from server.autopilot import AutopilotExecutor
+from server.autopilot import AutopilotExecutor, AutopilotReviewer
 from server.auth.services import EmailOtpAuthService
 from server.auth.supabase import SupabaseAuthClient, SupabaseTerminalAuthService
 from server.connectors.builtin import default_connectors
 from server.connectors.services import ServiceRegistry
+from server.reasoning.models import ReasoningProvider
 from server.reasoning.ollama_provider import OllamaReasoningProvider
 from server.reasoning.openai_provider import OpenAIResponsesProvider
 from server.storage import (
@@ -92,7 +93,9 @@ def build_runtime_from_environment(user_id: str | None = None) -> AssistantRunti
     if reasoning_provider is not None:
         kwargs["reasoning_provider"] = reasoning_provider
 
-    autopilot_executor = build_autopilot_executor_from_environment()
+    autopilot_executor = build_autopilot_executor_from_environment(
+        reasoning_provider=reasoning_provider,
+    )
     if autopilot_executor is not None:
         kwargs["autopilot_executor"] = autopilot_executor
         kwargs["autopilot_repo_root"] = str(_repo_root())
@@ -103,7 +106,10 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def build_autopilot_executor_from_environment() -> AutopilotExecutor | None:
+def build_autopilot_executor_from_environment(
+    *,
+    reasoning_provider: ReasoningProvider | None = None,
+) -> AutopilotExecutor | None:
     """Attach a real autopilot delegate only when the owner opts in.
 
     The executor is off by default: without an explicit delegate command the
@@ -113,7 +119,12 @@ def build_autopilot_executor_from_environment() -> AutopilotExecutor | None:
     """
     if not os.environ.get("BLOB_AUTOPILOT_CODEX_CMD", "").strip():
         return None
-    return AutopilotExecutor(_repo_root())
+    reviewer = (
+        AutopilotReviewer(reasoning_provider)
+        if reasoning_provider is not None
+        else None
+    )
+    return AutopilotExecutor(_repo_root(), reviewer=reviewer)
 
 
 def build_memory_store_from_environment() -> tuple[MemoryRepository | None, str | None]:
