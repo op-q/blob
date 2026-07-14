@@ -219,6 +219,18 @@ flows share a spine: one scheduler + one card vocabulary.
      existing Codex gates; Codex proposed files flow into the approval-gated
      GitHub branch/PR request with zero connector activity before consent.
    - [ ] Both flows rehearsed end-to-end on a real mobile build.
+5. Work order F — project-scoped keys/MCP
+   (`docs/plans/project-scoped-connectors-plan-2026-07-14.md`):
+   - [ ] Phase 0 bug slice: exit-to-global phrases (intercepted before name
+     capture), `project <name> add connector <x>` parse matches its help
+     text, honest connect speech (no unbuilt isolation promise).
+   - [ ] Scope column on `user_connector_connections` (SQLite + Supabase
+     0021, NULL = global; existing rows unchanged).
+   - [ ] Effective-scope execution gate: global ∪ active-project
+     connections; project keys invisible elsewhere with truthful refusals;
+     scheduled/queued fires use the captured project; grounding shows scope.
+   - [ ] Connect flows ask the scope question (never a silent default);
+     MCP admit accepts an optional validated project scope.
 
 ## Milestone 1: Baseline Stabilization
 
@@ -745,9 +757,10 @@ The loop:
 - [x] Validation gate: unittest, typecheck, build, and repo checks must pass
   before commit; failures loop back or block with a truthful report. (Executor
   runs the check command and reverts on red; the loop stops without thrash.)
-- [ ] Reviewer pass: automated code review with risk-tiered findings;
-  low-risk findings fixed automatically, higher-risk ones queued for the
-  owner. (Plan Phase D.)
+- [x] Reviewer pass: one strict review-only reasoning call sees the full staged
+  diff after checks and before commit; malformed/partial/reject verdicts fail
+  closed, revert, and keep reasons in the activity row. The protected-path
+  guard runs first. V1 has no automatic fix/retry loop (Phase D, 2026-07-14).
 - [x] Commit step: clear messages, `dev`-only guard, never force/rewrite.
   (Executor branch guard + git denylist; local `dev` commit only.)
 - [x] Activity log records per task: task, reason, files changed, checks

@@ -58,14 +58,21 @@ review. The proposal fields and evaluation rules live in
 
 ## Active
 
+- [`project-scoped-connectors-plan-2026-07-14.md`](./project-scoped-connectors-plan-2026-07-14.md)
+  — work order F (next Codex work order): per-project key/MCP isolation —
+  nullable connection scope (migration 0021), effective-scope execution
+  gate, connect flows that ask the scope question, plus the Phase 0 bug
+  slice (exit-to-global phrase, add-connector parse, honest connect speech).
 - [`mobile-first-mvp-plan-2026-07-07.md`](./mobile-first-mvp-plan-2026-07-07.md)
   — the current handoff path. All code phases done (web connect-panel
   removed 2026-07-08). Remaining: phone LAN rehearsal (owner), test `.riv`
   on a dev build (owner/designer).
 - [`autopilot-completion-plan-2026-07-07.md`](./autopilot-completion-plan-2026-07-07.md)
-  — activated 2026-07-08; Phases A (Fable-patch reconcile + retire) and C
-  (sprint-first ranking) done. Next: Phase B loop→executor wiring. Also
-  holds the duplicate-`0011_` migration-numbering owner decision.
+  — activated 2026-07-08; Phases A, C, D, and E are done, while Phase B is
+  partial. Next agent-buildable slice: move cycle execution into the
+  background lane; output-only delegation remains deprioritized. Phase F is
+  the owner-watched away demo. Also holds the duplicate-`0011_`
+  migration-numbering owner decision.
 - [`scheduler-and-routines-plan-2026-07-07.md`](./scheduler-and-routines-plan-2026-07-07.md)
   — work order A of the morning-briefing sprint: Phases 1–4 are complete
   locally as of 2026-07-13; Phases 5–6 remain deferred. Pinned defaults live
