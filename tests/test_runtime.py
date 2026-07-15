@@ -1448,7 +1448,11 @@ class RuntimeTests(unittest.TestCase):
 
         definitions = connector_repository.list_definitions()
         self.assertEqual(response.face_state, FaceState.DONE)
-        self.assertIn("Saved connector: playwright (pending_review)", response.speech)
+        self.assertNotIn("pending_review", response.speech)
+        self.assertIn(
+            "Saved connector: playwright (pending_review)",
+            response.content,
+        )
         self.assertEqual(len(definitions), 1)
         self.assertEqual(definitions[0].name, "playwright")
         self.assertEqual(definitions[0].source_type, "mcp")
@@ -1465,8 +1469,9 @@ class RuntimeTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="connect mcp playwright"))
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
-        self.assertIn("needs_more_info", response.speech)
-        self.assertIn("docs_url", response.speech)
+        self.assertNotIn("needs_more_info", response.speech)
+        self.assertIn("needs_more_info", response.content)
+        self.assertIn("docs_url", response.content)
 
     def test_bare_connect_mcp_summons_client_card(self) -> None:
         runtime = AssistantRuntime()
@@ -2149,7 +2154,7 @@ class ConnectorGroundingTests(unittest.TestCase):
         self.assertNotIn("codex_cloud", response.speech)
         self.assertIn("github", response.speech)
 
-    def test_connected_codex_explains_current_project_scope(self) -> None:
+    def test_connecting_global_codex_inside_project_still_asks_scope(self) -> None:
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -2166,10 +2171,9 @@ class ConnectorGroundingTests(unittest.TestCase):
 
         response = runtime.respond(TerminalMessage(text="connect ChatGPT"))
 
-        self.assertIn("ChatGPT is connected for your account", response.speech)
-        self.assertIn("Current project: ponchii", response.speech)
-        self.assertIn("existing key", response.speech)
-        self.assertIn("project-specific config", response.speech)
+        self.assertIn("project ponchii only, or globally", response.speech)
+        self.assertNotIn("project-specific config", response.speech)
+        self.assertNotIn("permissions", response.speech)
         self.assertNotIn("pile", response.speech.lower())
 
     def test_connect_it_resolves_recently_mentioned_connector(self) -> None:
@@ -2556,7 +2560,7 @@ class CodexDoLoopTests(unittest.TestCase):
         self.assertIn("connected", offer.speech.lower())
         self.assertIn("Codex", offer.speech)
         self.assertIn("account", offer.speech.lower())
-        self.assertIn("project", offer.speech.lower())
+        self.assertIn("global", offer.speech.lower())
         self.assertNotIn("codex_cloud", offer.speech)
         self.assertNotIn("pile", offer.speech.lower())
         self.assertIn("What should I send to Codex", ask.speech)

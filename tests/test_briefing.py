@@ -200,6 +200,42 @@ class BriefingTests(unittest.TestCase):
         self.assertEqual(weather.requests[0].parameters["location"], "Gothenburg")
         self.assertEqual(calendar.requests, [])
 
+    def test_project_connector_label_alone_never_grants_execution(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+        users = UserRepository(connection)
+        users.upsert(UserRecord(id="user-1", display_name="O"))
+        projects = ProjectRepository(connection)
+        notes = ProjectNoteRepository(connection)
+        calendar = RecordingConnector(
+            "calendar",
+            "list_events",
+            ServiceResult(summary="calendar", data={"events": []}),
+        )
+        registry = ServiceRegistry(connectors={"calendar": calendar})
+        connectors = ConnectorRepository(connection)
+        connectors.seed_from_registry(registry)
+        project = projects.create(user_id="user-1", name="Launch")
+        projects.add_connector(project.id, "calendar")
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connector_repository=connectors,
+            connector_user_id="user-1",
+            user_repository=users,
+            project_repository=projects,
+            project_note_repository=notes,
+            project_user_id="user-1",
+        )
+        runtime.enter_project(project)
+
+        response = runtime.respond(TerminalMessage(text="my briefing"))
+
+        self.assertEqual(calendar.requests, [])
+        self.assertIn("Nothing is wired", response.speech)
+
     def test_connected_rss_is_brain_curated_into_news_card(self) -> None:
         rss = RecordingConnector(
             "rss",

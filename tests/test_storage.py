@@ -174,6 +174,227 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(updated_connection_id, connection_id)
         self.assertEqual(repository.connected_service_names("user-1"), set())
 
+    def test_connector_connections_support_global_and_project_scopes(self) -> None:
+        UserRepository(self.connection).upsert(
+            UserRecord(id="user-1", display_name="O")
+        )
+        registry = ServiceRegistry()
+        for connector in default_connectors():
+            registry.register(connector)
+        repository = ConnectorRepository(self.connection)
+        repository.seed_from_registry(registry)
+        projects = ProjectRepository(self.connection)
+        alpha = projects.create(user_id="user-1", name="alpha")
+        beta = projects.create(user_id="user-1", name="beta")
+
+        global_id = repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            status="connected",
+            external_account_label="global",
+        )
+        alpha_id = repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            project_id=alpha.id,
+            status="connected",
+            external_account_label="alpha",
+        )
+        repository.create_connection(
+            user_id="user-1",
+            connector_name="calendar",
+            project_id=alpha.id,
+            status="connected",
+        )
+        updated_alpha_id = repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            project_id=alpha.id,
+            status="connected",
+            external_account_label="alpha-updated",
+        )
+
+        self.assertNotEqual(global_id, alpha_id)
+        self.assertEqual(updated_alpha_id, alpha_id)
+        self.assertEqual(
+            repository.get_connection("user-1", "github").external_account_label,
+            "global",
+        )
+        self.assertEqual(
+            repository.get_connection(
+                "user-1",
+                "github",
+                project_id=alpha.id,
+            ).external_account_label,
+            "alpha-updated",
+        )
+        self.assertEqual(
+            repository.global_connected_service_names("user-1"),
+            {"github"},
+        )
+        self.assertEqual(
+            repository.project_connected_service_names("user-1", alpha.id),
+            {"calendar", "github"},
+        )
+        self.assertEqual(
+            repository.effective_connected_service_names("user-1", alpha.id),
+            {"calendar", "github"},
+        )
+        self.assertEqual(
+            repository.effective_connected_service_names("user-1", beta.id),
+            {"github"},
+        )
+        self.assertEqual(
+            [row.project_id for row in repository.list_connections_for_user("user-1")],
+            [None],
+        )
+
+    def test_project_scoped_connection_cascades_without_touching_global(self) -> None:
+        UserRepository(self.connection).upsert(
+            UserRecord(id="user-1", display_name="O")
+        )
+        registry = ServiceRegistry()
+        for connector in default_connectors():
+            registry.register(connector)
+        repository = ConnectorRepository(self.connection)
+        repository.seed_from_registry(registry)
+        project = ProjectRepository(self.connection).create(
+            user_id="user-1",
+            name="alpha",
+        )
+        repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            status="connected",
+        )
+        repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            project_id=project.id,
+            status="connected",
+        )
+
+        with self.connection:
+            self.connection.execute("DELETE FROM projects WHERE id = ?", (project.id,))
+
+        self.assertIsNotNone(repository.get_connection("user-1", "github"))
+        self.assertIsNone(
+            repository.get_connection(
+                "user-1",
+                "github",
+                project_id=project.id,
+            )
+        )
+
+    def test_existing_global_connector_rows_upgrade_without_behavior_change(self) -> None:
+        UserRepository(self.connection).upsert(
+            UserRecord(id="user-1", display_name="O")
+        )
+        registry = ServiceRegistry()
+        for connector in default_connectors():
+            registry.register(connector)
+        repository = ConnectorRepository(self.connection)
+        repository.seed_from_registry(registry)
+        original_id = repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            status="connected",
+            external_account_label="legacy-global",
+        )
+
+        with self.connection:
+            self.connection.execute(
+                "ALTER TABLE user_connector_connections RENAME TO scoped_source"
+            )
+            self.connection.execute(
+                """
+                CREATE TABLE user_connector_connections (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    connector_name TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'not_connected',
+                    external_account_label TEXT,
+                    credentials_encrypted TEXT,
+                    credential_salt TEXT,
+                    connect_url TEXT,
+                    connected_account_label TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE (user_id, connector_name),
+                    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+                    FOREIGN KEY (connector_name)
+                        REFERENCES connector_definitions (name) ON DELETE CASCADE
+                )
+                """
+            )
+            self.connection.execute(
+                """
+                INSERT INTO user_connector_connections
+                    (
+                        id, user_id, connector_name, status,
+                        external_account_label, credentials_encrypted,
+                        credential_salt, connect_url, connected_account_label,
+                        created_at, updated_at
+                    )
+                SELECT
+                    id, user_id, connector_name, status,
+                    external_account_label, credentials_encrypted,
+                    credential_salt, connect_url, connected_account_label,
+                    created_at, updated_at
+                FROM scoped_source
+                """
+            )
+            self.connection.execute("DROP TABLE scoped_source")
+
+        initialize_database(self.connection)
+        upgraded = ConnectorRepository(self.connection)
+        row = upgraded.get_connection("user-1", "github")
+        project = ProjectRepository(self.connection).create(
+            user_id="user-1",
+            name="alpha",
+        )
+        project_id = upgraded.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            project_id=project.id,
+            status="connected",
+        )
+
+        self.assertEqual(row.id, original_id)
+        self.assertIsNone(row.project_id)
+        self.assertEqual(row.external_account_label, "legacy-global")
+        self.assertNotEqual(project_id, original_id)
+        self.assertEqual(upgraded.connected_service_names("user-1"), {"github"})
+
+    def test_connector_scope_schema_has_cascade_and_coalesce_uniqueness(self) -> None:
+        columns = {
+            row["name"]
+            for row in self.connection.execute(
+                "PRAGMA table_info(user_connector_connections)"
+            )
+        }
+        foreign_keys = self.connection.execute(
+            "PRAGMA foreign_key_list(user_connector_connections)"
+        ).fetchall()
+        index_sql = self.connection.execute(
+            """
+            SELECT sql FROM sqlite_master
+            WHERE type = 'index' AND name = ?
+            """,
+            ("user_connector_connections_scope_idx",),
+        ).fetchone()["sql"]
+
+        self.assertIn("project_id", columns)
+        self.assertTrue(
+            any(
+                row["from"] == "project_id"
+                and row["table"] == "projects"
+                and row["on_delete"] == "CASCADE"
+                for row in foreign_keys
+            )
+        )
+        self.assertIn("COALESCE(project_id, '')", index_sql)
+
     def test_assistant_session_repository_creates_session_for_user(self) -> None:
         UserRepository(self.connection).upsert(
             UserRecord(id="user-1", display_name="O", email="o@example.com")

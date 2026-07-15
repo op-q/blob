@@ -21,6 +21,7 @@ from server.connectors.services import (
     ServiceResult,
 )
 from server.storage import (
+    ConnectorRepository,
     PendingDeliveryRepository,
     ProjectNoteRepository,
     ProjectRepository,
@@ -54,6 +55,31 @@ class RecordingCodexConnector:
         return ServiceResult(
             summary="Codex answered.",
             data={"answer": "Stored-project answer.", "model": "fake"},
+        )
+
+
+class RecordingCalendarConnector:
+    name = "calendar"
+    actions = (
+        ServiceAction(name="list_events", description="List calendar events."),
+    )
+
+    def __init__(self) -> None:
+        self.requests: list[ServiceRequest] = []
+
+    def run(self, request: ServiceRequest) -> ServiceResult:
+        self.requests.append(request)
+        return ServiceResult(
+            summary="Calendar returned one event.",
+            data={
+                "events": [
+                    {
+                        "id": "event-1",
+                        "summary": "Project A review",
+                        "start": "2026-07-14T09:00:00+02:00",
+                    }
+                ]
+            },
         )
 
 
@@ -741,6 +767,66 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(runtime.current_project().name, "B")
         self.assertEqual(envelope.response.caption, "A briefing")
         self.assertEqual(envelope.response.current_project, "A")
+
+    def test_scheduled_briefing_uses_captured_project_connector_scope(self) -> None:
+        user_repository = UserRepository(self.connection)
+        projects = ProjectRepository(self.connection)
+        calendar = RecordingCalendarConnector()
+        registry = ServiceRegistry()
+        registry.register(calendar)
+        connections = ConnectorRepository(self.connection)
+        connections.seed_from_registry(registry)
+        runtime = AssistantRuntime(
+            service_registry=registry,
+            connector_repository=connections,
+            connector_user_id="user-1",
+            scheduled_item_repository=self.items,
+            pending_delivery_repository=self.deliveries,
+            schedule_user_id="user-1",
+            schedule_timezone="Europe/Stockholm",
+            schedule_clock=lambda: NOW,
+            project_repository=projects,
+            project_note_repository=ProjectNoteRepository(self.connection),
+            project_user_id="user-1",
+            user_repository=user_repository,
+        )
+        runtime.respond(TerminalMessage(text="create project A"))
+        project_a = runtime.current_project()
+        connections.create_connection(
+            user_id="user-1",
+            connector_name="calendar",
+            project_id=project_a.id,
+            status="connected",
+        )
+        runtime.respond(
+            TerminalMessage(text="remind me to give me my briefing tomorrow at 9")
+        )
+        runtime.respond(TerminalMessage(text="yes"))
+        scheduled = self.items.list_for_user("user-1")[0]
+        runtime.respond(TerminalMessage(text="create project B"))
+        due_at = datetime.fromisoformat(scheduled.next_fire_at)
+
+        Scheduler(
+            self.items,
+            self.deliveries,
+            settings=self.settings,
+            clock=lambda: due_at,
+            prepare_delivery=lambda delivery: prepare_runtime_delivery(
+                delivery,
+                lambda _user_id: runtime,
+            ),
+        ).tick()
+        envelope = DeliveryService(
+            self.deliveries,
+            lambda _user_id: runtime,
+            clock=lambda: due_at,
+        ).drain("user-1")[0]
+
+        self.assertEqual(runtime.current_project().name, "B")
+        self.assertEqual(envelope.response.caption, "A briefing")
+        self.assertEqual(envelope.response.current_project, "A")
+        self.assertEqual(len(calendar.requests), 1)
+        self.assertEqual(calendar.requests[0].action_name, "list_events")
 
     def test_api_composition_wires_briefing_prepare_seam(self) -> None:
         item = self.create_item(

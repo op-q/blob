@@ -11,11 +11,12 @@ archives so this file stays cheap to read.
 
 ## Current Save
 
-- Date: 2026-07-14 (work order E complete, reviewed, and committed/pushed
-  under the owner's grant; **work order F pinned** — per-project key/MCP
-  isolation plus the project-flow bug slice, full plan and kickoff prompt in
-  `docs/plans/project-scoped-connectors-plan-2026-07-14.md`, now the next
-  Codex work order). The
+- Date: 2026-07-14 (**work order F complete locally, awaiting review and owner
+  commit** — per-project key/MCP isolation plus the project-flow bug slice;
+  full evidence and the one web-form deviation are in
+  `docs/plans/project-scoped-connectors-plan-2026-07-14.md`). Existing global
+  connections remain global and usable inside projects; scoped connections
+  are invisible elsewhere, including captured scheduled/queued contexts. The
   banked bare-"yes" LOW is closed, and autopilot Phase D now reviews the full
   staged diff after checks and before commit with a strict never-default-
   approve verdict. `BLOB_AUTOPILOT_REVIEW` defaults to `required` under the
@@ -25,8 +26,9 @@ archives so this file stays cheap to read.
   stays open only for owner rehearsals and optional named briefing specs.
 - End goal (see `docs/product/roadmap.md` and `docs/checklist.md`): **Blob
   can use anything and help with anything**. Milestones 9–11 path there.
-- Current focus: `docs/plans/autopilot-completion-plan-2026-07-07.md` (Phase
-  B background-lane dispatch is next; Phase F remains the owner demo). The
+- Current focus: review/commit work order F, then return to
+  `docs/plans/autopilot-completion-plan-2026-07-07.md` (Phase B
+  background-lane dispatch is next; Phase F remains the owner demo). The
   morning-briefing sprint's server side is complete and
   committed: scheduler, briefing/RSS, project-targeted queue/schedules/status
   cards, consent-gated due follow-through, banked prompts, and
@@ -42,10 +44,10 @@ archives so this file stays cheap to read.
   scrollable un-truncated turn panel, and a keyless local STT fallback
   (faster-whisper) behind OpenAI Whisper — live-verified on wav and mobile
   m4a audio.
-- Current small goal: owner reviews/commits work order E, then the next
-  agent-buildable order moves autopilot cycle execution off the conversation
-  thread. Owner also runs the two physical-phone flow rehearsals and pushes
-  Supabase migrations 0016–0020. The
+- Current small goal: Fable/owner reviews and the owner commits work order F;
+  the next agent-buildable order moves autopilot cycle execution off the
+  conversation thread. Owner also runs the two physical-phone flow rehearsals
+  and pushes Supabase migrations 0016–0021. The
   physical-phone LAN rehearsal in
   `docs/plans/mobile-first-mvp-plan-2026-07-07.md` and the general-tool live
   Ollama rehearsal remain owner-run proof steps.
@@ -82,9 +84,9 @@ archives so this file stays cheap to read.
 - Decided: Blob is a full-body slime (not face-only, not humanoid) with the
   asymmetric face on the body, two arms, a bimodal `energy` axis, and a `prop`
   layer (glasses/book/magnifier/hat/cartridge/nightcap/dizzy).
-- Next engineering checkpoint: owner reviews/commits work order E; the next
-  Codex order handles autopilot background-lane dispatch. Owner pushes
-  Supabase migrations 0016–0020, then runs the physical-phone briefing and
+- Next engineering checkpoint: Fable/owner reviews and the owner commits work
+  order F; the next Codex order handles autopilot background-lane dispatch.
+  Owner pushes Supabase migrations 0016–0021, then runs the physical-phone briefing and
   project-flow rehearsal. Owner-only rehearsals also remain the local-Ollama
   tool demo, physical-phone voice/projects, and hosted access/migration checks.
 
@@ -195,6 +197,8 @@ rewriting their history.
 | 2026-07-14 | Owner redefined autopilot scope: only the owner can change Blob's code; for everyone else the feature means Blob works on THEIR projects while they are away. | Recorded as "Scope definition — autopilot is away-work, not self-improvement (owner, 2026-07-14)" in the autopilot-completion plan. Definition: the feature is away-work on the user's own projects through their own connectors (queue/scheduled/banked tasks, Codex, approval gates); "keep improving yourself" is the owner's personal instance because only the owner's credentials reach the Blob repo — never a customer capability. The general customer lane is the morning-briefing sprint's project/task machinery, not the local autopilot loop. This matches the existing `docs/product/autopilot.md` Ownership Model; the gated follow-up (reword that doc's "The Feature" headline, plus mvp-demo step 11 and checklist M12 phrasing) awaits an owner grant. Docs-only; no code changed. Preflight 2026-07-14: passed (0 failures, 1 warnings); 19 changed paths; suite: Ran 578 tests in 3.851s; OK; typechecks: not run. The warning is the standing work-order-E `.env.example` grant. Uncommitted on dev — owner commits. |
 | 2026-07-14 | Owner asked whether project awareness, per-project key/MCP scoping, and mobile working-components are set up. | Fable live-probe round (in-process TestClient against the real FastAPI app, isolated temp DB, no dev server; scripts in session scratchpad). WORKS: create/enter/list/show projects, persistent current project, truthful "which project are we in" in both project and global mode, project-connector association shown in the project card, blocks rendering on mobile (feed/news/meter/stat) plus work-run polling with status + latest event message. NOT BUILT (owner's desired flow): per-project key/MCP isolation — credentials are account-level, `ConnectorExecutor.execute` gates only on account `connected_services` + approval policy with no project dimension, `project_connectors` is a briefing-scope label not a boundary, and MCP admission is account-level; the connect speech even promises "project-specific config and permissions if you want it isolated", which is unbuilt (truthfulness violation). BUGS (reproduced): (1) no conversational path back to global — "leave project" hits the name-capture reflex ("Filed under people I know") and "go back to global" falls to the brain while the project stays current; (2) the add-connector help text advertises `project <name> add connector <connector>` but the parser only supports `project add connector <x>` on the current project, so the advertised phrase fails with "Project not found". These belong in the next work-order round (candidate scope: exit-to-global phrase, honest connect speech, add-connector parse fix; project-scoped credentials is a bigger architecture slice needing a Fable decision). Docs-only; no code changed. Preflight 2026-07-14: passed (0 failures, 1 warnings); 19 changed paths; suite: Ran 578 tests in 3.852s; OK; typechecks: not run. The warning is the standing work-order-E `.env.example` grant. Uncommitted on dev — owner commits. |
 | 2026-07-14 | Owner asked Fable to plan per-project key/MCP isolation plus the two project-flow bugs, clean the worktree by committing and pushing, and hand over a Codex kickoff prompt. | Wrote `docs/plans/project-scoped-connectors-plan-2026-07-14.md` (**work order F**, active): hard pins — effective scope = global ∪ active-project connections with the captured project ruling scheduled/queued fires; scope as nullable `project_id` on `user_connector_connections` (COALESCE unique index; NULL = global, existing rows unchanged); `project_connectors` stays a briefing label, never a gate; connect flows ask the scope question (no silent default); MCP admit takes an optional validated project scope; grounding lines show scope tags; migration `0021` grant named in the plan. Phase 0 is the bug slice: exit-to-global phrases intercepted before name capture, `project <name> add connector <x>` parse matching its help text, honest connect speech. Indexed in `docs/plans/README.md`, mirrored as sprint item 5 in `docs/checklist.md`, kickoff prompt saved in the plan. Committed the worktree as three thematic commits on `dev` and pushed to `origin/dev` under this row's explicit owner grant ("clean the worktree by commit and pushing"): (1) work order E code — banked-yes wording + reviewer pass (incl. the granted `.env.example` line and config catalogs), (2) work order E plan/review docs + autopilot scope definition + probe findings, (3) work order F plan + index/checklist/handoff sync. Preflight 2026-07-14 (pre-commit, with the declared work-order-E `.env.example` grant): passed (0 failures, 1 warnings); 20 changed paths; suite: Ran 578 tests in 3.942s; OK; typechecks: not run. |
+| 2026-07-14 | Owner issued work order F: implement the pinned project-scoped connector/key/MCP plan phase by phase, keep global rows unchanged, validate fully, and stay local on `dev`. | Phases 0–4 landed locally: six exit-to-global phrases; named-project connector parsing; nullable scoped connection rows in SQLite and new granted migration `0021`; one shared global ∪ captured-project execution/credential gate with project override and truthful scope grounding/refusals; scope questions for natural/slash/API/mobile/MCP connect flows; exact-scope disconnect; project labels remain briefing-only; MCP admission data stays in `content` and activation still runs through `ConnectorExecutor`. Fake connector/clock and in-process HTTP proofs cover A→B/global isolation, global fallback, captured schedule/queue/approval scope, scoped MCP invisibility, and capability changes after exit. Material deviation: the plan named a web connect form, but that flow was deliberately removed; recreating it would violate current architecture, so the existing mobile safe-key prompt and shared API were updated instead. Focused 259 OK; full `.venv` 603 OK / 0 skips; `npm run check` green (603 backend, mobile/desktop/web typechecks, 39 web tests). Preflight 2026-07-14: passed (0 failures, 1 warning); 19 changed paths; suite: Ran 603 tests in 4.005s; OK; typechecks: npm run check passed. The warning is the declared work-order-F owner grant used only for new `supabase/migrations/0021_project_scoped_connections.sql`; 0016–0020, `.env*`, and `AGENTS.md` untouched. No commit, push, PR, dev server, or sleep. |
+| 2026-07-14 | Owner asked Fable to review the work-order-F round (project-scoped keys/MCP + bug slice). | Review recorded as "Fable review — work order F (2026-07-14)" in the project-scoped-connectors plan. Verdict: **approve — no blocking findings; the isolation is real, not a label**. Independently verified: suite 603 OK / 0 skips and `npm run check` green (both re-run by the reviewer); isolation proven end-to-end through the real HTTP API — a key scoped to project alpha produced a scoped DB row, was refused in project beta and global mode with exact scope-naming speech before any connector call, and a bogus/foreign `project_id` on connect got a 404 with ownership checked in `project_for_context` (same guard on MCP admit and disconnect); one shared effective-scope helper (global rows, project rows override inside the project) feeds gate, grounding, briefings, and Codex paths; approvals and queued/scheduled fires replay their CAPTURED project scope (test-pinned context switches); the original name-capture repro is fixed empirically (exit phrases are exact-match project commands that run before the name flow); the scope question is armed-state-only with cancel and re-prompt, so no routing overreach; migration 0021 meets the pins (COALESCE unique index, read-only RLS, 0016–0020 untouched, SQLite data-preserving rebuild for the legacy constraint accepted); the web-connect-form deviation is accepted (that flow was deliberately removed 2026-07-08 — recreating it would break the web-surface rules). One non-blocking cosmetic note on the scope-answer wording. Docs-only review round; no code changed. Preflight 2026-07-14: passed (0 failures, 2 warnings); 19 changed paths; suite: Ran 603 tests in 4.046s; OK; typechecks: not run by preflight — `npm run check` run manually by the reviewer and green. Warnings are the declared work-order-F `0021` grant and the apps-typecheck reminder covered by that manual run. Uncommitted on dev — owner commits; owner steps: commit F, push migrations 0016–0021, phone rehearsals. Next agent-buildable order: autopilot Phase B background-lane dispatch. |
 
 ## Update Rules
 

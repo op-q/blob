@@ -161,6 +161,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         runtime = _runtime_for_caller(application, caller)
         return {
             "connectors": runtime.connector_statuses(),
+            "connect_scopes": runtime.prepared_connector_scope_payloads(),
         }
 
     @fastapi_app.get("/v1/components")
@@ -209,12 +210,22 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         except Exception:
             body = {}
         raw_key = str((body or {}).get("key") or "").strip() or None
+        project_id = str((body or {}).get("project_id") or "").strip() or None
+        if project_id is not None and runtime.project_for_context(project_id) is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Project scope not found for this account.",
+            )
         response = runtime.respond_to_connector_connection_change(
             connector_name,
             status="connected",
             raw_credential=raw_key,
+            project_id=project_id,
         )
-        final_status = runtime.connector_status_for(connector_name)
+        final_status = runtime.connector_status_for_exact_scope(
+            connector_name,
+            project_id=project_id,
+        )
         if final_status != "connected":
             # The runtime declined to connect (not approved, unknown connector,
             # or the key could not be stored). Surface the reason as an HTTP error
@@ -224,6 +235,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             raise HTTPException(status_code=code, detail=detail)
         return {
             "connector": connector_name,
+            "project_id": project_id,
             "status": final_status,
             "response": assistant_response_to_dict(response),
         }
@@ -243,6 +255,12 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         except Exception:
             body = {}
         body = body or {}
+        project_id = str(body.get("project_id") or "").strip() or None
+        if project_id is not None and runtime.project_for_context(project_id) is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Project scope not found for this account.",
+            )
         name = str(body.get("name") or "").strip()
         if not name:
             raise HTTPException(status_code=400, detail="Give the MCP server a name.")
@@ -264,27 +282,48 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         )
         # Admission only: this records/evaluates the candidate. Tool execution
         # stays behind the connector policy gate and per-call approvals.
-        decision, response = runtime.admit_mcp_candidate(candidate)
+        decision, response = runtime.admit_mcp_candidate(
+            candidate,
+            project_id=project_id,
+        )
         return {
             "name": name,
+            "project_id": project_id,
             "status": decision.status.value,
             "response": assistant_response_to_dict(response),
         }
 
     @fastapi_app.post("/v1/connectors/{connector_name}/disconnect")
-    def disconnect_connector(connector_name: str, request: Request) -> Any:
+    async def disconnect_connector(connector_name: str, request: Request) -> Any:
+        from fastapi import HTTPException
+
         caller = _caller_from_request_if_configured(request)
         access_response = _access_gate_response(caller)
         if access_response is not None:
             return _access_gate_json_response(access_response)
         runtime = _runtime_for_caller(application, caller)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        project_id = str((body or {}).get("project_id") or "").strip() or None
+        if project_id is not None and runtime.project_for_context(project_id) is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Project scope not found for this account.",
+            )
         response = runtime.respond_to_connector_connection_change(
             connector_name,
             status="not_connected",
+            project_id=project_id,
         )
         return {
             "connector": connector_name,
-            "status": runtime.connector_status_for(connector_name),
+            "project_id": project_id,
+            "status": runtime.connector_status_for_exact_scope(
+                connector_name,
+                project_id=project_id,
+            ),
             "response": assistant_response_to_dict(response),
         }
 

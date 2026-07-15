@@ -221,15 +221,15 @@ flows share a spine: one scheduler + one card vocabulary.
    - [ ] Both flows rehearsed end-to-end on a real mobile build.
 5. Work order F — project-scoped keys/MCP
    (`docs/plans/project-scoped-connectors-plan-2026-07-14.md`):
-   - [ ] Phase 0 bug slice: exit-to-global phrases (intercepted before name
+   - [x] Phase 0 bug slice: exit-to-global phrases (intercepted before name
      capture), `project <name> add connector <x>` parse matches its help
      text, honest connect speech (no unbuilt isolation promise).
-   - [ ] Scope column on `user_connector_connections` (SQLite + Supabase
+   - [x] Scope column on `user_connector_connections` (SQLite + Supabase
      0021, NULL = global; existing rows unchanged).
-   - [ ] Effective-scope execution gate: global ∪ active-project
+   - [x] Effective-scope execution gate: global ∪ active-project
      connections; project keys invisible elsewhere with truthful refusals;
      scheduled/queued fires use the captured project; grounding shows scope.
-   - [ ] Connect flows ask the scope question (never a silent default);
+   - [x] Connect flows ask the scope question (never a silent default);
      MCP admit accepts an optional validated project scope.
 
 ## Milestone 1: Baseline Stabilization
@@ -525,7 +525,7 @@ CI -> staging -> manual prod, with Blob keeping its own local brain.
 - [ ] Roll the speech/content split through notes, calendar, and memory results.
 - [ ] Render server-owned `content` in mobile, desktop, and web, not just
   terminal (mobile done 2026-07-07; desktop and web still open).
-- [ ] Add project-scoped vs global connectors with `[global]` / `[project:X]`
+- [x] Add project-scoped vs global connectors with `[global]` / `[project:X]`
   context selection.
 - [x] Add a GitHub connector that turns a Blob/Codex diff into a branch and PR
   (`read_repo` + approval-gated `open_pr`; files extracted from the latest
@@ -599,7 +599,7 @@ Safety rails (required before wide execution):
 
 Scope:
 
-- [ ] Add project-scoped vs global connectors with `[global]` /
+- [x] Add project-scoped vs global connectors with `[global]` /
   `[project:X]` context selection.
 - [ ] Add per-project connector autonomy levels (safe by default, tunable by
   talking to Blob).

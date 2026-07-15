@@ -10,7 +10,7 @@ from server.assistant_api.app import create_app
 from server.assistant_api.http import assistant_response_to_dict, create_fastapi_app
 from server.assistant_api.runtime import AssistantRuntime
 from server.assistant_api.runtime_cache import cached_runtime_provider
-from server.assistant_api.session import AssistantResponse, FaceState
+from server.assistant_api.session import AssistantResponse, FaceState, TerminalMessage
 from server.auth.supabase import SupabaseUser
 from server.connectors.builtin import default_connectors
 from server.connectors.services import (
@@ -152,7 +152,9 @@ class HttpApiTests(unittest.TestCase):
         before = list_route(FakeRequest({}))
         connected = asyncio.run(connect_route("web_search", FakeRequest({})))
         after_connect = list_route(FakeRequest({}))
-        disconnected = disconnect_route("web_search", FakeRequest({}))
+        disconnected = asyncio.run(
+            disconnect_route("web_search", FakeRequest({}))
+        )
         after_disconnect = list_route(FakeRequest({}))
 
         self.assertEqual(before["connectors"][0]["status"], "not_connected")
@@ -174,6 +176,71 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(row["label"], "Web Search")
         self.assertEqual(row["auth_type"], "api_key")
         self.assertEqual(row["key_url"], "https://brave.com/search/api/")
+
+    def test_connector_http_scope_is_validated_and_exact_scope_is_reported(self) -> None:
+        runtime, connection = runtime_with_connector_repository()
+        self.addCleanup(connection.close)
+        projects = ProjectRepository(connection)
+        project = projects.create(user_id="user-1", name="A")
+        UserRepository(connection).upsert(UserRecord(id="user-2", display_name="N"))
+        hidden_project = projects.create(user_id="user-2", name="Hidden")
+        runtime.enter_project(project)
+        app = create_fastapi_app(create_app(runtime=runtime))
+        list_route = route_endpoint(app, "/v1/connectors")
+        connect_route = route_endpoint(app, "/v1/connectors/{connector_name}/connect")
+        disconnect_route = route_endpoint(
+            app,
+            "/v1/connectors/{connector_name}/disconnect",
+        )
+
+        before = list_route(FakeRequest({}))
+        runtime.respond(TerminalMessage(text="connect web search"))
+        runtime.respond(TerminalMessage(text="this project"))
+        selected = list_route(FakeRequest({}))
+        project_connected = asyncio.run(
+            connect_route(
+                "web_search",
+                FakeRequest({"project_id": project.id}),
+            )
+        )
+        global_connected = asyncio.run(
+            connect_route("web_search", FakeRequest({}))
+        )
+        project_disconnected = asyncio.run(
+            disconnect_route(
+                "web_search",
+                FakeRequest({"project_id": project.id}),
+            )
+        )
+
+        self.assertEqual(
+            before["connect_scopes"]["web_search"],
+            {"scope": "unselected", "project_name": "A"},
+        )
+        self.assertEqual(
+            selected["connect_scopes"]["web_search"],
+            {
+                "scope": "project",
+                "project_id": project.id,
+                "project_name": "A",
+            },
+        )
+        self.assertEqual(project_connected["status"], "connected")
+        self.assertEqual(project_connected["project_id"], project.id)
+        self.assertEqual(global_connected["status"], "connected")
+        self.assertEqual(project_disconnected["status"], "not_connected")
+        self.assertEqual(runtime.connector_status_for("web_search"), "connected")
+
+        from fastapi import HTTPException
+
+        with self.assertRaises(HTTPException) as raised:
+            asyncio.run(
+                connect_route(
+                    "web_search",
+                    FakeRequest({"project_id": hidden_project.id}),
+                )
+            )
+        self.assertEqual(raised.exception.status_code, 404)
 
     def test_mcp_admit_route_evaluates_and_persists_candidate(self) -> None:
         runtime, connection = runtime_with_connector_repository()
@@ -198,8 +265,9 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(payload["response"]["face_state"], "done")
         self.assertIn(
             "Saved connector: playwright (pending_review)",
-            payload["response"]["speech"],
+            payload["response"]["content"],
         )
+        self.assertNotIn("pending_review", payload["response"]["speech"])
 
     def test_mcp_admit_route_is_truthful_about_thin_candidates(self) -> None:
         runtime, connection = runtime_with_connector_repository()
@@ -212,13 +280,55 @@ class HttpApiTests(unittest.TestCase):
         )
 
         self.assertEqual(thin["status"], "needs_more_info")
-        self.assertIn("docs_url", thin["response"]["speech"])
+        self.assertIn("docs_url", thin["response"]["content"])
 
         from fastapi import HTTPException
 
         with self.assertRaises(HTTPException) as raised:
             asyncio.run(admit_route(FakeRequest({"command": "npx mystery"})))
         self.assertEqual(raised.exception.status_code, 400)
+
+    def test_mcp_http_admission_records_only_the_validated_project_scope(self) -> None:
+        runtime, connection = runtime_with_connector_repository()
+        self.addCleanup(connection.close)
+        projects = ProjectRepository(connection)
+        project = projects.create(user_id="user-1", name="A")
+        app = create_fastapi_app(create_app(runtime=runtime))
+        admit_route = route_endpoint(app, "/v1/connectors/mcp/admit")
+
+        payload = asyncio.run(
+            admit_route(
+                FakeRequest(
+                    {
+                        "name": "ProjectTools",
+                        "docs_url": "https://github.com/blob/projecttools-mcp",
+                        "command": "npx @blob/projecttools-mcp",
+                        "actions": "search_notes",
+                        "project_id": project.id,
+                    }
+                )
+            )
+        )
+
+        scoped = ConnectorRepository(connection).get_connection(
+            "user-1",
+            "projecttools",
+            project_id=project.id,
+        )
+        self.assertEqual(payload["status"], "greenlit")
+        self.assertEqual(payload["project_id"], project.id)
+        self.assertIn("Scope: to project A only", payload["response"]["content"])
+        self.assertEqual(scoped.status, "connected")
+        self.assertIsNone(
+            ConnectorRepository(connection).get_connection(
+                "user-1",
+                "projecttools",
+            )
+        )
+        self.assertIn(
+            "projecttools",
+            [record.connector_name for record in projects.list_connectors(project.id)],
+        )
 
     def test_authenticated_http_state_is_isolated_by_verified_user_id(self) -> None:
         connection = sqlite3.connect(":memory:")
@@ -1067,6 +1177,10 @@ def runtime_with_connector_repository() -> tuple[AssistantRuntime, sqlite3.Conne
             service_registry=registry,
             connector_repository=connector_repository,
             connector_user_id="user-1",
+            user_repository=UserRepository(connection),
+            project_repository=ProjectRepository(connection),
+            project_note_repository=ProjectNoteRepository(connection),
+            project_user_id="user-1",
         ),
         connection,
     )

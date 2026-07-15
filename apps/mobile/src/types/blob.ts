@@ -248,6 +248,9 @@ export type BlobPrompt =
       connector: string;
       label: string;
       authType?: string | null;
+      projectId?: string | null;
+      projectName?: string | null;
+      scope?: string | null;
       keyUrl?: string | null;
     }
   | { kind: "subscription"; label: string }

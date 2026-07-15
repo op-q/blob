@@ -43,6 +43,7 @@ class ConnectorConnectionRecord:
     credential_salt: str | None = None
     connect_url: str | None = None
     connected_account_label: str | None = None
+    project_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -459,6 +460,7 @@ class ConnectorRepository:
         credential_salt: str | None = None,
         connect_url: str | None = None,
         connected_account_label: str | None = None,
+        project_id: str | None = None,
     ) -> str:
         connection_id = str(uuid4())
         with self.connection:
@@ -467,11 +469,12 @@ class ConnectorRepository:
                 INSERT INTO user_connector_connections
                     (
                         id, user_id, connector_name, status,
+                        project_id,
                         external_account_label, credentials_encrypted,
                         credential_salt, connect_url, connected_account_label
                     )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(user_id, connector_name) DO UPDATE SET
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT DO UPDATE SET
                     status = excluded.status,
                     external_account_label = excluded.external_account_label,
                     credentials_encrypted = coalesce(excluded.credentials_encrypted, user_connector_connections.credentials_encrypted),
@@ -485,6 +488,7 @@ class ConnectorRepository:
                     user_id,
                     connector_name,
                     status,
+                    project_id,
                     external_account_label,
                     credentials_encrypted,
                     credential_salt,
@@ -492,7 +496,11 @@ class ConnectorRepository:
                     connected_account_label,
                 ),
         )
-        stored_connection = self.get_connection(user_id, connector_name)
+        stored_connection = self.get_connection(
+            user_id,
+            connector_name,
+            project_id=project_id,
+        )
         if stored_connection is None:
             return connection_id
 
@@ -502,17 +510,25 @@ class ConnectorRepository:
         self,
         user_id: str,
         connector_name: str,
+        *,
+        project_id: str | None = None,
     ) -> ConnectorConnectionRecord | None:
+        project_clause = "project_id IS NULL"
+        parameters: tuple[str, ...] = (user_id, connector_name)
+        if project_id is not None:
+            project_clause = "project_id = ?"
+            parameters = (user_id, connector_name, project_id)
         row = self.connection.execute(
-            """
+            f"""
             SELECT
-                id, user_id, connector_name, status, external_account_label,
+                id, user_id, connector_name, project_id, status,
+                external_account_label,
                 credentials_encrypted, credential_salt, connect_url,
                 connected_account_label
             FROM user_connector_connections
-            WHERE user_id = ? AND connector_name = ?
+            WHERE user_id = ? AND connector_name = ? AND {project_clause}
             """,
-            (user_id, connector_name),
+            parameters,
         ).fetchone()
         if row is None:
             return None
@@ -524,37 +540,62 @@ class ConnectorRepository:
         user_id: str,
         *,
         status: str | None = None,
+        project_id: str | None = None,
     ) -> list[ConnectorConnectionRecord]:
-        if status is None:
-            rows = self.connection.execute(
-                """
-                SELECT
-                    id, user_id, connector_name, status, external_account_label,
-                    credentials_encrypted, credential_salt, connect_url,
-                    connected_account_label
-                FROM user_connector_connections
-                WHERE user_id = ?
-                ORDER BY connector_name
-                """,
-                (user_id,),
-            ).fetchall()
+        conditions = ["user_id = ?"]
+        parameters: list[str] = [user_id]
+        if project_id is None:
+            conditions.append("project_id IS NULL")
         else:
-            rows = self.connection.execute(
-                """
-                SELECT
-                    id, user_id, connector_name, status, external_account_label,
-                    credentials_encrypted, credential_salt, connect_url,
-                    connected_account_label
-                FROM user_connector_connections
-                WHERE user_id = ? AND status = ?
-                ORDER BY connector_name
-                """,
-                (user_id, status),
-            ).fetchall()
+            conditions.append("project_id = ?")
+            parameters.append(project_id)
+        if status is not None:
+            conditions.append("status = ?")
+            parameters.append(status)
+        rows = self.connection.execute(
+            f"""
+            SELECT
+                id, user_id, connector_name, project_id, status,
+                external_account_label, credentials_encrypted,
+                credential_salt, connect_url, connected_account_label
+            FROM user_connector_connections
+            WHERE {' AND '.join(conditions)}
+            ORDER BY connector_name
+            """,
+            parameters,
+        ).fetchall()
 
         return [connector_connection_from_row(row) for row in rows]
 
+    def list_project_connections_for_user(
+        self,
+        user_id: str,
+        *,
+        status: str | None = None,
+    ) -> list[ConnectorConnectionRecord]:
+        conditions = ["user_id = ?", "project_id IS NOT NULL"]
+        parameters: list[str] = [user_id]
+        if status is not None:
+            conditions.append("status = ?")
+            parameters.append(status)
+        rows = self.connection.execute(
+            f"""
+            SELECT
+                id, user_id, connector_name, project_id, status,
+                external_account_label, credentials_encrypted,
+                credential_salt, connect_url, connected_account_label
+            FROM user_connector_connections
+            WHERE {' AND '.join(conditions)}
+            ORDER BY project_id, connector_name
+            """,
+            parameters,
+        ).fetchall()
+        return [connector_connection_from_row(row) for row in rows]
+
     def connected_service_names(self, user_id: str) -> set[str]:
+        return self.global_connected_service_names(user_id)
+
+    def global_connected_service_names(self, user_id: str) -> set[str]:
         return {
             connection.connector_name
             for connection in self.list_connections_for_user(
@@ -562,6 +603,30 @@ class ConnectorRepository:
                 status="connected",
             )
         }
+
+    def project_connected_service_names(
+        self,
+        user_id: str,
+        project_id: str,
+    ) -> set[str]:
+        return {
+            connection.connector_name
+            for connection in self.list_connections_for_user(
+                user_id,
+                status="connected",
+                project_id=project_id,
+            )
+        }
+
+    def effective_connected_service_names(
+        self,
+        user_id: str,
+        project_id: str | None = None,
+    ) -> set[str]:
+        names = self.global_connected_service_names(user_id)
+        if project_id is not None:
+            names.update(self.project_connected_service_names(user_id, project_id))
+        return names
 
 
 class AssistantSessionRepository:
@@ -1851,6 +1916,7 @@ def connector_connection_from_row(row: sqlite3.Row) -> ConnectorConnectionRecord
         id=row["id"],
         user_id=row["user_id"],
         connector_name=row["connector_name"],
+        project_id=row["project_id"] if "project_id" in keys else None,
         status=row["status"],
         external_account_label=row["external_account_label"],
         credentials_encrypted=row["credentials_encrypted"],

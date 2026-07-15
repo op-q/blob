@@ -178,6 +178,9 @@ export async function fetchWorkRun(
 
 export type BlobConnectorInfo = {
   authType: string | null;
+  connectProjectId: string | null;
+  connectProjectName: string | null;
+  connectScope: string | null;
   keyUrl: string | null;
   label: string | null;
   name: string;
@@ -206,6 +209,8 @@ export async function fetchConnectorInfo(
     }
 
     const data = (await response.json()) as Record<string, unknown>;
+    const connectScopes = objectOrNull(data.connect_scopes);
+    const connectScope = objectOrNull(connectScopes?.[connector]);
     const rows = Array.isArray(data.connectors) ? data.connectors : [];
     for (const row of rows) {
       const record = objectOrNull(row);
@@ -214,10 +219,25 @@ export async function fetchConnectorInfo(
       }
       return {
         authType: stringOrNull(record.auth_type),
+        connectProjectId: stringOrNull(connectScope?.project_id),
+        connectProjectName: stringOrNull(connectScope?.project_name),
+        connectScope: stringOrNull(connectScope?.scope),
         keyUrl: stringOrNull(record.key_url),
         label: stringOrNull(record.label),
         name: connector,
         status: stringOrNull(record.status)
+      };
+    }
+    if (connector === "mcp" && connectScope) {
+      return {
+        authType: "mcp",
+        connectProjectId: stringOrNull(connectScope.project_id),
+        connectProjectName: stringOrNull(connectScope.project_name),
+        connectScope: stringOrNull(connectScope.scope),
+        keyUrl: null,
+        label: "MCP server",
+        name: connector,
+        status: null
       };
     }
     return null;
@@ -231,6 +251,7 @@ export type BlobMcpAdmitFields = {
   command: string;
   docsUrl: string;
   name: string;
+  projectId?: string | null;
   url: string;
 };
 
@@ -259,6 +280,7 @@ export async function admitMcpConnector(
       command: fields.command.trim(),
       docs_url: fields.docsUrl.trim(),
       name: fields.name.trim(),
+      project_id: fields.projectId ?? undefined,
       url: fields.url.trim()
     }),
     headers,
@@ -289,7 +311,8 @@ export async function connectConnector(
   apiUrl: string,
   accessToken: string | null | undefined,
   connector: string,
-  key: string
+  key: string,
+  projectId?: string | null
 ): Promise<BlobTurnResult> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json"
@@ -301,7 +324,7 @@ export async function connectConnector(
   const response = await fetch(
     `${apiUrl}/v1/connectors/${encodeURIComponent(connector)}/connect`,
     {
-      body: JSON.stringify({ key }),
+      body: JSON.stringify({ key, project_id: projectId ?? undefined }),
       headers,
       method: "POST"
     }

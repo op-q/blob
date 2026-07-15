@@ -30,6 +30,7 @@ from server.storage.repositories import (
     AutopilotActivityRecord,
     AutopilotActivityRepository,
     AutopilotPermissionRepository,
+    ConnectorConnectionRecord,
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
@@ -219,11 +220,19 @@ class AssistantRuntime:
     reply_cache: dict[str, list[CachedReply]] = field(default_factory=dict)
     seen_speech_counts: dict[str, int] = field(default_factory=dict)
     pending_approvals: dict[str, ServiceRequest] = field(default_factory=dict)
+    pending_approval_project_ids: dict[str, str | None] = field(default_factory=dict)
     pending_tool_approval_ids: set[str] = field(default_factory=set)
     activity_events: list[ServiceActivityEvent] = field(default_factory=list)
     current_project_id: str | None = None
     idle_nudge_count: int = 0
     pending_mcp_server_names: dict[str, str] = field(default_factory=dict)
+    pending_connector_scope_name: str | None = None
+    pending_connector_scope_project_id: str | None = None
+    pending_connector_scope_status: str = "connected"
+    pending_connector_scope_credential: str | None = None
+    pending_connector_scope_connect_immediately: bool = False
+    pending_mcp_candidate: ConnectorAdmissionRequest | None = None
+    prepared_connector_scopes: dict[str, str | None] = field(default_factory=dict)
     autopilot_loop: AutopilotLoopState = field(default_factory=AutopilotLoopState)
     # The latest successful Codex answer, kept so "open a PR" can turn the
     # proposed change into a GitHub branch + pull request without re-asking.
@@ -330,6 +339,18 @@ class AssistantRuntime:
                 source="server-briefing",
             )
 
+        connector_scope_response = self.respond_to_connector_scope_answer(
+            text,
+            command,
+        )
+        if connector_scope_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                connector_scope_response,
+                source="server",
+            )
+
         # Meet-and-remember runs before other reflexes: capturing the name beats
         # the connect/codex captures, and asking on a first greeting beats the
         # plain greeting ladder.
@@ -418,6 +439,10 @@ class AssistantRuntime:
         )
         if connector_status_response is not None:
             return self.finalize_response(text, command, connector_status_response)
+
+        disconnect_response = self.respond_to_disconnect_intent(text, command)
+        if disconnect_response is not None:
+            return self.finalize_response(text, command, disconnect_response)
 
         connect_response = self.respond_to_connect_intent(text, command)
         if connect_response is not None:
@@ -1209,26 +1234,19 @@ class AssistantRuntime:
             project = self.project_repository.get(project_id)
             if project is None or project.user_id != self.project_user_id:
                 raise ValueError("scheduled project target is unavailable")
-        account_connected = self.current_connected_services()
+        context_project_id = project.id if project is not None else None
+        effective_connected = self.current_connected_services(context_project_id)
         if project is None:
             profile = self.ensure_user_profile_memory()
             context = profile.content if profile is not None else ""
-            eligible = set(account_connected)
+            eligible = set(effective_connected)
             title = "Briefing"
         else:
             overview = self.project_overview_note(project)
             context = overview.body if overview is not None else ""
-            project_connected = {
-                row.connector_name
-                for row in (
-                    self.project_repository.list_connectors(project.id)
-                    if self.project_repository is not None
-                    else []
-                )
-                if row.status == "connected"
-            }
-            eligible = project_connected.intersection(
-                account_connected.union(ConnectorPolicyGate.internal_services)
+            project_sources = set(self.project_connector_names(project.id))
+            eligible = project_sources.intersection(
+                effective_connected.union(ConnectorPolicyGate.internal_services)
             )
             title = f"{project.name} briefing"
 
@@ -1251,7 +1269,8 @@ class AssistantRuntime:
                     service_name="weather",
                     action_name="current",
                     parameters={"location": inputs.location},
-                )
+                ),
+                project_id=context_project_id,
             )
             if execution.result is not None and execution.result.ok:
                 weather = dict(execution.result.data)
@@ -1263,7 +1282,8 @@ class AssistantRuntime:
                     service_name="calendar",
                     action_name="list_events",
                     parameters={"max_results": 8},
-                )
+                ),
+                project_id=context_project_id,
             )
             if execution.result is not None and execution.result.ok:
                 raw_events = execution.result.data.get("events")
@@ -1287,7 +1307,8 @@ class AssistantRuntime:
                         service_name="rss",
                         action_name="read_feed",
                         parameters={"url": url, "limit": 8},
-                    )
+                    ),
+                    project_id=context_project_id,
                 )
                 if execution.result is None or not execution.result.ok:
                     continue
@@ -1935,10 +1956,25 @@ class AssistantRuntime:
             connector_connect_name, raw_credential = connector_connect_result
             if not connector_connect_name:
                 return self.respond_with_connector_connect_help(command)
+            choice = connector_scope_choice(command)
+            project = self.current_project()
+            if choice == "project" and project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Connector scope",
+                    speech="No current project. Enter one first, or connect it globally.",
+                )
+            if project is not None and choice is None:
+                return self.ask_connector_scope(
+                    connector_connect_name,
+                    raw_credential=raw_credential,
+                    connect_immediately=True,
+                )
             return self.respond_to_connector_connection_change(
                 connector_connect_name,
                 status="connected",
                 raw_credential=raw_credential,
+                project_id=project.id if choice == "project" else None,
             )
 
         connector_disconnect_name = parse_connector_connection_command(
@@ -1946,19 +1982,47 @@ class AssistantRuntime:
             prefixes=("/disconnect connector ", "/remove connector "),
         )
         if connector_disconnect_name is not None:
+            choice = connector_scope_choice(command)
+            project = self.current_project()
+            if choice == "project" and project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Connector scope",
+                    speech="No current project. Enter one first, or disconnect it globally.",
+                )
+            if project is not None and choice is None:
+                return self.ask_connector_scope(
+                    connector_disconnect_name,
+                    status="not_connected",
+                    connect_immediately=True,
+                )
             return self.respond_to_connector_connection_change(
                 connector_disconnect_name,
                 status="not_connected",
+                project_id=project.id if choice == "project" else None,
             )
 
-        if command in {
+        scope_stripped_command = remove_connector_scope_phrases(command)
+        if scope_stripped_command in {
             "connect mcp",
             "connect an mcp server",
             "add mcp",
             "add mcp server",
             "add an mcp server",
         }:
-            return self.respond_with_mcp_connect_prompt()
+            choice = connector_scope_choice(command)
+            project = self.current_project()
+            if project is not None and choice is None:
+                return self.ask_connector_scope("mcp")
+            if choice == "project" and project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="MCP scope",
+                    speech="No current project. Enter one first, or add it globally.",
+                )
+            return self.respond_with_mcp_connect_prompt(
+                project_id=project.id if choice == "project" else None,
+            )
 
         mcp_admission_prefixes = (
             "connect mcp ",
@@ -1968,9 +2032,27 @@ class AssistantRuntime:
         )
         for prefix in mcp_admission_prefixes:
             if command.startswith(prefix):
-                raw_candidate = text[len(prefix) :].strip()
+                raw_candidate = remove_connector_scope_phrases(
+                    text[len(prefix) :].strip()
+                )
                 candidate = parse_mcp_candidate(raw_candidate)
-                _, admission_response = self.admit_mcp_candidate(candidate)
+                choice = connector_scope_choice(command)
+                project = self.current_project()
+                if project is not None and choice is None:
+                    return self.ask_connector_scope(
+                        "mcp",
+                        mcp_candidate=candidate,
+                    )
+                if choice == "project" and project is None:
+                    return AssistantResponse(
+                        face_state=FaceState.CONFUSED,
+                        caption="MCP scope",
+                        speech="No current project. Enter one first, or add it globally.",
+                    )
+                _, admission_response = self.admit_mcp_candidate(
+                    candidate,
+                    project_id=project.id if choice == "project" else None,
+                )
                 return admission_response
 
         admission_prefixes = (
@@ -2327,6 +2409,20 @@ class AssistantRuntime:
         if self.project_repository is None or self.project_user_id is None:
             return _no_project_storage_response()
 
+        if action == "exit":
+            self.current_project_id = None
+            self.reflex_state.awaiting_name = False
+            if self.user_repository is not None:
+                self.user_repository.set_current_project_id(
+                    self.project_user_id,
+                    None,
+                )
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Global",
+                speech="Back to global — no current project.",
+            )
+
         if action == "plan":
             if self.project_note_repository is None:
                 return _no_project_storage_response()
@@ -2393,7 +2489,7 @@ class AssistantRuntime:
                     caption="Project",
                     speech='No current project. Say "create project <name>" or "enter project <name>".',
                 )
-            connectors = self.project_repository.list_connectors(project.id)
+            connectors = self.project_connector_names(project.id)
             notes: list[ProjectNoteRecord] = []
             if self.project_note_repository is not None:
                 self.ensure_project_overview_note(project)
@@ -2466,7 +2562,7 @@ class AssistantRuntime:
                     speech=f'No project named "{payload}".',
                 )
             self.enter_project(project)
-            connectors = self.project_repository.list_connectors(project.id)
+            connectors = self.project_connector_names(project.id)
             notes: list[ProjectNoteRecord] = []
             if self.project_note_repository is not None:
                 notes = self.project_note_repository.list_for_project(project.id)
@@ -2762,6 +2858,27 @@ class AssistantRuntime:
                 project.id,
             )
 
+    def project_connector_names(self, project_id: str) -> list[str]:
+        names = {
+            row.connector_name
+            for row in (
+                self.project_repository.list_connectors(project_id)
+                if self.project_repository is not None
+                else []
+            )
+            if row.status == "connected"
+        }
+        if self.connector_repository is not None and self.connector_user_id is not None:
+            names.update(
+                connection.connector_name
+                for connection in self.connector_repository.list_connections_for_user(
+                    self.connector_user_id,
+                    status="connected",
+                    project_id=project_id,
+                )
+            )
+        return sorted(names)
+
     def project_overview_note(
         self,
         project: ProjectRecord,
@@ -2875,7 +2992,12 @@ class AssistantRuntime:
             speech=format_web_search_result(execution.result),
         )
 
-    def respond_with_codex(self, request: ServiceRequest) -> AssistantResponse:
+    def respond_with_codex(
+        self,
+        request: ServiceRequest,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> AssistantResponse:
         prompt = str(
             request.parameters.get("prompt")
             or request.parameters.get("task")
@@ -2888,9 +3010,12 @@ class AssistantRuntime:
                 speech='Tell Codex what to do, e.g. /codex how do I debounce in React.',
             )
 
-        execution = self.execute_connector(request)
+        execution = self.execute_connector(request, project_id=project_id)
         if execution.approval_request is not None:
             self.pending_approvals[execution.approval_request.id] = request
+            self.pending_approval_project_ids[execution.approval_request.id] = (
+                self.project_id_for_context(project_id)
+            )
             return response_for_connector_execution(execution, caption="Codex")
         if execution.result is None:
             return response_for_connector_execution(execution, caption="Codex")
@@ -2926,7 +3051,12 @@ class AssistantRuntime:
             content=format_codex_result(result),
         )
 
-    def respond_with_github(self, request: ServiceRequest) -> AssistantResponse:
+    def respond_with_github(
+        self,
+        request: ServiceRequest,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> AssistantResponse:
         if request.action_name == "open_pr":
             repo = str(request.parameters.get("repo") or "").strip()
             title = str(request.parameters.get("title") or "").strip()
@@ -2961,9 +3091,12 @@ class AssistantRuntime:
                 approved=request.approved,
             )
 
-        execution = self.execute_connector(request)
+        execution = self.execute_connector(request, project_id=project_id)
         if execution.approval_request is not None:
             self.pending_approvals[execution.approval_request.id] = request
+            self.pending_approval_project_ids[execution.approval_request.id] = (
+                self.project_id_for_context(project_id)
+            )
             return response_for_connector_execution(execution, caption="GitHub")
         if execution.result is None:
             return response_for_connector_execution(execution, caption="GitHub")
@@ -3005,10 +3138,18 @@ class AssistantRuntime:
             speech=format_notes_result(result),
         )
 
-    def respond_with_calendar(self, request: ServiceRequest) -> AssistantResponse:
-        execution = self.execute_connector(request)
+    def respond_with_calendar(
+        self,
+        request: ServiceRequest,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> AssistantResponse:
+        execution = self.execute_connector(request, project_id=project_id)
         if execution.approval_request is not None:
             self.pending_approvals[execution.approval_request.id] = request
+            self.pending_approval_project_ids[execution.approval_request.id] = (
+                self.project_id_for_context(project_id)
+            )
             return response_for_connector_execution(execution, caption="Calendar")
 
         if execution.result is None:
@@ -3020,12 +3161,40 @@ class AssistantRuntime:
             speech=format_calendar_result(execution.result),
         )
 
-    def execute_connector(self, request: ServiceRequest) -> ConnectorExecution:
-        request_with_creds = _inject_credentials(request, self.connector_credentials(request.service_name))
+    def execute_connector(
+        self,
+        request: ServiceRequest,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> ConnectorExecution:
+        use_legacy_global_call = (
+            project_id is _CURRENT_PROJECT_CONTEXT
+            or (project_id is None and self.current_project() is None)
+        )
+        credentials = (
+            self.connector_credentials(request.service_name)
+            if use_legacy_global_call
+            else self.connector_credentials(
+                request.service_name,
+                project_id=project_id,
+            )
+        )
+        request_with_creds = _inject_credentials(request, credentials)
         execution = ConnectorExecutor(
             self.service_registry,
-            connected_services=self.current_connected_services(),
+            connected_services=self.current_connected_services(project_id),
         ).execute(request_with_creds)
+        if execution.decision.status == ConnectorExecutionStatus.CONNECTION_REQUIRED:
+            reason = self.connector_scope_refusal(request.service_name, project_id)
+            execution = replace(
+                execution,
+                decision=replace(execution.decision, reason=reason),
+                activity_event=(
+                    replace(execution.activity_event, summary=reason)
+                    if execution.activity_event is not None
+                    else None
+                ),
+            )
         if execution.activity_event is not None:
             self.activity_events.append(execution.activity_event)
             del self.activity_events[:-50]
@@ -3057,6 +3226,9 @@ class AssistantRuntime:
         execution = self.execute_connector(request)
         if execution.approval_request is not None:
             self.pending_approvals[execution.approval_request.id] = request
+            self.pending_approval_project_ids[execution.approval_request.id] = (
+                self.project_id_for_context()
+            )
             self.pending_tool_approval_ids.add(execution.approval_request.id)
         if execution.result is None:
             return response_for_tool_execution(
@@ -3145,6 +3317,7 @@ class AssistantRuntime:
 
         request = self.pending_approvals.pop(approval_id, None)
         if request is None:
+            self.pending_approval_project_ids.pop(approval_id, None)
             self.pending_tool_approval_ids.discard(approval_id)
             return AssistantResponse(
                 face_state=FaceState.CONFUSED,
@@ -3152,6 +3325,10 @@ class AssistantRuntime:
                 speech=f'No pending approval matched "{approval_id}".',
             )
 
+        approval_project_id = self.pending_approval_project_ids.pop(
+            approval_id,
+            _CURRENT_PROJECT_CONTEXT,
+        )
         approved_request = ServiceRequest(
             service_name=request.service_name,
             action_name=request.action_name,
@@ -3160,7 +3337,10 @@ class AssistantRuntime:
         )
         if approval_id in self.pending_tool_approval_ids:
             self.pending_tool_approval_ids.discard(approval_id)
-            execution = self.execute_connector(approved_request)
+            execution = self.execute_connector(
+                approved_request,
+                project_id=approval_project_id,
+            )
             if execution.result is None:
                 return response_for_connector_execution(execution, caption="Approval")
             return response_for_tool_result(
@@ -3169,13 +3349,25 @@ class AssistantRuntime:
                 caption=connector_label(approved_request.service_name),
             )
         if request.service_name == "calendar":
-            return self.respond_with_calendar(approved_request)
+            return self.respond_with_calendar(
+                approved_request,
+                project_id=approval_project_id,
+            )
         if request.service_name == "codex_cloud":
-            return self.respond_with_codex(approved_request)
+            return self.respond_with_codex(
+                approved_request,
+                project_id=approval_project_id,
+            )
         if request.service_name == "github":
-            return self.respond_with_github(approved_request)
+            return self.respond_with_github(
+                approved_request,
+                project_id=approval_project_id,
+            )
 
-        execution = self.execute_connector(approved_request)
+        execution = self.execute_connector(
+            approved_request,
+            project_id=approval_project_id,
+        )
         if execution.result is None:
             return response_for_connector_execution(execution, caption="Approval")
 
@@ -3211,21 +3403,144 @@ class AssistantRuntime:
             ),
         )
 
-    def current_connected_services(self) -> set[str]:
-        if self.connector_repository is None or self.connector_user_id is None:
-            return set(self.connected_services)
+    def project_for_context(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> ProjectRecord | None:
+        if project_id is _CURRENT_PROJECT_CONTEXT:
+            return self.current_project()
+        if project_id is None or self.project_repository is None:
+            return None
+        project = self.project_repository.get(str(project_id))
+        expected_user_id = self.project_user_id or self.queued_task_user_id
+        if project is None or project.user_id != expected_user_id:
+            return None
+        return project
 
-        return {
-            connection.connector_name
+    def project_id_for_context(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> str | None:
+        project = self.project_for_context(project_id)
+        return project.id if project is not None else None
+
+    def effective_connector_connections(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> dict[str, ConnectorConnectionRecord]:
+        if self.connector_repository is None or self.connector_user_id is None:
+            return {}
+
+        connections = {
+            connection.connector_name: connection
             for connection in self.connector_repository.list_connections_for_user(
                 self.connector_user_id,
                 status="connected",
             )
             if _connector_connection_is_effectively_connected(connection)
         }
+        resolved_project_id = self.project_id_for_context(project_id)
+        if resolved_project_id is None:
+            return connections
 
-    def connector_statuses(self) -> list[dict[str, object]]:
-        connected_services = self.current_connected_services()
+        for connection in self.connector_repository.list_connections_for_user(
+            self.connector_user_id,
+            status="connected",
+            project_id=resolved_project_id,
+        ):
+            if _connector_connection_is_effectively_connected(connection):
+                connections[connection.connector_name] = connection
+        return connections
+
+    def current_connected_services(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> set[str]:
+        if self.connector_repository is None or self.connector_user_id is None:
+            return set(self.connected_services)
+        return set(self.effective_connector_connections(project_id))
+
+    def connector_scope_label(
+        self,
+        connector_name: str,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> str:
+        if connector_name in ConnectorPolicyGate.internal_services:
+            return "built-in"
+        if self.connector_repository is None or self.connector_user_id is None:
+            return "global" if connector_name in self.connected_services else "none"
+
+        effective = self.effective_connector_connections(project_id).get(connector_name)
+        if effective is not None:
+            if effective.project_id is None:
+                return "global"
+            project = self.project_for_context(effective.project_id)
+            return f"project {project.name}" if project is not None else "project"
+
+        project_names = self.connector_project_scope_names(connector_name)
+        if len(project_names) == 1:
+            return f"project {project_names[0]} only"
+        if project_names:
+            return f"projects {', '.join(project_names)} only"
+        return "none"
+
+    def connector_project_scope_names(self, connector_name: str) -> list[str]:
+        if (
+            self.connector_repository is None
+            or self.connector_user_id is None
+            or self.project_repository is None
+        ):
+            return []
+        names: list[str] = []
+        for connection in self.connector_repository.list_project_connections_for_user(
+            self.connector_user_id,
+            status="connected",
+        ):
+            if (
+                connection.connector_name != connector_name
+                or not _connector_connection_is_effectively_connected(connection)
+                or connection.project_id is None
+            ):
+                continue
+            project = self.project_repository.get(connection.project_id)
+            if project is not None and project.user_id == self.connector_user_id:
+                names.append(project.name)
+        return sorted(set(names), key=str.lower)
+
+    def connector_scope_refusal(
+        self,
+        connector_name: str,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> str:
+        display_name = connector_display_name(connector_name)
+        project = self.project_for_context(project_id)
+        requested_scope = (
+            f"project {project.name}" if project is not None else "global mode"
+        )
+        project_names = self.connector_project_scope_names(connector_name)
+        if len(project_names) == 1:
+            return (
+                f"{display_name} is connected to project {project_names[0]} only, "
+                f"so it is unavailable in {requested_scope}."
+            )
+        if project_names:
+            return (
+                f"{display_name} is connected to projects "
+                f"{', '.join(project_names)} only, so it is unavailable in "
+                f"{requested_scope}."
+            )
+        if project is not None:
+            return (
+                f"{display_name} is not connected yet for project {project.name} "
+                "or globally."
+            )
+        return f"{display_name} is not connected yet in global mode."
+
+    def connector_statuses(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> list[dict[str, object]]:
+        connected_services = self.current_connected_services(project_id)
         statuses: list[dict[str, object]] = []
         for connector in self.service_registry.all():
             status = self.connector_status_for(
@@ -3238,6 +3553,7 @@ class AssistantRuntime:
                 "status": status,
                 "auth_type": auth_type_for_runtime_connector(connector.name),
                 "action_count": len(connector.actions),
+                "scope": self.connector_scope_label(connector.name, project_id),
             }
             key_url = connector_key_url(connector.name)
             if key_url is not None:
@@ -3250,13 +3566,14 @@ class AssistantRuntime:
         connector_name: str,
         *,
         connected_services: set[str] | None = None,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
     ) -> str:
         if connector_name in ConnectorPolicyGate.internal_services:
             return "internal"
 
         connected = connected_services
         if connected is None:
-            connected = self.current_connected_services()
+            connected = self.current_connected_services(project_id)
 
         if connector_name in connected:
             return "connected"
@@ -3264,15 +3581,40 @@ class AssistantRuntime:
         if self.connector_repository is None or self.connector_user_id is None:
             return "not_connected"
 
+        return "not_connected"
+
+    def connector_status_for_exact_scope(
+        self,
+        connector_name: str,
+        *,
+        project_id: str | None = None,
+    ) -> str:
+        """Return stored connection status for exactly one editable scope.
+
+        Runtime execution normally wants the effective union of global and
+        current-project connections. Connect and disconnect endpoints instead
+        need to confirm the exact row they just edited so a global fallback
+        cannot mask a failed project-scoped change.
+        """
+        if connector_name in ConnectorPolicyGate.internal_services:
+            return "internal"
+        if self.connector_repository is None or self.connector_user_id is None:
+            return (
+                "connected"
+                if project_id is None and connector_name in self.connected_services
+                else "not_connected"
+            )
         connection = self.connector_repository.get_connection(
             self.connector_user_id,
             connector_name,
+            project_id=project_id,
         )
-        if connection is None:
-            return "not_connected"
-        if not _connector_connection_is_effectively_connected(connection):
-            return "not_connected"
-        return connection.status
+        return (
+            "connected"
+            if connection is not None
+            and _connector_connection_is_effectively_connected(connection)
+            else "not_connected"
+        )
 
     def respond_with_connector_status(self) -> AssistantResponse:
         return AssistantResponse(
@@ -3319,8 +3661,10 @@ class AssistantRuntime:
             "name, or imply any other service as connectable):",
         ]
         for status in statuses:
+            scope = str(status.get("scope") or "none")
             lines.append(
-                f"- {connector_display_name(str(status['name']))}: {status['status']}"
+                f"- {connector_display_name(str(status['name']))}: "
+                f"{status['status']} ({scope})"
             )
         lines.append(
             "Never deny that a listed connector can be connected, and never invent "
@@ -3389,6 +3733,201 @@ class AssistantRuntime:
             "pull out the right part when it actually helps."
         )
 
+    def ask_connector_scope(
+        self,
+        connector_name: str,
+        *,
+        status: str = "connected",
+        raw_credential: str | None = None,
+        connect_immediately: bool = False,
+        mcp_candidate: ConnectorAdmissionRequest | None = None,
+    ) -> AssistantResponse:
+        project = self.current_project()
+        if project is None:
+            raise ValueError("a current project is required for a scope question")
+        self.pending_connector_scope_name = connector_name
+        self.pending_connector_scope_project_id = project.id
+        self.pending_connector_scope_status = status
+        self.pending_connector_scope_credential = raw_credential
+        self.pending_connector_scope_connect_immediately = connect_immediately
+        self.pending_mcp_candidate = mcp_candidate
+        action = "connect" if status == "connected" else "disconnect"
+        display_name = (
+            "this MCP server"
+            if connector_name == "mcp"
+            else connector_display_name(connector_name)
+        )
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Connector scope",
+            speech=(
+                f"Should I {action} {display_name} to project {project.name} "
+                "only, or globally?"
+            ),
+            current_project=project.name,
+        )
+
+    def clear_pending_connector_scope(self) -> None:
+        self.pending_connector_scope_name = None
+        self.pending_connector_scope_project_id = None
+        self.pending_connector_scope_status = "connected"
+        self.pending_connector_scope_credential = None
+        self.pending_connector_scope_connect_immediately = False
+        self.pending_mcp_candidate = None
+
+    def respond_to_connector_scope_answer(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        connector_name = self.pending_connector_scope_name
+        if connector_name is None:
+            return None
+        if command.strip(".! ") in {"cancel", "never mind", "nevermind", "stop"}:
+            self.clear_pending_connector_scope()
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector scope cancelled",
+                speech="Okay. I left the connector scopes alone.",
+            )
+
+        scope = connector_scope_choice(command)
+        if scope is None:
+            project = self.project_for_context(
+                self.pending_connector_scope_project_id
+            )
+            project_name = project.name if project is not None else "that project"
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Connector scope",
+                speech=(
+                    f"I still need one scope: project {project_name} only, "
+                    "or globally?"
+                ),
+                current_project=project.name if project is not None else None,
+            )
+
+        selected_project_id = (
+            self.pending_connector_scope_project_id if scope == "project" else None
+        )
+        status = self.pending_connector_scope_status
+        raw_credential = self.pending_connector_scope_credential
+        connect_immediately = self.pending_connector_scope_connect_immediately
+        mcp_candidate = self.pending_mcp_candidate
+        self.clear_pending_connector_scope()
+
+        if selected_project_id is not None and self.project_for_context(
+            selected_project_id
+        ) is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Project unavailable",
+                speech="That project is gone, so I did not change any connector scope.",
+            )
+
+        self.prepared_connector_scopes[connector_name] = selected_project_id
+        if connector_name == "mcp":
+            if mcp_candidate is not None:
+                return self.admit_mcp_candidate(
+                    mcp_candidate,
+                    project_id=selected_project_id,
+                )[1]
+            return self.respond_with_mcp_connect_prompt(
+                project_id=selected_project_id,
+            )
+        if status == "not_connected" or connect_immediately:
+            return self.respond_to_connector_connection_change(
+                connector_name,
+                status=status,
+                raw_credential=raw_credential,
+                project_id=selected_project_id,
+            )
+        return self.connector_connect_prompt_response(
+            connector_name,
+            project_id=selected_project_id,
+        )
+
+    def connector_connect_prompt_response(
+        self,
+        connector_name: str,
+        *,
+        project_id: str | None,
+        display_name: str | None = None,
+    ) -> AssistantResponse:
+        display_name = display_name or connector_display_name(connector_name)
+        if self.connector_status_for_exact_scope(
+            connector_name,
+            project_id=project_id,
+        ) == "connected":
+            scope = self.connector_scope_description(project_id)
+            if project_id is None:
+                speech = (
+                    f"{display_name} is already connected for your account "
+                    "(global)."
+                )
+            else:
+                speech = f"{display_name} is already connected {scope}."
+            return AssistantResponse(
+                face_state=FaceState.HAPPY,
+                caption="Connect",
+                speech=speech,
+            )
+
+        step = _connector_connect_prompt(connector_name) or (
+            f"Use the approved connector UI for {display_name}. "
+            "I do not take keys or passwords in chat."
+        )
+        scope = self.connector_scope_description(project_id)
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Connect",
+            speech=(
+                f"{display_name} is not connected {scope} yet. "
+                f"This will connect it {scope}. {step}"
+            ),
+            needs_connect=connector_name,
+            current_project=(
+                self.project_for_context(project_id).name
+                if project_id is not None
+                and self.project_for_context(project_id) is not None
+                else None
+            ),
+        )
+
+    def connector_scope_description(self, project_id: str | None) -> str:
+        project = self.project_for_context(project_id)
+        if project is not None:
+            return f"to project {project.name} only"
+        return "globally"
+
+    def prepared_connector_scope_payloads(self) -> dict[str, dict[str, object]]:
+        payloads: dict[str, dict[str, object]] = {}
+        connector_names = set(self.service_registry.names()).union({"mcp"})
+        project = self.current_project()
+        for connector_name in connector_names:
+            if connector_name not in self.prepared_connector_scopes:
+                payloads[connector_name] = (
+                    {"scope": "global"}
+                    if project is None
+                    else {
+                        "scope": "unselected",
+                        "project_name": project.name,
+                    }
+                )
+                continue
+            project_id = self.prepared_connector_scopes[connector_name]
+            if project_id is None:
+                payloads[connector_name] = {"scope": "global"}
+                continue
+            project = self.project_for_context(project_id)
+            if project is not None:
+                payloads[connector_name] = {
+                    "scope": "project",
+                    "project_id": project.id,
+                    "project_name": project.name,
+                }
+        return payloads
+
     def respond_to_connect_intent(
         self, text: str, command: str
     ) -> AssistantResponse | None:
@@ -3431,12 +3970,6 @@ class AssistantRuntime:
 
         status = status_by_name.get(target, "not_connected")
         display_name = connector_display_name_for_request(target, command)
-        if status == "connected":
-            return AssistantResponse(
-                face_state=FaceState.HAPPY,
-                caption="Connect",
-                speech=self.connected_connector_speech(target, display_name),
-            )
         if status == "internal":
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
@@ -3444,17 +3977,23 @@ class AssistantRuntime:
                 speech=f"{display_name} is built in — nothing to connect. It just works.",
             )
 
-        step = _connector_connect_prompt(target)
-        if step is None:
-            step = (
-                f"You connect {display_name} from the approved connector UI. "
-                "I never take keys or passwords in chat."
+        choice = connector_scope_choice(command)
+        current_project = self.current_project()
+        if choice == "project" and current_project is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Connector scope",
+                speech="No current project. Enter one first, or say connect it globally.",
             )
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Connect",
-            speech=f"{display_name} is not connected yet. {step}",
-            needs_connect=target,
+        if current_project is not None and choice is None:
+            return self.ask_connector_scope(target)
+
+        project_id = current_project.id if choice == "project" else None
+        self.prepared_connector_scopes[target] = project_id
+        return self.connector_connect_prompt_response(
+            target,
+            project_id=project_id,
+            display_name=display_name,
         )
 
     def _recent_connector_mention(self, known: list[str]) -> str | None:
@@ -3484,8 +4023,8 @@ class AssistantRuntime:
                 face_state=FaceState.CONCERNED,
                 caption="Codex key",
                 speech=(
-                    f"There is no {display_name} key to check — it is not "
-                    f"connected yet. {step}"
+                    f"There is no {display_name} key available in this scope. "
+                    f"{self.connector_scope_refusal('codex_cloud')} {step}"
                 ),
                 needs_connect="codex_cloud",
             )
@@ -3549,7 +4088,7 @@ class AssistantRuntime:
                     f"Use the connector prompt for {display_name}. "
                     "I do not take keys or passwords in chat."
                 )
-            speech = f"{display_name} is not connected yet. {step}"
+            speech = f"{self.connector_scope_refusal(target)} {step}"
 
         return AssistantResponse(
             face_state=FaceState.FOCUSED,
@@ -3558,35 +4097,65 @@ class AssistantRuntime:
             needs_connect=target if status == "not_connected" else None,
         )
 
+    def respond_to_disconnect_intent(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if not _is_disconnect_intent(command):
+            return None
+        known = [str(status["name"]) for status in self.connector_statuses()]
+        target = _match_connector_alias(command, known)
+        if target is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Disconnect",
+                speech="Disconnect which connector? Name one from the connector list.",
+            )
+        if target in ConnectorPolicyGate.internal_services:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector built in",
+                speech=f"{connector_display_name(target)} is built in, so it has no connection to remove.",
+            )
+
+        choice = connector_scope_choice(command)
+        project = self.current_project()
+        if choice == "project" and project is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Connector scope",
+                speech="No current project. Enter one first, or disconnect it globally.",
+            )
+        if project is not None and choice is None:
+            return self.ask_connector_scope(
+                target,
+                status="not_connected",
+                connect_immediately=True,
+            )
+        return self.respond_to_connector_connection_change(
+            target,
+            status="not_connected",
+            project_id=project.id if choice == "project" else None,
+        )
+
     def connected_connector_speech(
         self,
         connector_name: str,
         display_name: str,
     ) -> str:
         project = self.current_project()
-        if connector_name == "codex_cloud":
-            if project is not None:
-                return (
-                    f"{display_name} is connected for your account. Current project: "
-                    f"{project.name}. I can use the existing key here, or we can set "
-                    "up project-specific config and permissions if you want it isolated."
-                )
-            return (
-                f"{display_name} is connected for your account. Tell me which project "
-                "should use it; I can reuse this key or help set up project-specific "
-                "config and permissions."
-            )
-
+        scope = self.connector_scope_label(connector_name)
+        if scope.startswith("project "):
+            return f"{display_name} is connected to {scope}."
         if project is not None:
             return (
-                f"{display_name} is connected for your account. Current project: "
-                f"{project.name}. Tell me whether to use it here or keep it global."
+                f"{display_name} is connected for your account (global). "
+                f"Current project: {project.name}; the global connection is "
+                "available here."
             )
 
-        return (
-            f"{display_name} is connected for your account. Tell me what project or "
-            "action should use it."
-        )
+        return f"{display_name} is connected for your account (global)."
 
     def capture_codex_prompt(self, text: str, command: str) -> AssistantResponse | None:
         """If we asked 'what should I send to Codex?', use this turn as the task."""
@@ -3715,12 +4284,15 @@ class AssistantRuntime:
         if not wants_codex:
             return None
 
-        if "codex_cloud" not in self.current_connected_services():
+        if "codex_cloud" not in self.current_connected_services(project_id):
             step = _connector_connect_prompt("codex_cloud")
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Codex",
-                speech=f"I can hand that to Codex, but it's not connected yet. {step}",
+                speech=(
+                    "I can hand that to Codex, but not from this scope. "
+                    f"{self.connector_scope_refusal('codex_cloud', project_id)} {step}"
+                ),
             )
 
         if coding_prompt is not None:
@@ -3729,7 +4301,8 @@ class AssistantRuntime:
                     coding_prompt,
                     project_id=project_id,
                     include_current_task=include_current_task,
-                )
+                ),
+                project_id=project_id,
             )
 
         # "use codex for this task" from a live task capsule: dispatch the
@@ -3772,18 +4345,7 @@ class AssistantRuntime:
         profile = self.ensure_user_profile_memory()
         if profile is not None and user_profile_has_details(profile):
             context_lines.append(f"User profile:\n{profile.content.strip()[:600]}")
-        if project_id is _CURRENT_PROJECT_CONTEXT:
-            project = self.current_project()
-        elif project_id is not None and self.project_repository is not None:
-            candidate = self.project_repository.get(str(project_id))
-            expected_user_id = self.project_user_id or self.queued_task_user_id
-            project = (
-                candidate
-                if candidate is not None and candidate.user_id == expected_user_id
-                else None
-            )
-        else:
-            project = None
+        project = self.project_for_context(project_id)
         if project is not None:
             line = f"Project: {project.name}"
             if project.description:
@@ -4588,13 +5150,19 @@ class AssistantRuntime:
         lines.extend(f"- {action}" for action in active)
         return "\n".join(lines)
 
-    def respond_with_mcp_connect_prompt(self) -> AssistantResponse:
+    def respond_with_mcp_connect_prompt(
+        self,
+        *,
+        project_id: str | None = None,
+    ) -> AssistantResponse:
         """Summon the client MCP input card instead of collecting details in chat."""
+        self.prepared_connector_scopes["mcp"] = project_id
+        scope = self.connector_scope_description(project_id)
         return AssistantResponse(
             face_state=FaceState.FOCUSED,
             caption="MCP",
             speech=(
-                "Adding an MCP server — nice, more tools for the pile. "
+                f"Adding an MCP server {scope} — nice, more tools for the pile. "
                 "Fill in the card: a name, plus the stdio command or the "
                 "server URL. I check it before anything runs."
             ),
@@ -4604,6 +5172,8 @@ class AssistantRuntime:
     def admit_mcp_candidate(
         self,
         candidate: ConnectorAdmissionRequest,
+        *,
+        project_id: str | None = None,
     ) -> tuple[ConnectorAdmissionDecision, AssistantResponse]:
         """Evaluate and persist one MCP candidate; shared by text and API paths.
 
@@ -4612,13 +5182,41 @@ class AssistantRuntime:
         """
         decision = evaluate_connector_candidate(candidate)
         proposal = self.persist_connector_admission(candidate, decision)
-        speech = format_connector_admission(decision)
+        content = format_connector_admission(decision)
         if proposal is not None:
-            speech = f"{speech}\n\nSaved connector: {proposal.name} ({proposal.status})"
+            content = f"{content}\n\nSaved connector: {proposal.name} ({proposal.status})"
+        if (
+            decision.is_greenlit
+            and proposal is not None
+            and self.connector_repository is not None
+            and self.connector_user_id is not None
+        ):
+            project = self.project_for_context(project_id)
+            if project_id is not None and project is None:
+                raise ValueError("MCP project scope is unavailable")
+            self.connector_repository.create_connection(
+                user_id=self.connector_user_id,
+                connector_name=proposal.name,
+                project_id=project_id,
+                status="connected",
+            )
+            if project is not None and self.project_repository is not None:
+                self.project_repository.add_connector(project.id, proposal.name)
+            content = (
+                f"{content}\nScope: {self.connector_scope_description(project_id)}"
+            )
+        self.prepared_connector_scopes.pop("mcp", None)
         return decision, AssistantResponse(
             face_state=face_state_for_admission(decision),
             caption=caption_for_admission(decision),
-            speech=speech,
+            speech="Checked it. The admission result and scope are below.",
+            content=content,
+            current_project=(
+                self.project_for_context(project_id).name
+                if project_id is not None
+                and self.project_for_context(project_id) is not None
+                else None
+            ),
         )
 
     def respond_to_mcp_discovery(self, raw_candidate: str) -> AssistantResponse:
@@ -4711,6 +5309,7 @@ class AssistantRuntime:
         *,
         status: str,
         raw_credential: str | None = None,
+        project_id: str | None = None,
     ) -> AssistantResponse:
         connector = self.service_registry.get(connector_name)
         if connector is None:
@@ -4734,6 +5333,32 @@ class AssistantRuntime:
                 speech=(
                     "Connector storage is not attached, so I cannot record "
                     f"{connector_name} as {status}."
+                ),
+            )
+
+        project = self.project_for_context(project_id)
+        if project_id is not None and project is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Project unavailable",
+                speech="That project is unavailable for this account, so nothing changed.",
+            )
+
+        existing = self.connector_repository.get_connection(
+            self.connector_user_id,
+            connector_name,
+            project_id=project_id,
+        )
+        if status == "not_connected" and (
+            existing is None or not _connector_connection_is_effectively_connected(existing)
+        ):
+            scope = self.connector_scope_description(project_id)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector unchanged",
+                speech=(
+                    f"{connector_display_name(connector_name)} was not connected "
+                    f"{scope}, so nothing changed."
                 ),
             )
 
@@ -4780,23 +5405,54 @@ class AssistantRuntime:
         self.connector_repository.create_connection(
             user_id=self.connector_user_id,
             connector_name=connector_name,
+            project_id=project_id,
             status=status,
             credentials_encrypted=credentials_encrypted,
             credential_salt=credential_salt,
         )
+        if (
+            status == "connected"
+            and project is not None
+            and self.project_repository is not None
+        ):
+            self.project_repository.add_connector(project.id, connector_name)
+        self.prepared_connector_scopes.pop(connector_name, None)
 
         # Codex Cloud is a delegated coding tool, not Blob's brain. Connecting it
         # must not replace the reasoning provider — Blob keeps its own (Ollama)
         # brain and calls Codex as a friend via the `/codex` command. The stored
         # key is only used to authenticate codex_cloud connector actions.
 
-        verb = "connected" if status == "connected" else "disconnected"
+        scope = self.connector_scope_description(project_id)
         suffix = " Your key is stored encrypted." if credentials_encrypted else ""
+        if status == "connected":
+            speech = f"{connector_name} is now connected {scope}.{suffix}"
+        else:
+            remaining = self.connector_remaining_scope_description(connector_name)
+            speech = f"{connector_name} is now disconnected {scope}."
+            if remaining:
+                speech = f"{speech} It remains connected {remaining}."
         return AssistantResponse(
             face_state=FaceState.DONE,
             caption="Connector updated",
-            speech=f"{connector_name} is now {verb}.{suffix}",
+            speech=speech,
         )
+
+    def connector_remaining_scope_description(self, connector_name: str) -> str:
+        scopes: list[str] = []
+        if self.connector_repository is None or self.connector_user_id is None:
+            return ""
+        global_connection = self.connector_repository.get_connection(
+            self.connector_user_id,
+            connector_name,
+        )
+        if global_connection is not None and _connector_connection_is_effectively_connected(
+            global_connection
+        ):
+            scopes.append("globally")
+        project_names = self.connector_project_scope_names(connector_name)
+        scopes.extend(f"to project {name}" for name in project_names)
+        return " and ".join(scopes)
 
     def respond_with_connector_connect_help(self, command: str) -> AssistantResponse:
         return AssistantResponse(
@@ -4805,13 +5461,16 @@ class AssistantRuntime:
             speech=connector_command_help(),
         )
 
-    def connector_credentials(self, connector_name: str) -> dict:
+    def connector_credentials(
+        self,
+        connector_name: str,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> dict:
         """Return decrypted credentials dict for a connector, or {} if unavailable."""
         if self.connector_repository is None or self.connector_user_id is None:
             return {}
-        connection = self.connector_repository.get_connection(
-            self.connector_user_id, connector_name
-        )
+        connection = self.effective_connector_connections(project_id).get(connector_name)
         if connection is None or not connection.credentials_encrypted:
             return {}
         from server.auth.encryption import safe_decrypt_with_salt
@@ -5337,7 +5996,10 @@ def format_connector_statuses(statuses: list[dict[str, object]]) -> str:
 
     lines = ["Connector status:"]
     lines.extend(
-        f"- {connector_display_name(str(item['name']))}: {item['status']}"
+        (
+            f"- {connector_display_name(str(item['name']))}: {item['status']}"
+            f" ({item.get('scope', 'none')})"
+        )
         for item in statuses
     )
     return "\n".join(lines)
@@ -5698,7 +6360,9 @@ def parse_connector_connection_command(
 ) -> str | None:
     for prefix in prefixes:
         if command.startswith(prefix):
-            return command.removeprefix(prefix).strip()
+            return remove_connector_scope_phrases(
+                command.removeprefix(prefix).strip()
+            )
     return None
 
 
@@ -5714,11 +6378,72 @@ def parse_connector_connect_command(
         raw = text[len(prefix):].strip()
         if " key=" in raw:
             parts = raw.split(" key=", maxsplit=1)
-            return parts[0].strip().lower(), parts[1].strip()
+            return (
+                remove_connector_scope_phrases(parts[0].strip().lower()),
+                parts[1].strip(),
+            )
         if raw.lower().startswith("key="):
             return "", raw[len("key="):].strip()
-        return raw.lower().strip(), None
+        return remove_connector_scope_phrases(raw.lower().strip()), None
     return None
+
+
+def connector_scope_choice(command: str) -> str | None:
+    normalized = " ".join(command.lower().strip().rstrip("?.!").split())
+    project_phrases = {
+        "this project",
+        "project only",
+        "just this project",
+        "for this project",
+        "to this project",
+        "from this project",
+        "in this project",
+        "for the current project",
+    }
+    global_phrases = {
+        "global",
+        "globally",
+        "for all projects",
+        "everywhere",
+    }
+    if normalized in project_phrases or any(
+        normalized.endswith(f" {phrase}") for phrase in project_phrases
+    ):
+        return "project"
+    if normalized in global_phrases or any(
+        normalized.endswith(f" {phrase}") for phrase in global_phrases
+    ):
+        return "global"
+    return None
+
+
+def _is_disconnect_intent(command: str) -> bool:
+    normalized = " ".join(command.lower().strip().rstrip("?.!").split())
+    return normalized.startswith("disconnect ") or (
+        normalized.startswith("remove ") and " connector" in normalized
+    )
+
+
+def remove_connector_scope_phrases(value: str) -> str:
+    cleaned = value.strip()
+    lowered = cleaned.lower()
+    suffixes = (
+        " for the current project",
+        " for this project",
+        " from this project",
+        " to this project",
+        " in this project",
+        " just this project",
+        " project only",
+        " for all projects",
+        " globally",
+        " global",
+        " everywhere",
+    )
+    for suffix in suffixes:
+        if lowered.endswith(suffix):
+            return cleaned[: -len(suffix)].strip()
+    return cleaned
 
 
 def auth_type_for_runtime_connector(connector_name: str) -> str:
@@ -6149,8 +6874,6 @@ def response_for_connector_execution(
         )
 
     if decision.status == ConnectorExecutionStatus.CONNECTION_REQUIRED:
-        # The gate reason names the internal connector id; keep that for
-        # audit trails but never let it leak into Blob's voice.
         display_name = connector_display_name(decision.connector_name)
         step = _connector_connect_prompt(decision.connector_name) or (
             f"Use the connector prompt for {display_name}. "
@@ -6159,7 +6882,7 @@ def response_for_connector_execution(
         return AssistantResponse(
             face_state=FaceState.CONCERNED,
             caption="Connect first",
-            speech=f"{display_name} is not connected yet. {step}",
+            speech=f"{decision.reason} {step}",
             needs_connect=decision.connector_name,
         )
 
@@ -6483,6 +7206,17 @@ def parse_project_command(
     raw_text = text.strip().rstrip("?.!").strip()
     command = command.strip().rstrip("?.!").strip()
 
+    exit_phrases = {
+        "leave project",
+        "exit project",
+        "leave the project",
+        "close project",
+        "go global",
+        "back to global",
+    }
+    if command in exit_phrases:
+        return "exit", ""
+
     current_phrases = {
         "project",
         "/project",
@@ -6595,6 +7329,13 @@ def parse_project_command(
             raw_lower = raw.lower()
             if raw_lower.startswith("add connector "):
                 return "add_connector", raw[len("add connector "):].strip()
+            connector_marker = " add connector "
+            if connector_marker in raw_lower:
+                marker_index = raw_lower.index(connector_marker)
+                project_name = raw[:marker_index].strip()
+                connector_name = raw[marker_index + len(connector_marker):].strip()
+                if project_name and connector_name:
+                    return "add_connector", f"{connector_name} {project_name}"
             if raw_lower.startswith("note "):
                 return "note_in_project", raw.strip()
             return "show", raw
@@ -6703,7 +7444,7 @@ def format_project_list(projects: list[ProjectRecord]) -> str:
 
 def format_project_detail(
     project: ProjectRecord,
-    connectors: list,
+    connectors: list[str],
     notes: list[ProjectNoteRecord],
 ) -> str:
     lines = [
@@ -6717,7 +7458,7 @@ def format_project_detail(
         lines.append("Overview:")
         lines.extend(f"  {line}" for line in overview_note.body.strip().splitlines())
     if connectors:
-        conn_names = ", ".join(c.connector_name for c in connectors)
+        conn_names = ", ".join(connectors)
         lines.append(f"Connectors: {conn_names}")
     else:
         lines.append("Connectors: none")

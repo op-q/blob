@@ -69,6 +69,7 @@ SCHEMA_STATEMENTS = (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
         connector_name TEXT NOT NULL,
+        project_id TEXT,
         status TEXT NOT NULL DEFAULT 'not_connected',
         external_account_label TEXT,
         credentials_encrypted TEXT,
@@ -77,12 +78,14 @@ SCHEMA_STATEMENTS = (
         connected_account_label TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE (user_id, connector_name),
         FOREIGN KEY (user_id)
             REFERENCES users (id)
             ON DELETE CASCADE,
         FOREIGN KEY (connector_name)
             REFERENCES connector_definitions (name)
+            ON DELETE CASCADE,
+        FOREIGN KEY (project_id)
+            REFERENCES projects (id)
             ON DELETE CASCADE
     )
     """,
@@ -510,6 +513,7 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             column_name="connected_account_label",
             definition="TEXT",
         )
+        ensure_project_scoped_connector_connections(connection)
 
 
 def ensure_column(
@@ -528,4 +532,102 @@ def ensure_column(
 
     connection.execute(
         f"ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}"
+    )
+
+
+def ensure_project_scoped_connector_connections(
+    connection: sqlite3.Connection,
+) -> None:
+    columns = {
+        row["name"] if isinstance(row, sqlite3.Row) else row[1]
+        for row in connection.execute(
+            "PRAGMA table_info(user_connector_connections)"
+        ).fetchall()
+    }
+    legacy_unique = False
+    for index in connection.execute(
+        "PRAGMA index_list(user_connector_connections)"
+    ).fetchall():
+        unique = index["unique"] if isinstance(index, sqlite3.Row) else index[2]
+        origin = index["origin"] if isinstance(index, sqlite3.Row) else index[3]
+        if not unique or origin != "u":
+            continue
+        index_name = index["name"] if isinstance(index, sqlite3.Row) else index[1]
+        index_columns = [
+            row["name"] if isinstance(row, sqlite3.Row) else row[2]
+            for row in connection.execute(
+                f"PRAGMA index_info({index_name})"
+            ).fetchall()
+        ]
+        if index_columns == ["user_id", "connector_name"]:
+            legacy_unique = True
+            break
+
+    if legacy_unique:
+        project_expression = "project_id" if "project_id" in columns else "NULL"
+        connection.execute(
+            """
+            CREATE TABLE user_connector_connections_scoped (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                connector_name TEXT NOT NULL,
+                project_id TEXT,
+                status TEXT NOT NULL DEFAULT 'not_connected',
+                external_account_label TEXT,
+                credentials_encrypted TEXT,
+                credential_salt TEXT,
+                connect_url TEXT,
+                connected_account_label TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id)
+                    REFERENCES users (id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY (connector_name)
+                    REFERENCES connector_definitions (name)
+                    ON DELETE CASCADE,
+                FOREIGN KEY (project_id)
+                    REFERENCES projects (id)
+                    ON DELETE CASCADE
+            )
+            """
+        )
+        connection.execute(
+            f"""
+            INSERT INTO user_connector_connections_scoped
+                (
+                    id, user_id, connector_name, project_id, status,
+                    external_account_label, credentials_encrypted,
+                    credential_salt, connect_url, connected_account_label,
+                    created_at, updated_at
+                )
+            SELECT
+                id, user_id, connector_name, {project_expression}, status,
+                external_account_label, credentials_encrypted,
+                credential_salt, connect_url, connected_account_label,
+                created_at, updated_at
+            FROM user_connector_connections
+            """
+        )
+        connection.execute("DROP TABLE user_connector_connections")
+        connection.execute(
+            "ALTER TABLE user_connector_connections_scoped "
+            "RENAME TO user_connector_connections"
+        )
+
+    ensure_column(
+        connection,
+        table_name="user_connector_connections",
+        column_name="project_id",
+        definition="TEXT REFERENCES projects (id) ON DELETE CASCADE",
+    )
+    connection.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS user_connector_connections_scope_idx
+        ON user_connector_connections (
+            user_id,
+            connector_name,
+            COALESCE(project_id, '')
+        )
+        """
     )
