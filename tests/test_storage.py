@@ -506,6 +506,27 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(repository.get_current("user-1"), second)
         self.assertEqual(repository.get(first.id).status, "stopped")
 
+    def test_task_repository_restores_stopped_capsule_as_only_current(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = TaskRepository(self.connection)
+        preserved = repository.create_current(
+            user_id="user-1",
+            objective="Keep the user's place.",
+        )
+        autopilot = repository.create_current(
+            user_id="user-1",
+            objective="Run autopilot.",
+        )
+
+        restored = repository.restore_status(
+            task_id=preserved.id,
+            status="paused",
+        )
+
+        self.assertEqual(restored.status, "paused")
+        self.assertEqual(repository.get_current("user-1"), restored)
+        self.assertEqual(repository.get(autopilot.id).status, "stopped")
+
     def test_scheduled_item_repository_round_trips_due_and_advance(self) -> None:
         UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
         repository = ScheduledItemRepository(self.connection)

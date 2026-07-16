@@ -1,13 +1,19 @@
 import asyncio
 import time
+import tempfile
 import unittest
 import importlib.util
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest import mock
 
 from server.assistant_api.app import create_app
-from server.assistant_api.http import assistant_response_to_dict, create_fastapi_app
+from server.assistant_api.http import (
+    assistant_response_to_dict,
+    create_fastapi_app,
+    should_start_background_work,
+)
 from server.assistant_api.runtime import AssistantRuntime
 from server.assistant_api.runtime_cache import cached_runtime_provider
 from server.assistant_api.session import AssistantResponse, FaceState, TerminalMessage
@@ -20,6 +26,8 @@ from server.connectors.services import (
     ServiceResult,
 )
 from server.storage import (
+    AutopilotActivityRepository,
+    AutopilotPermissionRepository,
     ConnectorRepository,
     MemoryRepository,
     PendingDeliveryRepository,
@@ -31,6 +39,7 @@ from server.storage import (
     UserRepository,
     initialize_database,
 )
+from server.autopilot import CycleResult
 from server.reasoning.models import ReasoningRequest, ReasoningResponse
 
 
@@ -999,6 +1008,73 @@ class HttpApiTests(unittest.TestCase):
         self.assertIsNotNone(final["response"])
         self.assertTrue(final["response"]["speech"])
 
+    def test_autopilot_start_is_never_double_wrapped_by_http_backgrounding(self) -> None:
+        text = "keep improving yourself in the background while I'm away"
+
+        self.assertFalse(should_start_background_work(text, {}))
+        self.assertFalse(should_start_background_work(text, {"background": True}))
+
+    def test_autopilot_http_start_acks_once_and_work_route_returns_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_autopilot_backlog(root)
+            runtime, connection = runtime_with_http_autopilot(root)
+            self.addCleanup(connection.close)
+            application = create_app(runtime=runtime)
+            app = create_fastapi_app(application)
+            message_route = route_endpoint(app, "/v1/message")
+            work_route = route_endpoint(app, "/v1/work/{run_id}")
+
+            payload = asyncio.run(
+                message_route(
+                    FakeRequest(
+                        {
+                            "text": "keep improving yourself while I'm away",
+                            "background": True,
+                        }
+                    )
+                )
+            )
+            self.assertNotIn("work_run", payload)
+            self.assertEqual(payload["face_state"], "working")
+            self.assertIn("Task: Render server-owned content", payload["content"])
+            run_id = payload["content"].rsplit(" ", 1)[-1]
+            self.assertIsNotNone(application.work_runs.wait(run_id, timeout=2))
+
+            final = work_route(run_id, FakeRequest({}))
+
+            self.assertEqual(final["status"], "succeeded")
+            self.assertEqual(final["response"]["caption"], "Autopilot ran")
+            progress = [
+                event["message"]
+                for event in final["events"]
+                if event["type"] == "progress"
+            ]
+            self.assertTrue(progress[0].startswith("cycle started:"))
+            self.assertTrue(progress[-1].startswith("cycle committed"))
+
+    def test_work_route_exposes_cycle_progress_events(self) -> None:
+        application = create_app(runtime=AssistantRuntime())
+        app = create_fastapi_app(application)
+        work_route = route_endpoint(app, "/v1/work/{run_id}")
+        run = application.work_runs.start_with_progress(
+            "autopilot proof",
+            lambda emit: progress_work_response(emit),
+        )
+        self.assertIsNotNone(application.work_runs.wait(run.id, timeout=2))
+
+        payload = work_route(run.id, FakeRequest({}))
+
+        progress = [
+            event["message"]
+            for event in payload["events"]
+            if event["type"] == "progress"
+        ]
+        self.assertEqual(
+            progress,
+            ["cycle started: proof", "cycle committed abc123: proof"],
+        )
+
     def test_create_project_message_returns_direct_response(self) -> None:
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
@@ -1035,6 +1111,69 @@ class FakeRequest:
 
     async def json(self) -> dict:
         return self._body
+
+
+def progress_work_response(emit):  # type: ignore[no-untyped-def]
+    emit("cycle started: proof")
+    emit("cycle committed abc123: proof")
+    return AssistantResponse(
+        face_state=FaceState.DONE,
+        caption="Done",
+        speech="Autopilot proof finished.",
+    )
+
+
+class HttpAutopilotExecutor:
+    def run_cycle(
+        self,
+        *,
+        task: str,
+        reason: str,
+        packet: str,
+        next_planned_task: str = "",
+    ) -> CycleResult:
+        return CycleResult(
+            status="committed",
+            task=task,
+            reason=reason,
+            files_changed=["docs/product/generated.md"],
+            checks_run="check: passed",
+            review_result="review approved",
+            commit_hash="abc123",
+            detail="task completed and committed",
+            next_planned_task=next_planned_task,
+        )
+
+
+def write_autopilot_backlog(root: Path) -> None:
+    (root / "docs/product").mkdir(parents=True)
+    (root / "docs/saves").mkdir(parents=True)
+    (root / "docs/checklist.md").write_text(
+        "## Current Sprint\n\n- [ ] Render server-owned content.\n"
+    )
+    (root / "docs/product/roadmap.md").write_text("## Current Focus\n")
+    (root / "docs/saves/current-handoff.md").write_text(
+        "## Recent Message Log\n"
+    )
+
+
+def runtime_with_http_autopilot(root: Path) -> tuple[AssistantRuntime, sqlite3.Connection]:
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_database(connection)
+    UserRepository(connection).upsert(UserRecord(id="owner-1", display_name="O"))
+    runtime = AssistantRuntime(
+        task_repository=TaskRepository(connection),
+        task_user_id="owner-1",
+        autopilot_activity_repository=AutopilotActivityRepository(connection),
+        autopilot_activity_user_id="owner-1",
+        autopilot_permission_repository=AutopilotPermissionRepository(connection),
+        autopilot_permission_user_id="owner-1",
+        autopilot_repo_root=str(root),
+        autopilot_executor=HttpAutopilotExecutor(),
+    )
+    return runtime, connection
 
 
 class FakeWebSocket:

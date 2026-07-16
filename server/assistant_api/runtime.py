@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+from threading import RLock
 
 from server.autopilot import (
     AutopilotExecutor,
@@ -212,6 +213,9 @@ class AssistantRuntime:
     # packet-only mode (chooses a task and writes the handoff packet, but never
     # executes) — the safe default until a delegate is configured.
     autopilot_executor: AutopilotExecutor | None = None
+    # The API composition root injects BackgroundWorkManager.start_with_progress.
+    # Terminal and direct runtimes leave this unset and keep inline behavior.
+    background_dispatch: Callable[..., object] | None = None
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -234,6 +238,11 @@ class AssistantRuntime:
     pending_mcp_candidate: ConnectorAdmissionRequest | None = None
     prepared_connector_scopes: dict[str, str | None] = field(default_factory=dict)
     autopilot_loop: AutopilotLoopState = field(default_factory=AutopilotLoopState)
+    _autopilot_loop_lock: RLock = field(
+        default_factory=RLock,
+        init=False,
+        repr=False,
+    )
     # The latest successful Codex answer, kept so "open a PR" can turn the
     # proposed change into a GitHub branch + pull request without re-asking.
     last_codex_answer: str = ""
@@ -4573,24 +4582,46 @@ class AssistantRuntime:
             )
 
         if is_autopilot_stop_phrase(text, active=self.autopilot_loop.active):
-            if (
-                self.task_repository is not None
-                and self.task_user_id is not None
-                and self.autopilot_loop.task_id
-            ):
-                self.task_repository.update_current(
-                    user_id=self.task_user_id,
-                    status="paused",
-                    blocker="Autopilot stopped by conversation.",
+            with self._autopilot_loop_lock:
+                self.autopilot_loop.active = False
+                cycle_in_flight = self.autopilot_loop.cycle_in_flight
+                stopped_task = self.autopilot_loop.task
+                if not cycle_in_flight:
+                    if (
+                        self.task_repository is not None
+                        and self.task_user_id is not None
+                        and self.autopilot_loop.task_id
+                    ):
+                        self.task_repository.update_current(
+                            user_id=self.task_user_id,
+                            status="paused",
+                            blocker="Autopilot stopped by conversation.",
+                        )
+                    restored_task = self._restore_preserved_autopilot_task()
+                    self.autopilot_loop = AutopilotLoopState()
+                else:
+                    restored_task = None
+            if cycle_in_flight:
+                return AssistantResponse(
+                    face_state=FaceState.WORKING,
+                    caption="Autopilot stopping",
+                    speech=(
+                        "Stop is set. The in-flight cycle will finish, then I "
+                        "will restore your task capsule and dispatch nothing else."
+                    ),
+                    content=stopped_task or None,
                 )
-            stopped_task = self.autopilot_loop.task
-            self.autopilot_loop = AutopilotLoopState()
             return AssistantResponse(
                 face_state=FaceState.DONE,
                 caption="Autopilot stopped",
                 speech=(
                     "Autopilot is stopped. I put the tools down and kept the "
                     "log instead of freewheeling in the vents."
+                    + (
+                        " Your task capsule is back exactly where I found it."
+                        if restored_task is not None
+                        else ""
+                    )
                 ),
                 content=stopped_task if stopped_task else None,
             )
@@ -4656,17 +4687,66 @@ class AssistantRuntime:
             )
 
         candidate = selection.candidate
+        preserved_task_id, preserved_task_status = (
+            self._autopilot_task_to_preserve()
+        )
         task = self._create_autopilot_task(candidate)
         self.autopilot_loop = AutopilotLoopState(
             active=True,
             task_id=task.id,
             task=candidate.task,
+            preserved_task_id=preserved_task_id,
+            preserved_task_status=preserved_task_status,
         )
 
         # With a delegate attached the loop actually runs the choose → delegate
         # → validate → commit → log cycle; without one it stays honest about
         # only having chosen a task and written the handoff packet.
         if self.autopilot_executor is not None:
+            if self.background_dispatch is not None:
+                try:
+                    run = self.background_dispatch(
+                        f"Autopilot: {candidate.task}",
+                        lambda emit: self.run_autopilot_cycles(
+                            first_candidate=candidate,
+                            first_task=task,
+                            allowed_permissions=allowed_permissions,
+                            skipped=selection.skipped,
+                            emit_progress=emit,
+                        ),
+                        user_id=self.task_user_id,
+                    )
+                except Exception as exc:
+                    self.task_repository.update_current(
+                        user_id=self.task_user_id,
+                        status="blocked",
+                        blocker="Background autopilot dispatch failed.",
+                    )
+                    self._restore_preserved_autopilot_task()
+                    self.autopilot_loop = AutopilotLoopState()
+                    return AssistantResponse(
+                        face_state=FaceState.ERROR,
+                        caption="Autopilot failed",
+                        speech=(
+                            "I could not start the background loop. I restored "
+                            "your task capsule and left the error in content."
+                        ),
+                        content=str(exc),
+                        response_source="server-autopilot-failed",
+                    )
+                run_id = str(getattr(run, "id"))
+                return AssistantResponse(
+                    face_state=FaceState.WORKING,
+                    caption="Autopilot running",
+                    speech=(
+                        "Autopilot is running in the background. Your task "
+                        "capsule is kept safe and comes back when the loop "
+                        "stops. Ask what happened while you were away, or "
+                        "check the work status for live receipts."
+                    ),
+                    content=f"Task: {candidate.task}\nWork run: {run_id}",
+                    response_source="server-autopilot-background-ack",
+                )
             return self.run_autopilot_cycles(
                 first_candidate=candidate,
                 first_task=task,
@@ -4697,9 +4777,35 @@ class AssistantRuntime:
             caption="Autopilot started",
             speech=(
                 "Autopilot is started. I picked one safe backlog task, wrote "
-                "it into the durable log, and made the handoff packet."
+                "it into the durable log, and made the handoff packet. Your "
+                "task capsule is kept safe and comes back when autopilot stops."
             ),
             content=packet,
+        )
+
+    def _autopilot_task_to_preserve(self) -> tuple[str, str]:
+        if self.task_repository is None or self.task_user_id is None:
+            return "", ""
+        current = self.task_repository.get_current(self.task_user_id)
+        if current is None:
+            return "", ""
+        if (
+            current.id == self.autopilot_loop.task_id
+            or current.scope == DEFAULT_LOOP_SCOPE
+        ):
+            return "", ""
+        return current.id, current.status
+
+    def _restore_preserved_autopilot_task(self) -> TaskCapsuleRecord | None:
+        if (
+            self.task_repository is None
+            or not self.autopilot_loop.preserved_task_id
+            or not self.autopilot_loop.preserved_task_status
+        ):
+            return None
+        return self.task_repository.restore_status(
+            task_id=self.autopilot_loop.preserved_task_id,
+            status=self.autopilot_loop.preserved_task_status,
         )
 
     def _create_autopilot_task(self, candidate) -> object:
@@ -4724,6 +4830,31 @@ class AssistantRuntime:
         first_task,
         allowed_permissions: set[str] | None = None,
         skipped: tuple[str, ...] = (),
+        emit_progress: Callable[[str], None] | None = None,
+    ) -> AssistantResponse:
+        try:
+            return self._run_autopilot_cycles(
+                first_candidate=first_candidate,
+                first_task=first_task,
+                allowed_permissions=allowed_permissions,
+                skipped=skipped,
+                emit_progress=emit_progress,
+            )
+        except Exception:
+            with self._autopilot_loop_lock:
+                self.autopilot_loop.cycle_in_flight = False
+                self._restore_preserved_autopilot_task()
+                self.autopilot_loop = AutopilotLoopState()
+            raise
+
+    def _run_autopilot_cycles(
+        self,
+        *,
+        first_candidate,
+        first_task,
+        allowed_permissions: set[str] | None = None,
+        skipped: tuple[str, ...] = (),
+        emit_progress: Callable[[str], None] | None = None,
     ) -> AssistantResponse:
         """Run guarded delegate cycles until stop, failure, or budget.
 
@@ -4750,8 +4881,15 @@ class AssistantRuntime:
         task = first_task
         stop_reason = ""
         cycles_run = 0
+        preserved_task_id = self.autopilot_loop.preserved_task_id
+        preserved_task_status = self.autopilot_loop.preserved_task_status
 
         while True:
+            with self._autopilot_loop_lock:
+                if not self.autopilot_loop.active:
+                    stop_reason = "stopped by request"
+                    break
+                self.autopilot_loop.cycle_in_flight = True
             visited.add(candidate.task)
             next_selection = select_autopilot_candidate(
                 checklist_text=checklist_text,
@@ -4765,6 +4903,8 @@ class AssistantRuntime:
 
             entries = self.task_repository.list_run_entries(task.id)
             packet = format_task_packet(task, entries, agent="codex")
+            if emit_progress is not None:
+                emit_progress(f"cycle started: {candidate.task}")
             result = self.autopilot_executor.run_cycle(
                 task=candidate.task,
                 reason=candidate.reason,
@@ -4775,6 +4915,18 @@ class AssistantRuntime:
             self._record_cycle_activity(candidate, result)
             self._settle_autopilot_task(result)
             results.append((candidate.task, result))
+            with self._autopilot_loop_lock:
+                self.autopilot_loop.cycle_in_flight = False
+            if emit_progress is not None:
+                if result.committed:
+                    emit_progress(
+                        f"cycle committed {result.commit_hash}: {candidate.task}"
+                    )
+                else:
+                    emit_progress(
+                        f"cycle failed: {candidate.task} "
+                        f"({result.status}: {result.detail})"
+                    )
 
             if not result.committed:
                 stop_reason = f"{result.status}: {result.detail}".strip(": ")
@@ -4784,24 +4936,44 @@ class AssistantRuntime:
                 break
             # Honour a stop that arrived while this cycle was running before
             # dispatching anything new.
-            if not self.autopilot_loop.active:
+            with self._autopilot_loop_lock:
+                loop_active = self.autopilot_loop.active
+            if not loop_active:
                 stop_reason = "stopped by request"
                 break
             if next_candidate is None:
                 stop_reason = "backlog exhausted"
                 break
             candidate = next_candidate
-            task = self._create_autopilot_task(candidate)
-            self.autopilot_loop = AutopilotLoopState(
-                active=True,
-                task_id=task.id,
-                task=candidate.task,
-            )
+            with self._autopilot_loop_lock:
+                if not self.autopilot_loop.active:
+                    stop_reason = "stopped by request"
+                    break
+                task = self._create_autopilot_task(candidate)
+                self.autopilot_loop = AutopilotLoopState(
+                    active=True,
+                    task_id=task.id,
+                    task=candidate.task,
+                    preserved_task_id=preserved_task_id,
+                    preserved_task_status=preserved_task_status,
+                )
 
         # The loop is no longer running: leave no active state behind so a later
         # bare "stop" or restart reads a truthful, idle autopilot.
-        self.autopilot_loop = AutopilotLoopState()
-        return self._autopilot_cycle_summary(results, stop_reason, skipped)
+        with self._autopilot_loop_lock:
+            restored_task = self._restore_preserved_autopilot_task()
+            self.autopilot_loop = AutopilotLoopState()
+        response = self._autopilot_cycle_summary(results, stop_reason, skipped)
+        if restored_task is not None:
+            response = replace(
+                response,
+                speech=(
+                    response.speech
+                    + " Your task capsule stayed safe and is back exactly where "
+                    "I found it."
+                ),
+            )
+        return response
 
     def _record_cycle_activity(self, candidate, result: CycleResult):
         assert (
@@ -4892,11 +5064,17 @@ class AssistantRuntime:
                 "back the way I found it."
             )
             face_state = FaceState.CONCERNED
+        response_source = (
+            "server-autopilot-summary"
+            if last is not None and last.committed
+            else "server-autopilot-failed"
+        )
         return AssistantResponse(
             face_state=face_state,
             caption="Autopilot ran",
             speech=speech,
             content=content,
+            response_source=response_source,
         )
 
     def respond_to_autopilot_permission_command(

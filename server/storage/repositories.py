@@ -898,6 +898,48 @@ class TaskRepository:
 
         return task_capsule_from_row(row)
 
+    def restore_status(
+        self,
+        *,
+        task_id: str,
+        status: str,
+    ) -> TaskCapsuleRecord | None:
+        """Revive one stopped capsule as the user's sole current task."""
+        if status not in CURRENT_TASK_STATUSES:
+            raise ValueError(f"Cannot restore non-current task status: {status}")
+
+        row = self.connection.execute(
+            "SELECT user_id, status FROM task_capsules WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        if row is None or row["status"] != "stopped":
+            return None
+
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE task_capsules
+                SET status = 'stopped',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = ?
+                  AND id != ?
+                  AND status IN ('active', 'paused', 'blocked')
+                """,
+                (row["user_id"], task_id),
+            )
+            self.connection.execute(
+                """
+                UPDATE task_capsules
+                SET status = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                  AND status = 'stopped'
+                """,
+                (status, task_id),
+            )
+
+        return self.get(task_id)
+
     def update_current(
         self,
         *,

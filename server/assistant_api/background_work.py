@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from uuid import uuid4
 
 from .session import AssistantResponse, FaceState
@@ -35,6 +35,7 @@ class WorkRun:
 class BackgroundWorkManager:
     def __init__(self) -> None:
         self._runs: dict[str, WorkRun] = {}
+        self._done_events: dict[str, Event] = {}
         self._lock = Lock()
         self._execution_lock = Lock()
 
@@ -44,6 +45,28 @@ class BackgroundWorkManager:
         worker: Callable[[], AssistantResponse],
         *,
         user_id: str | None = None,
+    ) -> WorkRun:
+        return self._start(
+            prompt,
+            lambda _emit: worker(),
+            user_id=user_id,
+        )
+
+    def start_with_progress(
+        self,
+        prompt: str,
+        worker: Callable[[Callable[[str], None]], AssistantResponse],
+        *,
+        user_id: str | None = None,
+    ) -> WorkRun:
+        return self._start(prompt, worker, user_id=user_id)
+
+    def _start(
+        self,
+        prompt: str,
+        worker: Callable[[Callable[[str], None]], AssistantResponse],
+        *,
+        user_id: str | None,
     ) -> WorkRun:
         now = timestamp()
         run = WorkRun(
@@ -63,6 +86,7 @@ class BackgroundWorkManager:
         )
         with self._lock:
             self._runs[run.id] = run
+            self._done_events[run.id] = Event()
 
         thread = Thread(
             target=self._run_worker,
@@ -82,15 +106,24 @@ class BackgroundWorkManager:
                 return None
             return run
 
+    def wait(self, run_id: str, timeout: float | None = None) -> WorkRun | None:
+        with self._lock:
+            done = self._done_events.get(run_id)
+        if done is None or not done.wait(timeout):
+            return None
+        return self.get(run_id)
+
     def _run_worker(
         self,
         run_id: str,
-        worker: Callable[[], AssistantResponse],
+        worker: Callable[[Callable[[str], None]], AssistantResponse],
     ) -> None:
         self._append_event(run_id, "running", "Started background work.")
         try:
             with self._execution_lock:
-                response = worker()
+                response = worker(
+                    lambda message: self._append_progress_event(run_id, message)
+                )
         except Exception as exc:  # pragma: no cover - defensive worker boundary
             response = AssistantResponse(
                 face_state=FaceState.ERROR,
@@ -129,6 +162,9 @@ class BackgroundWorkManager:
             run.response = response
             run.error = error
             run.events.append(event)
+            done = self._done_events.get(run_id)
+            if done is not None:
+                done.set()
 
     def _append_event(self, run_id: str, event_type: str, message: str) -> None:
         event = WorkRunEvent(type=event_type, message=message, created_at=timestamp())
@@ -140,8 +176,19 @@ class BackgroundWorkManager:
             run.updated_at = event.created_at
             run.events.append(event)
 
+    def _append_progress_event(self, run_id: str, message: str) -> None:
+        event = WorkRunEvent(type="progress", message=message, created_at=timestamp())
+        with self._lock:
+            run = self._runs.get(run_id)
+            if run is None:
+                return
+            run.updated_at = event.created_at
+            run.events.append(event)
+
 
 def response_failure_reason(response: AssistantResponse) -> str | None:
+    if response.response_source == "server-autopilot-failed":
+        return response.speech or "The autopilot loop failed."
     if response.face_state == FaceState.ERROR:
         return response.speech or "The final response reported an error."
     if response.needs_connect:

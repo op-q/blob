@@ -11,24 +11,29 @@ archives so this file stays cheap to read.
 
 ## Current Save
 
-- Date: 2026-07-14 (**work order F complete locally, awaiting review and owner
-  commit** — per-project key/MCP isolation plus the project-flow bug slice;
-  full evidence and the one web-form deviation are in
-  `docs/plans/project-scoped-connectors-plan-2026-07-14.md`). Existing global
-  connections remain global and usable inside projects; scoped connections
-  are invisible elsewhere, including captured scheduled/queued contexts. The
-  banked bare-"yes" LOW is closed, and autopilot Phase D now reviews the full
+- Date: 2026-07-16 (**work order G reviewed and approved; owner authorized
+  commit + push to `dev`**): autopilot preserves/restores the user's exact active/paused/
+  blocked task capsule, and executor-backed API loops now acknowledge
+  immediately while running as progress-reporting `WorkRun`s with reachable
+  stop-between-cycles and failure-honest status. Full evidence and deviations
+  are in
+  `docs/plans/autopilot-completion-plan-2026-07-07.md` under "Fable
+  architecture decision — work order G (2026-07-16)". The
+  banked bare-"yes" LOW is closed, and autopilot Phase D reviews the full
   staged diff after checks and before commit with a strict never-default-
   approve verdict. `BLOB_AUTOPILOT_REVIEW` defaults to `required` under the
   work-order pin, **pending owner veto**; `off` is explicit and truthfully
-  logged. The autopilot plan remains the active engineering handoff; next is
-  Phase B's background-lane dispatch slice, while the morning-briefing plan
-  stays open only for owner rehearsals and optional named briefing specs.
+  logged. The autopilot plan remains the active engineering handoff, while
+  the morning-briefing plan stays open only for owner rehearsals and optional
+  named briefing specs. Fable confirmed one medium follow-up before Phase F:
+  a task pinned mid-run must not be settled or retired as the autopilot capsule.
 - End goal (see `docs/product/roadmap.md` and `docs/checklist.md`): **Blob
   can use anything and help with anything**. Milestones 9–11 path there.
-- Current focus: review/commit work order F, then return to
-  `docs/plans/autopilot-completion-plan-2026-07-07.md` (Phase B
-  background-lane dispatch is next; Phase F remains the owner demo). The
+- Current focus: publish work order G, fix the confirmed pinned-task
+  concurrency follow-up recorded in its Fable review, then run
+  `docs/plans/autopilot-completion-plan-2026-07-07.md` Phase F's owner away
+  demo. Phase B now remains open only for the deprioritized output-only packet
+  mode. The
   morning-briefing sprint's server side is complete and
   committed: scheduler, briefing/RSS, project-targeted queue/schedules/status
   cards, consent-gated due follow-through, banked prompts, and
@@ -44,23 +49,23 @@ archives so this file stays cheap to read.
   scrollable un-truncated turn panel, and a keyless local STT fallback
   (faster-whisper) behind OpenAI Whisper — live-verified on wav and mobile
   m4a audio.
-- Current small goal: Fable/owner reviews and the owner commits work order F;
-  the next agent-buildable order moves autopilot cycle execution off the
-  conversation thread. Owner also runs the two physical-phone flow rehearsals
-  and pushes Supabase migrations 0016–0021. The
+- Current small goal: publish work order G, then land its pinned-task follow-up
+  before the Phase F away demo. Owner also runs the two physical-phone flow
+  rehearsals and pushes Supabase migrations 0016–0021. The
   physical-phone LAN rehearsal in
   `docs/plans/mobile-first-mvp-plan-2026-07-07.md` and the general-tool live
   Ollama rehearsal remain owner-run proof steps.
-  Remaining item-11 HTTP trust boxes (auto-backgrounding, autopilot task
-  clobbering) continue in parallel. Another active plan is
+  The remaining item-11 HTTP trust box is slash-command auto-backgrounding;
+  autopilot task clobbering closed in work order G. Another active plan is
   `docs/plans/autopilot-completion-plan-2026-07-07.md` (Phases A+C done
   2026-07-08; Phase B loop→executor wiring landed 2026-07-08 — a cycle now
-  delegates→validates→commits→logs when an executor is attached; remaining B
-  slices: background-lane dispatch and executor output-only packet mode; Phase
-  E owner-scoping + grant UX landed 2026-07-08). Owner decisions recorded:
+  delegates→validates→commits→logs when an executor is attached; background
+  dispatch landed in work order G; only executor output-only packet mode
+  remains in B; Phase E owner-scoping + grant UX landed 2026-07-08). Owner
+  decisions recorded:
   MAX_CYCLES=1, and the machine's default delegate is claude-under-a-grant (not
-  output-only codex). Phase D landed in work order E on 2026-07-14; next is
-  the remaining B background-lane slice, then Phase F's away-demo.
+  output-only codex). Phase D landed in work order E on 2026-07-14; Phase F's
+  away-demo is next.
   The morning-briefing plan, `docs/plans/morning-briefing-plan-2026-07-08.md`
   (owner-set next sprint, target ~2026-07-31), was approved 2026-07-09 after
   a scheduling-design correction (no hardcoded global time anywhere — every
@@ -84,9 +89,9 @@ archives so this file stays cheap to read.
 - Decided: Blob is a full-body slime (not face-only, not humanoid) with the
   asymmetric face on the body, two arms, a bimodal `energy` axis, and a `prop`
   layer (glasses/book/magnifier/hat/cartridge/nightcap/dizzy).
-- Next engineering checkpoint: Fable/owner reviews and the owner commits work
-  order F; the next Codex order handles autopilot background-lane dispatch.
-  Owner pushes Supabase migrations 0016–0021, then runs the physical-phone briefing and
+- Next engineering checkpoint: fix the confirmed pinned-task-mid-run
+  clobbering follow-up, then run Phase F's away-session proof. Owner pushes
+  Supabase migrations 0016–0021, then runs the physical-phone briefing and
   project-flow rehearsal. Owner-only rehearsals also remain the local-Ollama
   tool demo, physical-phone voice/projects, and hosted access/migration checks.
 
@@ -148,6 +153,10 @@ rewriting their history.
 
 | Date | Message / Work | Result |
 | --- | --- | --- |
+| 2026-07-16 | Owner authorized Codex to commit and push work order G. | Publishing the reviewed 13-file implementation + docs/test set to `dev` as one thematic commit, `Run autopilot in background without losing the current task`. No PR requested. Final gates before authorization: 616 backend tests with 0 skips; `npm run check` green with mobile/desktop/web typechecks and 39 web tests; preflight 0 failures/0 warnings. Fable's confirmed pinned-task-mid-run follow-up remains required before Phase F. |
+| 2026-07-16 | Owner asked Fable to review Codex's work order G implementation. | Review recorded in `docs/plans/autopilot-completion-plan-2026-07-07.md` ("Fable review — work order G"); no code modified. Independently re-ran the full suite: 616 OK, 0 skips (matches Codex's report). Verdict: **approve for commit, one CONFIRMED medium follow-up required before Phase F**. Verified empirically: preserve/restore across all five loop-end paths, transactional `restore_status`, immediate ack + run id, progress events on `GET /v1/work/{run_id}` without status clobber, failed loops end runs `failed` via the `server-autopilot-failed` source, Event-gated stop-mid-cycle proof, double-wrap guard, terminal stays inline, RLock handshake prevents double restore, no owner-gated paths or new env vars. Finding (probe-confirmed with the real harness): a task the user pins mid-run is falsely settled `done` (autopilot's next_action written onto it) and then retired by the loop-end restore, which revives the pre-autopilot task — the item-11 behavior in the new concurrency window backgrounding opened; fix shape pinned in the review (settle/pause the autopilot capsule by `task_id`, skip restore when current ≠ autopilot capsule, regression test = the probe). Two low notes (background-flag reorder vs connect-setup texts; `create_app` runtime_factory hygiene). Validation: Preflight 2026-07-16: passed (0 failures, 0 warnings); 13 changed paths; suite: Ran 616 tests in 4.488s; OK; typechecks: not run (review round, docs-only edits). Uncommitted on dev — owner commits. |
+| 2026-07-16 | Owner asked Codex Sol to execute work order G in two ordered slices: preserve the user's task capsule, then move executor-backed autopilot into the background lane. | Implemented both locally without commit/push/server/migration/gated-file changes. Slice 1 captures prior task id/status on `AutopilotLoopState`, restores it transactionally through `TaskRepository.restore_status` on packet stop, normal/failing summaries, dispatch errors, and worker exceptions, and names safekeeping in speech. Slice 2 injects a progress-capable manager seam at app composition, immediately acks with task + run id, emits cycle events visible from `GET /v1/work/{run_id}`, explicitly fails failed/blocked runs, honors event-gated stop before the next dispatch, guards against HTTP double wrapping, and keeps direct runtimes inline. No binding-pin deviations; `bootstrap.py` stayed unchanged because `create_app` owns manager injection. Proofs: real temp-git background delegate + GET progress and `threading.Event` stop-mid-run. Validation: `.venv` suite 616 OK (0 skips); `npm run check` OK (616 backend tests, mobile/desktop/web typechecks, 39 web tests); Preflight 2026-07-16 passed (0 failures, 0 warnings), 13 changed paths, suite 616 OK in 4.544s, typechecks not rerun by preflight. Uncommitted on `dev` — owner commits. |
+| 2026-07-16 | Owner asked for the next high-value steps, then a Codex Sol work-order prompt. | Fable architecture round, docs-only. Confirmed work order F landed as `0537d3c` (2026-07-15) and refreshed the stale Current Save. Pinned **work order G** in `docs/plans/autopilot-completion-plan-2026-07-07.md`: slice 1 = preserve-and-restore the user's task capsule around autopilot (verified clobbering root cause: `_create_autopilot_task` → `TaskRepository.create_current` stamps every active/paused/blocked capsule to `stopped`, `repositories.py:832–842`; fix shape pinned as capture on `AutopilotLoopState` + restore on every loop-end path via a small explicit repository method — closes shakeout P1.4 / checklist item 11); slice 2 = Phase B background-lane dispatch (verified: `run_autopilot_cycles` runs inline on the conversation thread at `runtime.py:4669–4675`; `BackgroundWorkManager` is app-owned with no runtime handle; pins: optional runtime dispatch seam injected at composition, immediate truthful ack, cycles as a `WorkRun` with per-cycle progress events on `GET /v1/work/{run_id}`, failed loops end runs `failed`, stop-mid-run honored between cycles via `threading.Event` tests, double-wrap guard vs `should_start_background_work`, inline fallback without the seam). Output-only packet mode stays deprioritized per the 2026-07-08 owner decision. Kickoff prompt saved in the plan section; no owner-gated grants named for the order. Validation: Preflight 2026-07-16: passed (0 failures, 0 warnings); 2 changed paths; suite: Ran 603 tests in 4.046s; OK; typechecks: not run (docs-only). Uncommitted on dev — owner commits. |
 | 2026-07-07 | Owner asked to make plan-mode plans durable so token-limited agents can continue cheaply. | Updated `AGENTS.md` Coding Rules: when Codex, Claude, or another agent creates a multi-step plan in plan mode, save the full plan in `docs/plans/<topic>-plan-YYYY-MM-DD.md`, keep progress checked off with `[x]`, record blockers/scope changes, mirror roadmap-level progress into `docs/checklist.md`, and link active handoff plans from this save file. Docs-only; no tests run. |
 | 2026-07-07 | Recovered the lost Claude/Fable mobile-first MVP plan from pasted chat and checked it against the worktree. | Added `docs/plans/mobile-first-mvp-plan-2026-07-07.md` with full plan context plus checked progress: Phase 1a, 1b, 2, Phase 3 server half, and Phase 4 code path are done; Phase 3 phone rehearsal, Phase 4 live Piper proof, Phase 5 Rive/mascot policy, and Phase 6 web-connect removal remain. Found and fixed one validation gap from Phase 4 (`tests/test_storage.py` expected the old default connector list without `local_tts`). Updated checklist mirror. Validation: focused backend 165 OK; `npm run mobile:typecheck` OK; full `/home/user/.local/bin/npm run check` OK (415 server tests, 24 skipped, plus mobile/desktop/web typechecks). |
 | 2026-07-07 | Owner clarified all AI plans should be saved in full under a dedicated plans folder and asked for durable user workflow memory. | Moved the recovered mobile MVP plan out of `docs/saves/` into full form under `docs/plans/`; added `docs/plans/docs-organization-plan-2026-07-07.md` for the larger docs/checklist split; added `docs/users/maintainer/memory.md`, `docs/users/README.md`, and a future dev-user memory template; updated `AGENTS.md`, `docs/README.md`, and `docs/checklist.md` to point at the new plan/user-memory structure. Docs-only beyond the earlier storage-test expectation fix; no tests rerun after doc-only edits. |

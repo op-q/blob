@@ -2,11 +2,13 @@ import os
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from server.assistant_api.runtime import AssistantRuntime
+from server.assistant_api.app import create_app
 from server.assistant_api.session import TerminalMessage
 from server.autopilot import AutopilotExecutor, AutopilotReview, CycleResult
 from server.storage import (
@@ -96,6 +98,61 @@ class AutopilotLoopTests(unittest.TestCase):
 
             self.assertFalse(runtime.autopilot_loop.active)
             self.assertIn("Autopilot is stopped", response.speech)
+
+    def test_packet_loop_restores_prior_task_status_on_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_backlog_repo(
+                root, "## Current Sprint\n\n- [ ] Render server-owned content.\n"
+            )
+            for prior_status in ("active", "paused", "blocked"):
+                with self.subTest(prior_status=prior_status):
+                    runtime, _ = self.make_runtime(root)
+                    assert runtime.task_repository is not None
+                    prior = runtime.task_repository.create_current(
+                        user_id="owner-1",
+                        objective=f"User task in {prior_status}",
+                    )
+                    if prior_status != "active":
+                        runtime.task_repository.update_current(
+                            user_id="owner-1",
+                            status=prior_status,
+                            blocker="Waiting." if prior_status == "blocked" else "",
+                        )
+
+                    started = runtime.respond(
+                        TerminalMessage(text="keep improving yourself while I'm away")
+                    )
+                    self.assertIn("kept safe", started.speech)
+                    runtime.respond(TerminalMessage(text="stop"))
+                    current = runtime.task_repository.get_current("owner-1")
+                    self.assertEqual(current.id, prior.id)
+                    self.assertEqual(current.status, prior_status)
+                    current_response = runtime.respond(
+                        TerminalMessage(text="what is my current task?")
+                    )
+                    self.assertIn(f"User task in {prior_status}", current_response.content)
+
+    def test_packet_loop_without_prior_task_restores_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_backlog_repo(
+                root, "## Current Sprint\n\n- [ ] Render server-owned content.\n"
+            )
+            runtime, _ = self.make_runtime(root)
+
+            runtime.respond(
+                TerminalMessage(text="keep improving yourself while I'm away")
+            )
+            autopilot_task_id = runtime.autopilot_loop.task_id
+            runtime.respond(TerminalMessage(text="stop"))
+
+            assert runtime.task_repository is not None
+            self.assertEqual(runtime.autopilot_loop.preserved_task_id, "")
+            self.assertEqual(
+                runtime.task_repository.get_current("owner-1").id,
+                autopilot_task_id,
+            )
 
     def test_start_refuses_protected_backlog_task(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -272,6 +329,36 @@ class FakeCycleExecutor:
         )
 
 
+class GatedCycleExecutor(FakeCycleExecutor):
+    def __init__(self, statuses: list[str]) -> None:
+        super().__init__(statuses)
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def run_cycle(
+        self,
+        *,
+        task: str,
+        reason: str,
+        packet: str,
+        next_planned_task: str = "",
+    ) -> CycleResult:
+        self.started.set()
+        if not self.release.wait(timeout=2):
+            raise AssertionError("Test did not release the gated cycle.")
+        return super().run_cycle(
+            task=task,
+            reason=reason,
+            packet=packet,
+            next_planned_task=next_planned_task,
+        )
+
+
+class ExplodingCycleExecutor:
+    def run_cycle(self, **_kwargs) -> CycleResult:  # type: ignore[no-untyped-def]
+        raise RuntimeError("delegate boundary exploded")
+
+
 def git(repo: Path, *args: str) -> str:
     completed = subprocess.run(
         ["git", *args],
@@ -302,7 +389,7 @@ class AutopilotCycleTests(unittest.TestCase):
         *,
         executor: object | None = None,
     ) -> tuple[AssistantRuntime, AutopilotActivityRepository]:
-        connection = sqlite3.connect(":memory:")
+        connection = sqlite3.connect(":memory:", check_same_thread=False)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         initialize_database(connection)
@@ -407,6 +494,30 @@ class AutopilotCycleTests(unittest.TestCase):
             self.assertIn("reverted", rows[0].review_result)
             self.assertIn("could not finish", response.speech)
 
+    def test_failed_cycle_restores_the_prior_blocked_task(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_backlog(root, self.TWO_TASKS)
+            executor = FakeCycleExecutor(["failed"])
+            runtime, _ = self.make_runtime(root, executor=executor)
+            assert runtime.task_repository is not None
+            prior = runtime.task_repository.create_current(
+                user_id="owner-1",
+                objective="User task before autopilot",
+            )
+            runtime.task_repository.update_current(
+                user_id="owner-1",
+                status="blocked",
+                blocker="Waiting on a decision.",
+            )
+
+            response = self.start(runtime)
+
+            current = runtime.task_repository.get_current("owner-1")
+            self.assertEqual(current.id, prior.id)
+            self.assertEqual(current.status, "blocked")
+            self.assertIn("stayed safe", response.speech)
+
     def test_stop_during_a_running_cycle_halts_before_the_next(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -429,6 +540,159 @@ class AutopilotCycleTests(unittest.TestCase):
             rows = repository.list_for_user("owner-1")
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0].commit_hash, "commit0")
+
+    def test_background_stop_mid_cycle_prevents_the_next_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_backlog(root, self.TWO_TASKS)
+            executor = GatedCycleExecutor(["committed", "committed"])
+            runtime, _ = self.make_runtime(root, executor=executor)
+            assert runtime.task_repository is not None
+            prior = runtime.task_repository.create_current(
+                user_id="owner-1",
+                objective="User task before background autopilot",
+            )
+            application = create_app(runtime=runtime)
+
+            with patch.dict(os.environ, {"BLOB_AUTOPILOT_MAX_CYCLES": "5"}):
+                started = self.start(runtime)
+                self.assertEqual(started.face_state.value, "working")
+                self.assertIn("Work run:", started.content)
+                self.assertTrue(executor.started.wait(timeout=2))
+                stopped = runtime.respond(TerminalMessage(text="stop"))
+                self.assertIn("in-flight cycle will finish", stopped.speech)
+                executor.release.set()
+                run_id = started.content.rsplit(" ", 1)[-1]
+                final = application.work_runs.wait(run_id, timeout=2)
+
+            self.assertIsNotNone(final)
+            self.assertEqual(final.status, "succeeded")
+            self.assertEqual(len(executor.calls), 1)
+            self.assertFalse(runtime.autopilot_loop.active)
+            current = runtime.task_repository.get_current("owner-1")
+            self.assertEqual(current.id, prior.id)
+            progress = [
+                event.message for event in final.events if event.type == "progress"
+            ]
+            self.assertEqual(len([line for line in progress if line.startswith("cycle started:")]), 1)
+            self.assertEqual(len([line for line in progress if line.startswith("cycle committed")]), 1)
+
+    def test_failed_background_cycle_marks_the_work_run_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_backlog(root, self.TWO_TASKS)
+            runtime, _ = self.make_runtime(
+                root,
+                executor=FakeCycleExecutor(["failed"]),
+            )
+            application = create_app(runtime=runtime)
+
+            started = self.start(runtime)
+            run_id = started.content.rsplit(" ", 1)[-1]
+            final = application.work_runs.wait(run_id, timeout=2)
+
+            self.assertIsNotNone(final)
+            self.assertEqual(final.status, "failed")
+            self.assertIn("could not finish", final.error)
+            self.assertEqual(
+                final.response.response_source,
+                "server-autopilot-failed",
+            )
+
+    def test_background_cycle_exception_restores_the_prior_task(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_backlog(root, self.TWO_TASKS)
+            runtime, _ = self.make_runtime(root, executor=ExplodingCycleExecutor())
+            assert runtime.task_repository is not None
+            prior = runtime.task_repository.create_current(
+                user_id="owner-1",
+                objective="Task before an exploding delegate",
+            )
+            application = create_app(runtime=runtime)
+
+            started = self.start(runtime)
+            run_id = started.content.rsplit(" ", 1)[-1]
+            final = application.work_runs.wait(run_id, timeout=2)
+
+            self.assertIsNotNone(final)
+            self.assertEqual(final.status, "failed")
+            self.assertIn("delegate boundary exploded", final.error)
+            current = runtime.task_repository.get_current("owner-1")
+            self.assertEqual(current.id, prior.id)
+            self.assertFalse(runtime.autopilot_loop.active)
+
+    def test_background_dispatch_failure_restores_the_prior_task(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_backlog(root, self.TWO_TASKS)
+            runtime, _ = self.make_runtime(
+                root,
+                executor=FakeCycleExecutor(["committed"]),
+            )
+            assert runtime.task_repository is not None
+            prior = runtime.task_repository.create_current(
+                user_id="owner-1",
+                objective="Task before dispatch failure",
+            )
+
+            def fail_dispatch(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+                raise RuntimeError("work manager unavailable")
+
+            runtime.background_dispatch = fail_dispatch
+
+            response = self.start(runtime)
+
+            self.assertEqual(response.face_state.value, "error")
+            self.assertIn("restored your task capsule", response.speech)
+            current = runtime.task_repository.get_current("owner-1")
+            self.assertEqual(current.id, prior.id)
+            self.assertFalse(runtime.autopilot_loop.active)
+
+    def test_real_executor_runs_in_background_with_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "--initial-branch=dev")
+            git(repo, "config", "user.email", "t@example.com")
+            git(repo, "config", "user.name", "Test")
+            self.write_backlog(
+                repo,
+                "## Current Sprint\n\n- [ ] Render server-owned content in mobile.\n",
+            )
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", "seed")
+            delegate = (
+                "import pathlib; "
+                "pathlib.Path('docs/product/generated.md').write_text('done\\n')"
+            )
+            executor = AutopilotExecutor(
+                repo,
+                delegate_command=("python3", "-c", delegate),
+                check_command=("python3", "-c", "raise SystemExit(0)"),
+                reviewer=RecordingReviewer(AutopilotReview.approve()),
+                review_mode="required",
+            )
+            runtime, _ = self.make_runtime(repo, executor=executor)
+            application = create_app(runtime=runtime)
+
+            started = self.start(runtime)
+            self.assertEqual(started.face_state.value, "working")
+            self.assertIn("Task: Render server-owned content", started.content)
+            run_id = started.content.rsplit(" ", 1)[-1]
+            final = application.work_runs.wait(run_id, timeout=3)
+
+            self.assertIsNotNone(final)
+            self.assertEqual(final.status, "succeeded")
+            self.assertEqual(final.response.response_source, "server-autopilot-summary")
+            progress = [
+                event.message for event in final.events if event.type == "progress"
+            ]
+            self.assertTrue(progress[0].startswith("cycle started:"))
+            self.assertTrue(progress[-1].startswith("cycle committed"))
+            self.assertTrue((repo / "docs/product/generated.md").exists())
+            self.assertEqual(git(repo, "status", "--porcelain"), "")
 
     def test_real_executor_runs_one_full_cycle_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

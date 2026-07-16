@@ -1,4 +1,3 @@
-import time
 import unittest
 
 from server.assistant_api.background_work import BackgroundWorkManager
@@ -64,15 +63,38 @@ class BackgroundWorkManagerTests(unittest.TestCase):
         self.assertIn("codex_cloud connector is not connected", final.error)
         self.assertEqual(final.response.needs_connect, "codex_cloud")
 
+    def test_progress_events_do_not_replace_running_status(self) -> None:
+        manager = BackgroundWorkManager()
+
+        run = manager.start_with_progress(
+            "do two steps",
+            lambda emit: progress_response(emit),
+        )
+
+        final = wait_for_run(manager, run.id)
+
+        self.assertEqual(final.status, "succeeded")
+        self.assertEqual(
+            [event.message for event in final.events if event.type == "progress"],
+            ["cycle started: first", "cycle committed abc123: first"],
+        )
+
 
 def wait_for_run(manager: BackgroundWorkManager, run_id: str):
-    deadline = time.time() + 2
-    while time.time() < deadline:
-        run = manager.get(run_id)
-        if run is not None and run.status in {"succeeded", "failed"}:
-            return run
-        time.sleep(0.01)
-    raise AssertionError("Background run did not finish.")
+    run = manager.wait(run_id, timeout=2)
+    if run is None:
+        raise AssertionError("Background run did not finish.")
+    return run
+
+
+def progress_response(emit):  # type: ignore[no-untyped-def]
+    emit("cycle started: first")
+    emit("cycle committed abc123: first")
+    return AssistantResponse(
+        face_state=FaceState.DONE,
+        caption="Done",
+        speech="Did both steps.",
+    )
 
 
 if __name__ == "__main__":

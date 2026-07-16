@@ -22,6 +22,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only without FastAPI
     Request = Any  # type: ignore[assignment, misc]
 
 from server.connectors.policy import mcp_candidate_from_fields, split_csv_field
+from server.autopilot import is_autopilot_start_phrase
 
 from .app import ApiApplication, create_app
 from .background_work import WorkRun, WorkRunEvent
@@ -935,12 +936,13 @@ def background_ack_response(run: WorkRun) -> Any:
 
 
 def should_start_background_work(text: str, body: dict[str, Any]) -> bool:
-    if bool(body.get("background")):
-        return True
-
     command = text.strip().lower()
     if not command or is_connect_setup_text(command):
         return False
+    if is_autopilot_start_phrase(command):
+        return False
+    if bool(body.get("background")):
+        return True
 
     return any(marker in command for marker in BACKGROUND_WORK_MARKERS)
 

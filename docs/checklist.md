@@ -85,6 +85,9 @@ account, key, or approval and cannot be finished by an agent alone.
    - [x] "Keep improving yourself while I'm away" starts a supervised loop
      demo; never-touch list at minimum strongly documented, enforced where
      feasible.
+   - [x] Executor-backed API loops dispatch as background work runs with
+     per-cycle progress, truthful failed status, and conversation-reachable
+     stop between cycles; direct runtimes without the seam remain inline.
 10. [ ] Mobile polish pass: face presence (Rive if ready, blank reserve if
     not), content rendering, one-screen feel.
     - [x] Server-informed connector card: `/v1/connectors` rows carry
@@ -155,7 +158,9 @@ account, key, or approval and cannot be finished by an agent alone.
      parsing is unavailable or malformed (form-parse failures and missing
      audio fields return error/face/speech payloads, not bare 4xx/500).
    - [x] Let capability/status/tool questions interrupt the pending-name flow.
-   - [ ] Keep autopilot from silently replacing the user's active task.
+   - [x] Keep autopilot from silently replacing the user's active task
+     (preserve id/status before the autopilot capsule, restore the exact prior
+     active/paused/blocked state on every loop end).
    - [x] Move memory/notes/task result rows out of `speech` and into
      `content` (also fixed repeat-dedup dropping contract fields).
    - [x] Add an AI manual-test logging checklist so future validation records
@@ -768,9 +773,10 @@ The loop:
   persisted, not in-memory.
 - [x] "What happened while I was away" conversation summary generated from
   the activity log.
-- [x] Start/stop by conversation: "keep improving yourself" begins the loop,
-  "stop"/"pause" halts it immediately; blocked states report what they are
-  waiting on.
+- [x] Start/stop by conversation: "keep improving yourself" immediately
+  acknowledges an executor-backed background work run; "stop"/"pause" lets an
+  in-flight cycle finish but prevents the next dispatch, and blocked/failed
+  states report truthfully through the work run.
 
 Done when: a full away-session produces N completed tasks on `dev` with
 passing checks, an honest activity log, zero never-touch violations, and a

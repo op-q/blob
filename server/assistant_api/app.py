@@ -38,6 +38,7 @@ def create_app(
     root for API routes, websocket handlers, middleware, and dependencies.
     """
 
+    work_runs = BackgroundWorkManager()
     if runtime_for_user is None:
         if runtime is not None:
             runtime_for_user = lambda _user_id: runtime
@@ -46,8 +47,20 @@ def create_app(
         else:
             runtime_for_user = lambda _user_id: AssistantRuntime()
 
-    if runtime_factory is None:
-        runtime_factory = lambda: runtime_for_user(None)
+    base_runtime_for_user = runtime_for_user
+
+    def runtime_with_background_dispatch(
+        user_id: str | None,
+    ) -> AssistantRuntime:
+        selected_runtime = base_runtime_for_user(user_id)
+        selected_runtime.background_dispatch = work_runs.start_with_progress
+        return selected_runtime
+
+    runtime_for_user = runtime_with_background_dispatch
+    if runtime is not None:
+        runtime.background_dispatch = work_runs.start_with_progress
+
+    runtime_factory = lambda: runtime_for_user(None)
 
     runtime = runtime or runtime_for_user(None)
     scheduler = None
@@ -73,7 +86,7 @@ def create_app(
         runtime=runtime,
         runtime_for_user=runtime_for_user,
         live_sessions=LiveSessionManager(runtime_factory=runtime_factory),
-        work_runs=BackgroundWorkManager(),
+        work_runs=work_runs,
         scheduler=scheduler,
         deliveries=deliveries,
     )

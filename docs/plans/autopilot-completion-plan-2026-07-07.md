@@ -1,9 +1,10 @@
 # Autopilot Completion Plan (Milestone 12: merge, wire, enforce)
 
 Status: active (started 2026-07-08; Phases A, C, D, E done; B partial; work
-order E completed locally 2026-07-14 — see the implementation note below)
+order G completed locally 2026-07-16 — background-lane dispatch + task
+preservation; output-only packet mode remains)
 Created by: Claude Fable plan session, 2026-07-07
-Last updated: 2026-07-14
+Last updated: 2026-07-16
 
 Read `AGENTS.md`, then `docs/saves/current-handoff.md`, then
 `docs/product/autopilot.md` (the never-touch spec — itself owner-gated)
@@ -31,10 +32,11 @@ this file as you land it, and add blocker notes inline.
   records why + the revert. All five preserved patch test intents landed in
   `tests/test_autopilot_loop.py` plus a real-git end-to-end. Bootstrap
   attaches a real executor only when `BLOB_AUTOPILOT_CODEX_CMD` is set (off by
-  default; packet-only otherwise). REMAINING in B: background-lane dispatch
-  (runtime runs the cycle inline today — the app owns `BackgroundWorkManager`,
-  so non-blocking dispatch + work-run event surfacing is the next slice) and
-  output-only packet mode in the executor (for the broken-bubblewrap machine).
+  default; packet-only otherwise). Work order G moved executor-backed API runs
+  into `BackgroundWorkManager`, added per-cycle progress, reachable stop, and
+  failure-honest final status while preserving inline direct-runtime behavior.
+  REMAINING in B: output-only packet mode in the executor (for the
+  broken-bubblewrap machine).
 - [x] Phase C (2026-07-08): sprint-first ranking in the landed backlog.
   Section-aware parsing (Current Sprint items first — suffixed headings
   handled — then Milestones; other sections ignored), multi-line item
@@ -151,13 +153,11 @@ intents in the save row with port/drop status.
   write the Phase-2 activity row (files/checks/review/commit/next), then
   choose the next task or stop after N cycles (env
   `BLOB_AUTOPILOT_MAX_CYCLES`, default 1 until trust grows).
-- [ ] Dispatch must run in the background lane (`BackgroundWorkManager`),
-  never blocking the conversation; progress lines surface as work-run
-  events, and "stop" interrupts between cycles. STILL OPEN — the runtime runs
-  the cycle inline today; the app owns the work manager, so this is the next
-  slice. The between-cycle stop *semantics* are already implemented and
-  tested (`run_autopilot_cycles` re-checks `autopilot_loop.active` before
-  dispatching the next cycle).
+- [x] Dispatch runs in the background lane (`BackgroundWorkManager`) without
+  blocking the conversation; progress lines surface as work-run events, and
+  "stop" interrupts between cycles. Landed 2026-07-16: app composition injects
+  the optional progress-capable dispatch seam into supplied and cached per-user
+  runtimes; direct runtimes without the seam stay inline.
 - [ ] Output-only packet mode: `BLOB_AUTOPILOT_CODEX_CMD` unset or sandbox
   broken → executor runs the packet through the delegate in
   "return files as fenced blocks" mode and applies them itself (guardrail
@@ -570,3 +570,270 @@ Follow-up (owner-gated, needs a named grant when the owner wants it): the
 away-work-on-your-projects and present self-improvement as the owner
 instance. `docs/product/mvp-demo.md` step 11 and the checklist M12
 phrasing can be aligned in the same non-gated round.
+
+### Fable architecture decision — work order G: background-lane dispatch + task preservation (2026-07-16)
+
+Decided by: Claude Fable orchestration round, 2026-07-16. Work order F
+(project-scoped keys/MCP) was committed 2026-07-15 (`0537d3c`); this plan
+remains the active engineering handoff and Phase B's background-lane slice
+is the next agent-buildable order. Output-only packet mode stays
+deprioritized (owner decision 2026-07-08: claude delegate under a grant).
+
+Context verified against the repo 2026-07-16 (HEAD `0537d3c`, clean tree):
+
+- With an executor attached, the start phrase runs `run_autopilot_cycles`
+  INLINE on the conversation thread (`runtime.py:4669–4675`); the whole
+  multi-cycle loop blocks the turn until it finishes.
+- `BackgroundWorkManager` (`server/assistant_api/background_work.py:35`)
+  is app-owned (`AssistantApplication.work_runs`, `app.py:23`/`:76`),
+  thread-per-run with a global `_execution_lock`. HTTP already backgrounds
+  whole turns: `should_start_background_work` → `work_runs.start(...)` →
+  `background_ack_response` + `work_run` payload (`http.py:373–395`). The
+  runtime has NO handle to the manager today.
+- Between-cycle stop semantics exist and are test-pinned
+  (`run_autopilot_cycles` re-checks `self.autopilot_loop.active`,
+  `runtime.py:4787`) — but they are unreachable in practice because the
+  inline loop holds the conversation thread; a "stop" turn cannot arrive
+  until the loop is already done. Backgrounding makes them real.
+- Background workers already run `runtime.respond` on worker threads in
+  production (`http.py:376`), so cross-thread runtime/repository use is an
+  existing working pattern — verify, don't re-solve.
+- Task clobbering (shakeout P1.4; checklist item 11 "keep autopilot from
+  silently replacing the user's active task"): `_create_autopilot_task`
+  (`runtime.py:4705`) calls `TaskRepository.create_current`, which stamps
+  EVERY active/paused/blocked capsule for the user to `stopped`
+  (`repositories.py:832–842`) before inserting. Starting autopilot
+  destroys the user's current task in both executor and packet-only modes,
+  and nothing restores it.
+
+#### Slice 1 (land first, own commit-sized slice): preserve and restore the user's task
+
+Pinned fix shape (choosing among shakeout P1.4's three options):
+preserve-and-restore. The away moment must stay a one-phrase start — no
+confirmation question — and the user's task must survive.
+
+1. Before autopilot first calls `_create_autopilot_task`, capture the
+   user's current capsule (id + status) when one exists and it is not an
+   autopilot capsule. Record the pointer on `AutopilotLoopState`.
+2. On EVERY loop-end path — the cycle-summary reset (`runtime.py:4803`),
+   the stop phrase, and failed/blocked starts in packet-only mode —
+   restore the preserved capsule to its prior status after the autopilot
+   capsule is settled. `TaskRepository` needs a small explicit method to
+   revive a stopped row by id (e.g. `restore_status(task_id, status)`);
+   do not widen `create_current`.
+3. Start speech says the user's task is kept safe and comes back when
+   autopilot stops (personality-only, no task data in speech).
+4. Accepted v1 gap (record, don't fix here): loop state is in-memory, so
+   a server restart mid-loop loses the restore pointer and the capsule
+   stays `stopped` — truthful but unrestored. Durable work runs are a
+   separate tracked item (shakeout P1.5).
+
+Tests: active user task → autopilot start/run/stop → the task is back with
+its prior status (natural current-task question shows it); packet-only
+start + "stop" restores; paused/blocked prior statuses restore exactly; no
+prior task → nothing invented; failed cycle also restores. Check the
+item-11 clobbering box in `docs/checklist.md` when landed.
+
+#### Slice 2: Phase B background-lane dispatch
+
+1. New optional runtime seam (constructor-injected, default `None`,
+   mirroring `autopilot_executor`) giving the runtime a way to dispatch a
+   callable as a background work run. Exact shape is Codex's call
+   (the manager itself or a narrow callable wrapper); behavior pins below
+   are binding.
+2. When the loop starts with an executor attached AND the background seam
+   present: the start phrase returns an immediate truthful ack — chosen
+   first task in `content`, speech says the loop is running in the
+   background and how to check on it ("what happened while I was away" /
+   work status) — and `run_autopilot_cycles` executes as a `WorkRun`
+   whose final response is the existing `_autopilot_cycle_summary`.
+   Without the seam (terminal today), inline behavior is the unchanged
+   fallback, not an error.
+3. Composition: bootstrap/app inject `AssistantApplication.work_runs`
+   into the cached per-user runtimes. Verify the per-user runtime cache
+   keeps "stop" reachable: a concurrent conversation turn must hit the
+   SAME runtime instance whose `autopilot_loop.active` the running cycle
+   re-checks.
+4. Progress events: each cycle appends work-run events (`cycle started:
+   ...`; `cycle committed ...` / `cycle failed: ...`) visible via
+   the existing `GET /v1/work/{run_id}` route. This needs a small emit
+   seam into the worker (manager change or callback) — Codex's call on
+   shape; the events being visible through the existing route is the pin.
+5. Failure honesty: a loop ending failed/blocked must leave the run
+   `failed`, never `succeeded`. Verify `response_failure_reason` catches
+   the summary's face state for failed loops, or mark explicitly.
+6. Stop: "stop" during a running background cycle halts before the next
+   cycle dispatches. Test with a delegate gated on `threading.Event`
+   coordination — no sleeps, no dev servers.
+7. Double-wrap guard: verify `should_start_background_work` cannot ALSO
+   background the start-phrase turn (a nested run of a run); if it can,
+   exclude the autopilot start phrase from outer backgrounding with a
+   test.
+8. Unchanged: `BLOB_AUTOPILOT_MAX_CYCLES` default 1, no push, guard →
+   checks → review → commit ordering inside the executor, packet-only
+   mode when no executor is attached. No new env vars expected; if one
+   becomes necessary, stop and flag it (owner-gated `.env.example`, no
+   grant named for this order).
+
+**Files:** `server/assistant_api/runtime.py`,
+`server/assistant_api/background_work.py`, `server/assistant_api/app.py`,
+`server/assistant_api/bootstrap.py`, `server/autopilot/loop.py` (state
+fields), `server/storage/repositories.py` (restore method),
+`tests/test_autopilot_loop.py` plus the existing background-work/HTTP test
+homes.
+**Risks:** cross-thread SQLite use (existing pattern — verify, don't
+redesign); the global `_execution_lock` serializing autopilot behind other
+background work (acceptable v1 — one thing at a time is honest; do not
+remove the lock); runtime-cache interaction (a restart mid-run must fail
+safe: activity rows stay truthful, run state may be lost — matches P1.5).
+**Validation:** full `.venv` suite (0 skips), `npm run check`, one
+end-to-end proof in a temp git repo (start phrase → background run with a
+fake delegate → progress events → truthful summary; and a stop-mid-run
+proof), then `.venv/bin/python scripts/agent_preflight.py`. Update this
+plan's Phase B checkbox + checklist mirrors (M12/sprint item 9 if boxes
+move, item-11 clobbering box), and append a save-file row.
+**Acceptance:** "keep improving yourself while I'm away" returns within a
+normal turn's latency while the cycle runs in the background; work-run
+events show progress; "stop" lands mid-run and is honored between cycles;
+the summary is durable and truthful; the user's pre-autopilot task
+survives the whole ride.
+
+#### Implementation result — Codex Sol (2026-07-16)
+
+- [x] Slice 1 landed as its own commit-sized diff: `AutopilotLoopState`
+  captures the prior task id/status before task creation; every normal,
+  stopped, failed, blocked, dispatch-error, and worker-exception end path
+  restores it. `TaskRepository.restore_status` revives the stopped row and
+  retires any competing current capsule in one transaction, so restoration
+  cannot leave both the autopilot task and user task current. Active, paused,
+  blocked, packet-only stop, natural current-task readback, failed-cycle, and
+  no-prior-task cases are test-pinned.
+- [x] Slice 2 landed: app composition injects
+  `BackgroundWorkManager.start_with_progress`; the immediate response names
+  the chosen task and run id in `content`; cycle start/commit/failure events
+  are visible through `GET /v1/work/{run_id}`; failed summaries carry an
+  explicit failure source consumed by `response_failure_reason`; HTTP excludes
+  autopilot start phrases from outer background wrapping; and an event-gated
+  stop proof dispatches no second cycle.
+- [x] End-to-end proofs landed: a real temp-git delegate run returns the
+  background ack, commits, emits progress, and finishes with the existing
+  summary; a separate `threading.Event`-gated cycle accepts "stop" in flight,
+  finishes that cycle, restores the user's task, and dispatches nothing else.
+- Deviations from binding behavior pins: **none**. File-shape clarification:
+  `bootstrap.py` did not need a change because `create_app` is the composition
+  root that owns the manager and patches every runtime returned by the cached
+  provider; leaving the environment runtime builder untouched preserves the
+  pinned terminal/direct inline fallback. The summary keeps its existing
+  concerned face on failure and uses an explicit failure source rather than
+  changing the visible face contract.
+- Accepted v1 gap unchanged: the preserved task pointer and work runs remain
+  in memory, so a process restart mid-loop can lose restoration/run status
+  (shakeout P1.5). Output-only packet mode remains the only open Phase B slice.
+
+#### Fable review — work order G (2026-07-16)
+
+Reviewer: Claude Fable. Independently re-ran the full suite: 616 OK, 0
+skips (matches the report). Verdict: **approve for commit — with one
+CONFIRMED medium follow-up required before the Phase F away-demo** (a task
+pinned mid-run is still clobbered), plus two low notes.
+
+Verified against the pins (empirically, not from the summary):
+
+- **Slice 1 core paths hold**: preserve/restore is test-pinned across
+  packet-only stop, normal summary, failed cycle, dispatch error, and
+  worker exception; `TaskRepository.restore_status` revives only a
+  `stopped` row and retires competing current capsules in one transaction
+  (storage test), so restoration cannot leave two current tasks.
+- **Slice 2 pins hold**: the start phrase returns an immediate ack naming
+  the task and run id; per-cycle progress events are visible through
+  `GET /v1/work/{run_id}` and do not overwrite run status (test-pinned);
+  failed/blocked loops mark the run `failed` via the new
+  `server-autopilot-failed` response source consumed by
+  `response_failure_reason`; the `threading.Event`-gated stop-mid-cycle
+  test proves the in-flight cycle finishes, nothing new dispatches, and
+  the prior task returns; the double-wrap guard excludes autopilot start
+  phrases before the explicit `background` flag is honored; terminal and
+  direct runtimes stay inline (`create_app` in `http.py` is the only
+  injection point; `bootstrap.py` untouched, matching the declared
+  file-shape clarification).
+- **Concurrency shape is sound**: loop-state mutations run under an
+  RLock; a stop while a cycle is in flight defers restore to the worker's
+  between-cycle check, a stop while idle restores immediately, and the
+  state-reset handshake prevents double restore. Production SQLite is
+  `check_same_thread=False` (the pre-existing background pattern).
+- **Scope**: no owner-gated paths, no new env vars,
+  `BLOB_AUTOPILOT_MAX_CYCLES` default and the guard → checks → review →
+  commit ordering unchanged.
+
+Finding (CONFIRMED by probe, medium — fix before Phase F):
+
+1. **A task the user pins mid-run is falsely settled and then retired.**
+   Probe (real harness, gated executor): start background autopilot with
+   a prior user task → while the cycle is in flight, `/task start NEW
+   user task` → release the cycle. The NEW task ends `status=done` with
+   autopilot's `next_planned_task` written onto it
+   (`_settle_autopilot_task` and the stop path both target
+   `update_current`, which now resolves to the user's new task), and at
+   loop end `restore_status` retires the NEW task and revives the OLD
+   one as current. The user's freshly pinned task silently disappears —
+   the exact item-11 behavior in the new concurrency window this work
+   order opened (pre-G the inline loop blocked the turn, so the window
+   did not exist). Fix shape: settle/pause the autopilot capsule BY ID
+   (`AutopilotLoopState.task_id` already exists; add a small
+   update-by-id repository method) and skip the restore when the current
+   task is no longer the autopilot capsule — the user has moved on, do
+   not retire their new task. Regression test: the probe scenario above.
+   The checked item-11 box in `docs/checklist.md` should be treated as
+   closed only once this residual lands.
+
+Low notes (no change requested):
+
+1. The `should_start_background_work` reorder also means an explicit
+   `background: true` no longer wraps connect-setup texts (the flag
+   previously won). Looks intentional and safer; recorded because it was
+   not declared as a deviation.
+2. `create_app` now ignores a caller-supplied `runtime_factory` when
+   `runtime_for_user` is also passed (no current caller does), and
+   `BackgroundWorkManager.wait()` is a test-only public seam. Hygiene
+   only.
+
+#### Codex kickoff prompt (work order G)
+
+```text
+You are Codex Sol, the primary implementer. Read AGENTS.md, then
+docs/saves/current-handoff.md (Current Save + last ~6 rows), then
+docs/plans/autopilot-completion-plan-2026-07-07.md — your work order is
+"Fable architecture decision — work order G: background-lane dispatch +
+task preservation (2026-07-16)". Also read shakeout finding P1.4 in
+docs/validation/server-api-shakeout-001-2026-07-04.md for slice 1's
+origin.
+
+Execute both slices in order, slice 1 as its own commit-sized change:
+(1) preserve-and-restore the user's task capsule around autopilot —
+capture id+status on AutopilotLoopState before the autopilot capsule is
+created, restore on every loop-end path (cycle-summary reset, stop
+phrase, packet-only stop, failed/blocked cycles) via a small explicit
+TaskRepository restore method, start speech names the safekeeping, tests
+for prior active/paused/blocked statuses and the no-prior-task case;
+(2) Phase B background-lane dispatch exactly as pinned — an optional
+background-dispatch seam on the runtime injected from the app's
+BackgroundWorkManager at composition, immediate truthful ack while
+run_autopilot_cycles executes as a WorkRun, per-cycle progress events
+visible through GET /v1/work/{run_id}, failed/blocked loops end the run
+as failed, "stop" during a running cycle halts before the next dispatch
+(threading.Event coordination in tests, no sleeps), a double-wrap guard
+against should_start_background_work nesting, and unchanged inline
+behavior when no seam is attached.
+
+Verify every pin against the current repo first and record material
+deviations in the plan with reasons. No owner-gated grants are named for
+this order — if you find you need one (.env.example, migrations,
+AGENTS.md), stop and flag it instead. No migration, no push, no commit,
+no dev servers, no sleeps. Validation: full .venv suite (0 skips), npm
+run check, the end-to-end background-run and stop-mid-run proofs, then
+.venv/bin/python scripts/agent_preflight.py. Update the plan checkboxes
+(Phase B background-lane slice), docs/checklist.md (item-11 autopilot
+clobbering box; M12/sprint mirrors if boxes move), and append a
+save-file Recent Message Log row. Report: what landed, deviations, exact
+test counts, what remains.
+```
