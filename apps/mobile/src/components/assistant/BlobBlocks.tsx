@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { colors, radius, spacing, typography } from "../../theme/theme";
 import type { BlobBlock } from "../../types/blob";
@@ -72,6 +72,25 @@ function BlobBlockCard({ block }: { block: BlobBlock }) {
           <BlobBlockFeed blocks={block.children} />
         </View>
       );
+    case "choice_list":
+      // Read-only by design: the user answers by saying or typing the number,
+      // keeping selection inside the conversation instead of tap handlers.
+      return (
+        <View style={styles.card}>
+          {block.title ? <Text style={styles.title}>{block.title}</Text> : null}
+          <ScrollView style={styles.choiceScroll} nestedScrollEnabled>
+            {block.items.map((item) => (
+              <View key={item.id} style={styles.choiceRow}>
+                <Text style={styles.choiceIndex}>{item.id}</Text>
+                <View style={styles.choiceBody}>
+                  <Text style={styles.statValue}>{item.label}</Text>
+                  {item.detail ? <Text style={styles.meta}>{item.detail}</Text> : null}
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      );
     default:
       return null;
   }
@@ -92,6 +111,27 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     padding: spacing.lg,
     width: "100%"
+  },
+  choiceBody: {
+    flex: 1,
+    gap: 2
+  },
+  choiceIndex: {
+    color: colors.muted,
+    fontFamily: typography.family.semiBold,
+    fontSize: typography.sizeBase,
+    letterSpacing: typography.letterSpacing,
+    lineHeight: 22,
+    minWidth: 22
+  },
+  choiceRow: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: spacing.sm,
+    paddingVertical: spacing.xs
+  },
+  choiceScroll: {
+    maxHeight: 260
   },
   feed: {
     gap: spacing.md,

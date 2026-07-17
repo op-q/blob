@@ -164,7 +164,25 @@ export type BlobFeedBlock = {
   title: string | null;
 };
 
-export type BlobBlock = BlobNewsCard | BlobMeterBlock | BlobStatBlock | BlobFeedBlock;
+export type BlobChoiceItem = {
+  detail: string | null;
+  id: string;
+  label: string;
+  status: string | null;
+};
+
+export type BlobChoiceListBlock = {
+  items: BlobChoiceItem[];
+  kind: "choice_list";
+  title: string | null;
+};
+
+export type BlobBlock =
+  | BlobNewsCard
+  | BlobMeterBlock
+  | BlobStatBlock
+  | BlobFeedBlock
+  | BlobChoiceListBlock;
 
 // One server-payload → block-list mapping, mirroring `faceVisualsFromPayload`
 // above: shared by the live WebSocket events and REST turn responses. Unknown
@@ -220,9 +238,37 @@ function parseBlock(value: unknown): BlobBlock | null {
         kind: "feed",
         title: optionalBlockText(record.title)
       };
+    case "choice_list":
+      return {
+        items: Array.isArray(record.items)
+          ? record.items
+              .map(parseChoiceItem)
+              .filter((item): item is BlobChoiceItem => item !== null)
+          : [],
+        kind: "choice_list",
+        title: optionalBlockText(record.title)
+      };
     default:
       return null;
   }
+}
+
+function parseChoiceItem(value: unknown): BlobChoiceItem | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const id = blockText(record.id);
+  const label = blockText(record.label);
+  if (!id || !label) {
+    return null;
+  }
+  return {
+    detail: optionalBlockText(record.detail),
+    id,
+    label,
+    status: optionalBlockText(record.status)
+  };
 }
 
 function blockText(value: unknown): string {
