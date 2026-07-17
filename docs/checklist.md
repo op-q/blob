@@ -167,6 +167,15 @@ account, key, or approval and cannot be finished by an agent alone.
      response source, state fields, persisted state, and exact evidence.
    - [x] Scripted terminal regression runner + probe lanes
      (`scripts/terminal_shakeout.py`, `docs/validation/probes/`).
+   - [x] Conversation core upgrade from the 2026-07-17 live-log failures:
+     history now carries shown `content` to the model (no more "delete all"
+     amnesia), real project delete/rename with server-owned yes/no
+     confirmation and model grounding, `choice_list` numbered pick-lists for
+     connectors and scope questions (terminal numbers + mobile scrollable
+     rows), scope answers accept the project's actual name / "1"/"2" / bare
+     "project", and `/connectors`+`/components` data moved out of `speech`
+     into `content` (plan:
+     `docs/plans/conversation-core-upgrade-plan-2026-07-17.md`).
 12. Docs organization:
    - [x] Create `docs/plans/` for full AI-created plans and move the recovered
      mobile-first MVP plan there.

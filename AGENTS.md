@@ -299,8 +299,10 @@ Every assistant response currently includes:
   tables); voice-free. Keep data here, never in `speech`, so the personality
   stays intact and the model never garbles data it should not have written.
 - optional `blocks` — a tuple of already-serialized card dicts (`NewsCard`,
-  `MeterBlock`, `StatBlock`, `FeedBlock` from `server/ui`, each via its own
-  `as_dict()`) for clients that render structured cards. Additive to
+  `MeterBlock`, `StatBlock`, `FeedBlock`, `ChoiceListBlock` from `server/ui`,
+  each via its own `as_dict()`) for clients that render structured cards.
+  `ChoiceListBlock` rows are numbered; the user picks by saying or typing the
+  number (no tap handlers — selection stays inside the conversation). Additive to
   `content`, not a replacement: clients that don't know about `blocks` ignore
   it and keep working off `content`/`speech` alone.
 - optional `user_id`
@@ -523,7 +525,14 @@ quit
 Natural language also drives some of these now, not just slash commands. "connect
 codex" / "please connect it" returns the real connect step; once `codex_cloud` is
 connected, "ask codex to <task>", "use codex", or a plain coding request ("fix
-this bug") runs the same Codex flow and returns the actual result.
+this bug") runs the same Codex flow and returns the actual result. Projects are
+fully conversational too: "create project X", "rename it to Y", "delete project
+X", and "delete all" work in plain words, with deletion always confirmed
+(yes/no) by the server before anything is removed. "connectors" returns a
+numbered pick-list (a `choice_list` block plus numbered `content`); answering
+with the number or name routes to that connector's real connect/detail step,
+and the connector-scope question ("project X only, or globally?") accepts the
+project's actual name, "1"/"2", or bare "project"/"globally".
 
 ## Future Direction
 
