@@ -127,6 +127,43 @@ class FeedBlock:
         }
 
 
+@dataclass(frozen=True)
+class ChoiceItem:
+    """One pickable row. `id` is the number the user says or types."""
+
+    id: str
+    label: str
+    detail: str | None = None
+    status: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "detail": self.detail,
+            "status": self.status,
+        }
+
+
+@dataclass(frozen=True)
+class ChoiceListBlock:
+    """Numbered options the user answers by saying/typing a number or label.
+
+    Read-only on clients by design: selection happens through the conversation,
+    not through tap handlers.
+    """
+
+    items: tuple[ChoiceItem, ...]
+    title: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "type": "choice_list",
+            "title": self.title,
+            "items": [item.as_dict() for item in self.items],
+        }
+
+
 def connector_prompt(service_name: str) -> UIBlock:
     icon = IconName(service_name) if service_name in IconName._value2member_map_ else IconName.INFO
     title = f"Connect {service_name.title()}"

@@ -210,7 +210,7 @@ class ProjectConnectorScopeTests(unittest.TestCase):
         selected = runtime.respond(TerminalMessage(text="this project"))
 
         self.assertIn("project A only, or globally", asked.speech)
-        self.assertIn("still need one scope", ambiguous.speech)
+        self.assertIn("One scope, two ways to say it", ambiguous.speech)
         self.assertEqual(selected.needs_connect, "web_search")
         self.assertIn("project A only", selected.speech)
         self.assertIsNone(
@@ -228,6 +228,61 @@ class ProjectConnectorScopeTests(unittest.TestCase):
                 "project_name": "A",
             },
         )
+
+    def test_scope_answer_accepts_project_name_number_and_bare_project(self) -> None:
+        for answer in ("A only", "project A", "1", "project"):
+            with self.subTest(answer=answer):
+                runtime = self.runtime()
+                runtime.enter_project(self.project_a)
+
+                asked = runtime.respond(TerminalMessage(text="connect web search"))
+                selected = runtime.respond(TerminalMessage(text=answer))
+
+                self.assertIn("1. Project A only", asked.content or "")
+                self.assertIn("project A only", selected.speech)
+                self.assertEqual(
+                    runtime.prepared_connector_scope_payloads()["web_search"][
+                        "scope"
+                    ],
+                    "project",
+                )
+
+    def test_scope_answer_number_two_selects_global(self) -> None:
+        runtime = self.runtime()
+        runtime.enter_project(self.project_a)
+
+        runtime.respond(TerminalMessage(text="connect web search"))
+        selected = runtime.respond(TerminalMessage(text="2"))
+
+        self.assertEqual(
+            runtime.prepared_connector_scope_payloads()["web_search"]["scope"],
+            "global",
+        )
+        self.assertNotIn("project A only", selected.speech)
+
+    def test_scope_answer_beats_generic_project_command_dispatch(self) -> None:
+        runtime = self.runtime()
+        runtime.enter_project(self.project_a)
+
+        runtime.respond(TerminalMessage(text="connect web search"))
+        selected = runtime.respond(TerminalMessage(text="project"))
+
+        # "project" must answer the pending scope question, not dump the
+        # current-project detail view (the 2026-07-17 log regression).
+        self.assertNotIn("Current project:", selected.speech)
+        self.assertIn("project A only", selected.speech)
+
+    def test_two_unparseable_scope_answers_cancel_the_question(self) -> None:
+        runtime = self.runtime()
+        runtime.enter_project(self.project_a)
+
+        runtime.respond(TerminalMessage(text="connect web search"))
+        first = runtime.respond(TerminalMessage(text="whats a scope"))
+        second = runtime.respond(TerminalMessage(text="i dont get it"))
+
+        self.assertIn("One scope, two ways to say it", first.speech)
+        self.assertIn("left the connector alone", second.speech)
+        self.assertIsNone(runtime.pending_connector_scope_name)
 
     def test_explicit_and_slash_connect_scopes_write_exact_rows_and_project_label(self) -> None:
         runtime = self.runtime()

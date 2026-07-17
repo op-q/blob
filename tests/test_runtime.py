@@ -435,7 +435,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertIn("Server current task:", system_message)
             self.assertIn("Build the desktop operator loop.", system_message)
             self.assertIn("Expose task state.", system_message)
-            self.assertIn("task.current [task]", components.speech)
+            self.assertIn("task.current [task]", components.content or "")
         finally:
             connection.close()
 
@@ -1092,11 +1092,13 @@ class RuntimeTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="/connectors"))
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
-        self.assertIn("connector.calendar", response.speech)
-        self.assertIn("connector.files", response.speech)
-        self.assertIn("connector.github", response.speech)
-        self.assertIn("connector.notes", response.speech)
-        self.assertIn("connector.web_search", response.speech)
+        self.assertIn("calendar", response.content or "")
+        self.assertIn("files", response.content or "")
+        self.assertIn("github", response.content or "")
+        self.assertIn("notes", response.content or "")
+        self.assertIn("web search", response.content or "")
+        self.assertIsNotNone(response.blocks)
+        self.assertEqual(response.blocks[0]["type"], "choice_list")
 
     def test_runtime_shows_connector_component_detail(self) -> None:
         runtime = AssistantRuntime()
@@ -2058,6 +2060,69 @@ class ConnectorStatusMetadataTests(unittest.TestCase):
         self.assertNotIn("key_url", rows["notes"])
 
 
+class ShownContentHistoryTests(unittest.TestCase):
+    def test_model_sees_listed_projects_in_history(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        initialize_database(connection)
+        self.addCleanup(connection.close)
+        UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+        provider = FixedReasoningProvider(ReasoningResponse(speech="Noted."))
+        runtime = AssistantRuntime(
+            reasoning_provider=provider,
+            project_repository=ProjectRepository(connection),
+            project_user_id="user-1",
+            user_repository=UserRepository(connection),
+        )
+
+        runtime.respond(TerminalMessage(text="create project alpha"))
+        runtime.respond(TerminalMessage(text="list my projects"))
+        runtime.respond(TerminalMessage(text="why should we do this?"))
+
+        self.assertIsNotNone(provider.last_request)
+        history_text = "\n".join(
+            message.content for message in provider.last_request.messages
+        )
+        self.assertIn("[Shown to user]", history_text)
+        self.assertIn("Projects (1):", history_text)
+        self.assertIn("alpha", history_text)
+
+
+class ConnectorChoiceListTests(unittest.TestCase):
+    def test_connectors_word_returns_numbered_pickable_list(self) -> None:
+        runtime = AssistantRuntime()
+
+        response = runtime.respond(TerminalMessage(text="connectors"))
+
+        self.assertIn("1.", response.content or "")
+        self.assertNotIn("1.", response.speech)
+        self.assertIsNotNone(response.blocks)
+        self.assertEqual(response.blocks[0]["type"], "choice_list")
+        self.assertIsNotNone(runtime.pending_choice)
+
+    def test_number_answer_picks_the_listed_connector(self) -> None:
+        runtime = AssistantRuntime()
+        listing = runtime.respond(TerminalMessage(text="connectors"))
+        second_label = runtime.pending_choice.options[1].label
+
+        picked = runtime.respond(TerminalMessage(text="2"))
+
+        self.assertIn("Codex", second_label)
+        self.assertIn("Codex", (picked.speech or "") + (picked.content or ""))
+        self.assertIsNone(runtime.pending_choice)
+        self.assertIn("2. Codex", listing.content or "")
+
+    def test_unrelated_answer_drops_the_choice_and_routes_normally(self) -> None:
+        runtime = AssistantRuntime()
+        runtime.respond(TerminalMessage(text="connectors"))
+
+        response = runtime.respond(TerminalMessage(text="/status"))
+
+        self.assertIsNone(runtime.pending_choice)
+        self.assertNotIn("Codex", response.speech)
+
+
 class ConnectorGroundingTests(unittest.TestCase):
     def test_grounding_lines_list_real_connectors_and_rules(self) -> None:
         runtime = AssistantRuntime()
@@ -2150,9 +2215,9 @@ class ConnectorGroundingTests(unittest.TestCase):
         response = runtime.respond(TerminalMessage(text="please connect it"))
 
         self.assertIsNone(provider.last_request)
-        self.assertIn("Codex", response.speech)
-        self.assertNotIn("codex_cloud", response.speech)
-        self.assertIn("github", response.speech)
+        self.assertIn("Codex", response.content or "")
+        self.assertNotIn("codex_cloud", response.content or "")
+        self.assertIn("github", response.content or "")
 
     def test_connecting_global_codex_inside_project_still_asks_scope(self) -> None:
         connection = sqlite3.connect(":memory:")

@@ -2148,6 +2148,30 @@ class ProjectRepository:
         ).fetchone()
         return _project_from_row(row) if row else None
 
+    def rename(self, project_id: str, name: str) -> ProjectRecord | None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE projects
+                SET name = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (name.strip(), project_id),
+            )
+        return self.get(project_id)
+
+    def set_status(self, project_id: str, status: str) -> ProjectRecord | None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE projects
+                SET status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (status, project_id),
+            )
+        return self.get(project_id)
+
     def add_connector(
         self,
         project_id: str,

@@ -50,7 +50,7 @@ from server.storage.repositories import (
     TaskRunEntryRecord,
     UserRepository,
 )
-from server.ui import FeedBlock, StatBlock
+from server.ui import ChoiceItem, ChoiceListBlock, FeedBlock, StatBlock
 from server.reasoning.models import (
     ConversationMessage,
     MessageRole,
@@ -182,6 +182,23 @@ class CachedReply:
     speech: str
 
 
+@dataclass(frozen=True)
+class ChoiceOption:
+    """One numbered option offered to the user. `command` is the canonical
+    text the server routes when this option is picked."""
+
+    label: str
+    command: str
+    detail: str | None = None
+    status: str | None = None
+
+
+@dataclass(frozen=True)
+class PendingChoice:
+    kind: str
+    options: tuple[ChoiceOption, ...]
+
+
 @dataclass
 class AssistantRuntime:
     reasoning_provider: ReasoningProvider = field(default_factory=OfflineReasoningProvider)
@@ -235,6 +252,7 @@ class AssistantRuntime:
     pending_connector_scope_status: str = "connected"
     pending_connector_scope_credential: str | None = None
     pending_connector_scope_connect_immediately: bool = False
+    pending_connector_scope_attempts: int = 0
     pending_mcp_candidate: ConnectorAdmissionRequest | None = None
     prepared_connector_scopes: dict[str, str | None] = field(default_factory=dict)
     autopilot_loop: AutopilotLoopState = field(default_factory=AutopilotLoopState)
@@ -249,6 +267,12 @@ class AssistantRuntime:
     pending_schedule_draft: ScheduleDraft | None = None
     pending_task_due_id: str | None = None
     pending_banked_task_ids: tuple[str, ...] = ()
+    # Server-owned destructive-action confirmation: project ids awaiting a
+    # yes/no before deletion. Anything other than a clear yes cancels.
+    pending_project_deletion_ids: tuple[str, ...] = ()
+    # Server-owned numbered choice offered last turn (connector list, scope
+    # question). A digit or exact label answer resolves to a canonical command.
+    pending_choice: PendingChoice | None = None
 
     def __post_init__(self) -> None:
         if self.memory_repository is not None and self.memory_user_id is not None:
@@ -291,6 +315,42 @@ class AssistantRuntime:
     def respond(self, message: TerminalMessage) -> AssistantResponse:
         text = message.text.strip()
         command = text.lower()
+
+        # A numbered-choice answer rewrites the turn into the picked option's
+        # canonical command, then flows through the normal pipeline. Any other
+        # input drops the offer and routes normally.
+        routed_choice = self.resolve_pending_choice(command)
+        if routed_choice is not None:
+            text = routed_choice
+            command = routed_choice.lower()
+
+        # Destructive actions confirm before anything else can hijack the
+        # yes/no. A non-answer cancels the deletion and routes normally.
+        deletion_response = self.respond_to_pending_project_deletion(command)
+        if deletion_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                deletion_response,
+                source="server",
+            )
+
+        # A pending scope question owns scope-shaped answers ("project-1 only",
+        # "project", "globally") before generic command dispatch can hijack
+        # them. Everything else still routes normally and the catch-all scope
+        # stage below re-asks.
+        if self.is_scope_shaped_answer(command):
+            connector_scope_response = self.respond_to_connector_scope_answer(
+                text,
+                command,
+            )
+            if connector_scope_response is not None:
+                return self.finalize_response(
+                    text,
+                    command,
+                    connector_scope_response,
+                    source="server",
+                )
 
         schedule_response = self.respond_to_schedule_intent(text, command)
         if schedule_response is not None:
@@ -486,6 +546,7 @@ class AssistantRuntime:
                             *self.current_project_context_lines(),
                             "The server owns connector execution and approval policy.",
                             *self.connector_grounding_lines(),
+                            *self.project_grounding_lines(),
                             *self.callable_tool_grounding_lines(),
                             TOOL_CALL_PROMPT,
                             RESPONSE_STYLE_PROMPT,
@@ -1666,7 +1727,11 @@ class AssistantRuntime:
                     fresh_response,
                     current_project=current_project.name,
                 )
-        self.remember_exchange(user_text, fresh_response.speech)
+        self.remember_exchange(
+            user_text,
+            fresh_response.speech,
+            shown_content=fresh_response.content,
+        )
         self.memory_book.capture_from_exchange(user_text, fresh_response.speech)
         self.cache_reply(user_text, command, fresh_response)
         return fresh_response
@@ -1691,7 +1756,10 @@ class AssistantRuntime:
         self.history.append(
             ConversationMessage(
                 role=MessageRole.ASSISTANT,
-                content=fresh_response.speech,
+                content=history_message_with_content(
+                    fresh_response.speech,
+                    fresh_response.content,
+                ),
             )
         )
         return fresh_response
@@ -1735,12 +1803,17 @@ class AssistantRuntime:
         )
         del cached_replies[:-MAX_CACHED_REPLIES_PER_PROMPT]
 
-    def remember_exchange(self, user_text: str, assistant_speech: str) -> None:
+    def remember_exchange(
+        self,
+        user_text: str,
+        assistant_speech: str,
+        shown_content: str | None = None,
+    ) -> None:
         self.history.append(ConversationMessage(role=MessageRole.USER, content=user_text))
         self.history.append(
             ConversationMessage(
                 role=MessageRole.ASSISTANT,
-                content=assistant_speech,
+                content=history_message_with_content(assistant_speech, shown_content),
             )
         )
 
@@ -1920,16 +1993,24 @@ class AssistantRuntime:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Components",
-                speech=format_component_list(self.component_definitions()),
+                speech="Everything on the shelf —",
+                content=format_component_list(self.component_definitions()),
             )
 
-        if command in {"/connectors", "/connector list", "/list connectors"}:
-            return AssistantResponse(
-                face_state=FaceState.FOCUSED,
-                caption="Connectors",
-                speech=format_component_list(
-                    self.component_registry.list(ComponentKind.CONNECTOR)
-                ),
+        if command in {
+            "/connectors",
+            "/connector list",
+            "/list connectors",
+            "connectors",
+            "list connectors",
+            "list my connectors",
+            "show connectors",
+            "show me the connectors",
+            "my connectors",
+            "what connectors do i have",
+        }:
+            return self.respond_with_connector_choices(
+                speech="The hoard, numbered. Pick one by number or name.",
             )
 
         if command in {"/connect", "/connector", "/connect tool"}:
@@ -2295,6 +2376,129 @@ class AssistantRuntime:
             speech=task_command_help(),
         )
 
+    def resolve_pending_choice(self, command: str) -> str | None:
+        pending = self.pending_choice
+        if pending is None:
+            return None
+        self.pending_choice = None
+        index = parse_choice_index(command)
+        if index is not None and 1 <= index <= len(pending.options):
+            return pending.options[index - 1].command
+        normalized = " ".join(command.strip().rstrip("?.!").split())
+        for option in pending.options:
+            if normalized == option.label.lower():
+                return option.command
+        return None
+
+    def offer_choice(
+        self,
+        response: AssistantResponse,
+        *,
+        kind: str,
+        options: tuple[ChoiceOption, ...],
+        title: str,
+    ) -> AssistantResponse:
+        """Attach a numbered choice list to a response and arm the pending
+        choice so the next turn can answer with a number or option label."""
+        self.pending_choice = PendingChoice(kind=kind, options=options)
+        numbered = "\n".join(
+            f"{index}. {option.label}"
+            + (f" — {option.detail}" if option.detail else "")
+            for index, option in enumerate(options, start=1)
+        )
+        content = f"{response.content}\n{numbered}" if response.content else numbered
+        block = ChoiceListBlock(
+            title=title,
+            items=tuple(
+                ChoiceItem(
+                    id=str(index),
+                    label=option.label,
+                    detail=option.detail,
+                    status=option.status,
+                )
+                for index, option in enumerate(options, start=1)
+            ),
+        )
+        blocks = (*(response.blocks or ()), block.as_dict())
+        return replace(response, content=content, blocks=blocks)
+
+    def respond_to_pending_project_deletion(
+        self,
+        command: str,
+    ) -> AssistantResponse | None:
+        pending_ids = self.pending_project_deletion_ids
+        if not pending_ids:
+            return None
+        self.pending_project_deletion_ids = ()
+        if is_affirmative(command):
+            return self.delete_projects_response(pending_ids)
+        if is_negative(command):
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Deletion cancelled",
+                speech="Okay. Nothing deleted — the pile stays as it was.",
+            )
+        # Anything else silently cancels the deletion and routes normally.
+        return None
+
+    def delete_projects_response(
+        self,
+        project_ids: tuple[str, ...],
+    ) -> AssistantResponse:
+        if self.project_repository is None or self.project_user_id is None:
+            return _no_project_storage_response()
+        deleted_names: list[str] = []
+        for project_id in project_ids:
+            project = self.project_repository.get(project_id)
+            if project is None or project.status != "active":
+                continue
+            self.project_repository.set_status(project_id, "deleted")
+            deleted_names.append(project.name)
+            if self.current_project_id == project_id:
+                self.current_project_id = None
+                if self.user_repository is not None:
+                    self.user_repository.set_current_project_id(
+                        self.project_user_id,
+                        None,
+                    )
+        if not deleted_names:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Projects",
+                speech="Those projects were already gone. Nothing to delete.",
+            )
+        return AssistantResponse(
+            face_state=FaceState.DONE,
+            caption="Deleted",
+            speech=(
+                f"Done. {len(deleted_names)} project"
+                f"{'s' if len(deleted_names) != 1 else ''} gone from the pile."
+            ),
+            content="Deleted:\n" + "\n".join(f"- {name}" for name in deleted_names),
+        )
+
+    def project_grounding_lines(self) -> list[str]:
+        """Hand the model the real project actions and pile so it neither
+        denies a real ability nor invents a fake one."""
+        if self.project_repository is None or self.project_user_id is None:
+            return []
+        projects = self.project_repository.list_for_user(self.project_user_id)
+        lines = [
+            "Projects are server-owned. Real project actions the server already "
+            "handles when the user asks in plain words: create, enter, exit, "
+            "list, show, rename, and delete (deletion always asks the user to "
+            "confirm first). Never claim a project action is impossible, and "
+            "never invent project abilities beyond these.",
+        ]
+        if projects:
+            lines.append(
+                "Current project pile: "
+                + ", ".join(project.name for project in projects)
+            )
+        else:
+            lines.append("The project pile is empty right now.")
+        return lines
+
     def respond_to_project_command(
         self,
         action: str,
@@ -2560,6 +2764,116 @@ class AssistantRuntime:
                 speech=f'Project "{project.name}" created. I am inside it now.'
                 + (f" {project.description}" if project.description else ""),
                 current_project=project.name,
+            )
+
+        if action == "delete":
+            project = self.project_repository.get_by_name(self.project_user_id, payload)
+            if project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Project not found",
+                    speech=f'No project named "{payload}" in the pile.',
+                )
+            self.pending_project_deletion_ids = (project.id,)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Delete project?",
+                speech=(
+                    f'Delete project "{project.name}"? That takes its notes and '
+                    "queue off the pile. Say yes to confirm or no to keep it."
+                ),
+            )
+
+        if action == "delete_current":
+            project = self.current_project()
+            if project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Projects",
+                    speech='No current project. Say "delete project <name>" instead.',
+                )
+            self.pending_project_deletion_ids = (project.id,)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Delete project?",
+                speech=(
+                    f'Delete the current project "{project.name}"? '
+                    "Say yes to confirm or no to keep it."
+                ),
+                current_project=project.name,
+            )
+
+        if action == "delete_all":
+            projects = self.project_repository.list_for_user(self.project_user_id)
+            if not projects:
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Projects",
+                    speech="The project pile is already empty. Nothing to delete.",
+                )
+            self.pending_project_deletion_ids = tuple(
+                project.id for project in projects
+            )
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Delete all projects?",
+                speech=(
+                    f"That wipes all {len(projects)} project"
+                    f"{'s' if len(projects) != 1 else ''} listed below. "
+                    "Say yes to confirm or no to keep them."
+                ),
+                content="Will delete:\n"
+                + "\n".join(f"- {project.name}" for project in projects),
+            )
+
+        if action == "rename":
+            old_name, _, new_name = payload.partition("\n")
+            old_name = old_name.strip()
+            new_name = new_name.strip()
+            if not new_name:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Projects",
+                    speech='Say "rename project <name> to <new name>".',
+                )
+            if old_name:
+                project = self.project_repository.get_by_name(
+                    self.project_user_id, old_name
+                )
+                if project is None:
+                    return AssistantResponse(
+                        face_state=FaceState.CONFUSED,
+                        caption="Project not found",
+                        speech=f'No project named "{old_name}" in the pile.',
+                    )
+            else:
+                project = self.current_project()
+                if project is None:
+                    return AssistantResponse(
+                        face_state=FaceState.CONFUSED,
+                        caption="Projects",
+                        speech='No current project. Say "rename project <name> to <new name>".',
+                    )
+            existing = self.project_repository.get_by_name(
+                self.project_user_id, new_name
+            )
+            if existing is not None and existing.id != project.id:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Name taken",
+                    speech=f'There is already a project named "{existing.name}".',
+                )
+            renamed = self.project_repository.rename(project.id, new_name)
+            renamed_name = renamed.name if renamed is not None else new_name
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Project renamed",
+                speech=f'Renamed "{project.name}" to "{renamed_name}".',
+                current_project=(
+                    renamed_name
+                    if self.current_project_id == project.id
+                    else None
+                ),
             )
 
         if action in {"show", "enter"}:
@@ -3660,6 +3974,48 @@ class AssistantRuntime:
             content=format_connector_statuses(statuses),
         )
 
+    def respond_with_connector_choices(
+        self,
+        *,
+        speech: str,
+        caption: str = "Connectors",
+    ) -> AssistantResponse:
+        """The connector catalog as a numbered pick-list: data in content and
+        a choice_list block, personality in speech, selection by number."""
+        statuses = self.connector_statuses()
+        options: list[ChoiceOption] = []
+        for status in statuses:
+            name = str(status["name"])
+            state = str(status["status"])
+            scope = str(status.get("scope") or "")
+            if state == "internal":
+                detail = "built in"
+                option_command = f"/connector {name}"
+            elif state == "connected":
+                detail = f"connected ({scope})" if scope else "connected"
+                option_command = f"/connector {name}"
+            else:
+                detail = "not connected"
+                option_command = f"connect {name}"
+            options.append(
+                ChoiceOption(
+                    label=connector_display_name(name),
+                    command=option_command,
+                    detail=detail,
+                    status=state,
+                )
+            )
+        return self.offer_choice(
+            AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption=caption,
+                speech=speech,
+            ),
+            kind="connector",
+            options=tuple(options),
+            title="Connectors",
+        )
+
     def connector_grounding_lines(self) -> list[str]:
         """Hand the model the real connector catalog so it cannot invent or deny one."""
         statuses = self.connector_statuses()
@@ -3759,6 +4115,7 @@ class AssistantRuntime:
         self.pending_connector_scope_status = status
         self.pending_connector_scope_credential = raw_credential
         self.pending_connector_scope_connect_immediately = connect_immediately
+        self.pending_connector_scope_attempts = 0
         self.pending_mcp_candidate = mcp_candidate
         action = "connect" if status == "connected" else "disconnect"
         display_name = (
@@ -3766,14 +4123,25 @@ class AssistantRuntime:
             if connector_name == "mcp"
             else connector_display_name(connector_name)
         )
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Connector scope",
-            speech=(
-                f"Should I {action} {display_name} to project {project.name} "
-                "only, or globally?"
+        return self.offer_choice(
+            AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector scope",
+                speech=(
+                    f"Should I {action} {display_name} to project {project.name} "
+                    "only, or globally? Pick a number or say which."
+                ),
+                current_project=project.name,
             ),
-            current_project=project.name,
+            kind="connector_scope",
+            options=(
+                ChoiceOption(
+                    label=f"Project {project.name} only",
+                    command="this project",
+                ),
+                ChoiceOption(label="Globally", command="globally"),
+            ),
+            title="Connector scope",
         )
 
     def clear_pending_connector_scope(self) -> None:
@@ -3782,7 +4150,40 @@ class AssistantRuntime:
         self.pending_connector_scope_status = "connected"
         self.pending_connector_scope_credential = None
         self.pending_connector_scope_connect_immediately = False
+        self.pending_connector_scope_attempts = 0
         self.pending_mcp_candidate = None
+
+    def pending_scope_choice(self, command: str) -> str | None:
+        """Scope answer parser that also accepts the pending project's actual
+        name — the question suggests it, so the parser must take it."""
+        choice = connector_scope_choice(command)
+        if choice is not None:
+            return choice
+        normalized = " ".join(command.lower().strip().rstrip("?.!").split())
+        if normalized in {"project", "the project", "this one", "current project"}:
+            return "project"
+        project = self.project_for_context(self.pending_connector_scope_project_id)
+        if project is not None:
+            name = project.name.lower()
+            if normalized in {
+                name,
+                f"{name} only",
+                f"project {name}",
+                f"project {name} only",
+                f"just {name}",
+                f"only {name}",
+                f"for {name}",
+                f"to {name}",
+            }:
+                return "project"
+        return None
+
+    def is_scope_shaped_answer(self, command: str) -> bool:
+        if self.pending_connector_scope_name is None:
+            return False
+        if command.strip(".! ") in {"cancel", "never mind", "nevermind", "stop"}:
+            return True
+        return self.pending_scope_choice(command) is not None
 
     def respond_to_connector_scope_answer(
         self,
@@ -3800,18 +4201,30 @@ class AssistantRuntime:
                 speech="Okay. I left the connector scopes alone.",
             )
 
-        scope = connector_scope_choice(command)
+        scope = self.pending_scope_choice(command)
         if scope is None:
             project = self.project_for_context(
                 self.pending_connector_scope_project_id
             )
             project_name = project.name if project is not None else "that project"
+            self.pending_connector_scope_attempts += 1
+            if self.pending_connector_scope_attempts >= 2:
+                self.clear_pending_connector_scope()
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Connector scope dropped",
+                    speech=(
+                        "I keep missing the scope, so I left the connector "
+                        "alone. Ask to connect it again whenever."
+                    ),
+                    current_project=project.name if project is not None else None,
+                )
             return AssistantResponse(
                 face_state=FaceState.CONFUSED,
                 caption="Connector scope",
                 speech=(
-                    f"I still need one scope: project {project_name} only, "
-                    "or globally?"
+                    f'One scope, two ways to say it: "{project_name} only" '
+                    'or "globally". A 1 or 2 works too.'
                 ),
                 current_project=project.name if project is not None else None,
             )
@@ -3967,14 +4380,12 @@ class AssistantRuntime:
         }
 
         if target is None:
-            options = ", ".join(connector_display_name(name) for name in known)
-            return AssistantResponse(
-                face_state=FaceState.FOCUSED,
-                caption="Connect",
+            return self.respond_with_connector_choices(
                 speech=(
-                    f"Connect what? My actual hoard: {options}. "
-                    "Say e.g. 'connect codex' and I'll point you at the right spot."
+                    "Connect what? The hoard is numbered below — "
+                    "pick a number or say the name."
                 ),
+                caption="Connect",
             )
 
         status = status_by_name.get(target, "not_connected")
@@ -6047,6 +6458,21 @@ def can_use_reply_cache(command: str) -> bool:
     return len(normalize_reply_cache_key(command).split()) >= 4
 
 
+MAX_HISTORY_CONTENT_CHARS = 700
+
+
+def history_message_with_content(speech: str, content: str | None) -> str:
+    """Fold shown `content` into the history message so the model remembers
+    what the user actually saw, not just the voice line. Bounded so a big
+    listing cannot drown a small model's context."""
+    if not content:
+        return speech
+    shown = content.strip()
+    if len(shown) > MAX_HISTORY_CONTENT_CHARS:
+        shown = shown[:MAX_HISTORY_CONTENT_CHARS].rstrip() + "\n… (truncated)"
+    return f"{speech}\n[Shown to user]\n{shown}"
+
+
 def normalize_reply_cache_key(text: str) -> str:
     normalized = text.lower().strip()
     normalized = re.sub(r"[^a-z0-9'\s]+", " ", normalized)
@@ -6564,6 +6990,16 @@ def parse_connector_connect_command(
             return "", raw[len("key="):].strip()
         return remove_connector_scope_phrases(raw.lower().strip()), None
     return None
+
+
+_CHOICE_INDEX_RE = re.compile(
+    r"^(?:number\s+|option\s+|pick\s+|choose\s+|take\s+)?(\d{1,2})\s*\.?$"
+)
+
+
+def parse_choice_index(command: str) -> int | None:
+    match = _CHOICE_INDEX_RE.match(command.strip())
+    return int(match.group(1)) if match else None
 
 
 def connector_scope_choice(command: str) -> str | None:
@@ -7374,6 +7810,14 @@ _BARE_ENTER_PROJECT_RE = re.compile(
     re.IGNORECASE,
 )
 _RESERVED_PROJECT_WORDS = {"codex", "claude", "chatgpt", "github"}
+_RENAME_PROJECT_RE = re.compile(
+    r"^rename\s+(?:the\s+)?project(?:\s+(?P<old>.+?))?\s+to\s+(?P<new>.+)$",
+    re.IGNORECASE,
+)
+_RENAME_CURRENT_PROJECT_RE = re.compile(
+    r"^rename\s+(?:it|this|this\s+project|the\s+current\s+project)\s+to\s+(?P<new>.+)$",
+    re.IGNORECASE,
+)
 
 
 def parse_project_command(
@@ -7451,6 +7895,53 @@ def parse_project_command(
     }
     if command in status_phrases:
         return "status", ""
+
+    delete_all_phrases = {
+        "delete all",
+        "delete everything",
+        "delete all projects",
+        "delete all my projects",
+        "delete my projects",
+        "remove all projects",
+        "wipe all projects",
+        "wipe the project pile",
+    }
+    if command in delete_all_phrases:
+        return "delete_all", ""
+
+    delete_current_phrases = {
+        "delete it",
+        "delete this project",
+        "delete the project",
+        "delete current project",
+        "remove this project",
+    }
+    if command in delete_current_phrases:
+        return "delete_current", ""
+
+    delete_prefixes = (
+        "delete project ",
+        "/delete project ",
+        "remove project ",
+        "/remove project ",
+        "delete the project ",
+    )
+    for prefix in delete_prefixes:
+        if command.startswith(prefix):
+            name = raw_text[len(prefix):].strip().strip("\"'").strip()
+            return ("delete", name) if name else None
+
+    rename_current_match = _RENAME_CURRENT_PROJECT_RE.match(raw_text)
+    if rename_current_match:
+        new_name = clean_project_name_payload(rename_current_match.group("new"))
+        if new_name:
+            return "rename", f"\n{new_name}"
+    rename_match = _RENAME_PROJECT_RE.match(raw_text)
+    if rename_match:
+        old_name = (rename_match.group("old") or "").strip().strip("\"'").strip()
+        new_name = clean_project_name_payload(rename_match.group("new"))
+        if new_name:
+            return "rename", f"{old_name}\n{new_name}"
 
     project_prefixes = (
         "create project ",
@@ -7544,7 +8035,17 @@ def parse_project_command(
 def clean_project_name_payload(payload: str) -> str:
     name = payload.strip().strip("\"'").strip()
     lowered = name.lower()
-    for lead in ("called ", "named "):
+    leads = (
+        "that is called ",
+        "that's called ",
+        "thats called ",
+        "it is called ",
+        "it's called ",
+        "its called ",
+        "called ",
+        "named ",
+    )
+    for lead in leads:
         if lowered.startswith(lead):
             return name[len(lead):].strip().strip("\"'").strip()
     if lowered in {"called", "named"}:

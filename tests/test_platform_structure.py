@@ -20,7 +20,7 @@ class PlatformStructureTests(unittest.TestCase):
         runtime = AssistantRuntime()
         response = runtime.respond(TerminalMessage(text="/connectors"))
 
-        self.assertIn("connector.calendar", response.speech)
+        self.assertIn("calendar", response.content or "")
 
     def test_connector_and_reasoning_boundaries_are_importable(self) -> None:
         registry = ServiceRegistry()
