@@ -85,6 +85,44 @@ which surfaced five failures in one two-minute conversation:
 - [x] `npm run mobile:typecheck`
 - [x] `.venv/bin/python scripts/agent_preflight.py` before ending the session
 
+## Round 2 — live-brain trial fixes (same day)
+
+Owner asked for heavy trials before touching it. Ran six multi-turn batteries
+in-process against the real configured brain (Ollama Cloud `gpt-oss:120b`,
+scratch DB). Fixes that fell out, each with tests:
+
+- [x] `guard_casual_connector_name_drop` nuked entire real answers because
+  everyday service words ("notes", "weather", "files") in the model's reply
+  counted as connector promotion. Narrowed: proper nouns (Codex/GitHub/…) and
+  connect-speak still guard; bare everyday words never do. This was the
+  biggest remaining "Blob is stupid" source — real summaries were being
+  replaced with the "I'm here, awake enough…" boilerplate.
+- [x] `mentions_connector_or_work_tool` (guard bypass on the user side) and
+  `CAPABILITY_MARKERS` widened ("what does web search even do?", "what can
+  you actually do?") so tool questions get real answers.
+- [x] Model fabricated "Project-1 is now created" for an orphan "project-1
+  only" input: scope-shaped answers with no question open now get a truthful
+  server reply, plus a grounding line that server actions never happen unless
+  the server confirmed them.
+- [x] `GLOBAL_ROUTINE_KEYWORDS` bare nouns ("news", "timer", "alarm")
+  hijacked plain statements ("the hard part is background timers") into the
+  reminder reflex. Narrowed to routine phrasing; news-tracking phrases kept.
+- [x] Mid-scope topic changes ("wait, what does X do?", "ok connect X") no
+  longer count as failed answers — the question falls away and normal routing
+  answers; re-connecting re-asks the scope fresh.
+- [x] `MAX_REASONING_HISTORY_MESSAGES` 8 → 20 (4 exchanges of memory was the
+  hard cap on multi-message comprehension).
+
+After fixes, all six batteries pass: perfect 6-turn recall and summary,
+natural interleaved connect flow, truthful capability answer, no
+fabrication. Suite: 641 tests OK.
+
+Known cosmetics left (not fixed, noted): model sometimes emits unbalanced
+parentheses; unprompted-but-harmless `notes.create` tool calls on personal
+facts; tool results render as raw JSON in `content` (pinned by
+`test_tool_use_loop`, needs a product decision on a readable format); the
+project Overview note keeps the old name after a rename.
+
 ## Out of scope
 
 - Mobile tap-to-select on choice rows (conversation-first; typing/saying the

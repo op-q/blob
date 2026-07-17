@@ -2123,6 +2123,65 @@ class ConnectorChoiceListTests(unittest.TestCase):
         self.assertNotIn("Codex", response.speech)
 
 
+class CasualNameDropGuardTests(unittest.TestCase):
+    def test_everyday_service_words_are_not_name_drops(self) -> None:
+        from server.assistant_api.runtime import mentions_known_connector_or_service
+
+        names = ["notes", "files", "weather", "calendar", "web_search"]
+        for speech in (
+            "I kept notes on that — teal, like you said.",
+            "The weather's rough today, stay in.",
+            "Your files metaphor makes sense to me.",
+            "Check your calendar habit, not mine.",
+        ):
+            with self.subTest(speech=speech):
+                self.assertFalse(
+                    mentions_known_connector_or_service(speech, names)
+                )
+
+    def test_connector_promotion_still_counts(self) -> None:
+        from server.assistant_api.runtime import mentions_known_connector_or_service
+
+        names = ["notes", "web_search", "codex_cloud"]
+        for speech in (
+            "Want me to connect web search for that?",
+            "I could ask Codex to fix it.",
+            "There's a whole connector for this.",
+            "You should hook up the notes service.",
+        ):
+            with self.subTest(speech=speech):
+                self.assertTrue(
+                    mentions_known_connector_or_service(speech, names)
+                )
+
+    def test_casual_answer_mentioning_notes_survives_the_guard(self) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Teal. I kept notes on that one.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        response = runtime.respond(TerminalMessage(text="whats my favorite color"))
+
+        self.assertEqual(response.speech, "Teal. I kept notes on that one.")
+
+
+class OrphanScopeAnswerTests(unittest.TestCase):
+    def test_scope_shaped_answer_without_question_gets_truthful_server_reply(
+        self,
+    ) -> None:
+        provider = FixedReasoningProvider(
+            ReasoningResponse(speech="Project-1 is now created and I'm inside it.")
+        )
+        runtime = AssistantRuntime(reasoning_provider=provider)
+
+        for text in ("project-1 only", "globally"):
+            with self.subTest(text=text):
+                response = runtime.respond(TerminalMessage(text=text))
+                self.assertEqual(response.response_source, "server")
+                self.assertIn("No scope question is open", response.speech)
+        self.assertIsNone(provider.last_request)
+
+
 class ConnectorGroundingTests(unittest.TestCase):
     def test_grounding_lines_list_real_connectors_and_rules(self) -> None:
         runtime = AssistantRuntime()

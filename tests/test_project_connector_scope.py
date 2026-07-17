@@ -272,6 +272,26 @@ class ProjectConnectorScopeTests(unittest.TestCase):
         self.assertNotIn("Current project:", selected.speech)
         self.assertIn("project A only", selected.speech)
 
+    def test_topic_change_mid_scope_falls_through_and_reconnect_reasks(self) -> None:
+        runtime = self.runtime()
+        runtime.enter_project(self.project_a)
+
+        runtime.respond(TerminalMessage(text="connect web search"))
+        question = runtime.respond(
+            TerminalMessage(text="wait, what does web search even do?")
+        )
+        reasked = runtime.respond(TerminalMessage(text="connect web search"))
+        selected = runtime.respond(TerminalMessage(text="1"))
+
+        # The question is not treated as a failed scope answer.
+        self.assertNotIn("One scope", question.speech)
+        self.assertIn("only, or globally", reasked.speech)
+        self.assertEqual(
+            runtime.prepared_connector_scope_payloads()["web_search"]["scope"],
+            "project",
+        )
+        self.assertIn("project A only", selected.speech)
+
     def test_two_unparseable_scope_answers_cancel_the_question(self) -> None:
         runtime = self.runtime()
         runtime.enter_project(self.project_a)

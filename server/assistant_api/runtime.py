@@ -160,7 +160,10 @@ from .task_queue import (
     task_schedule_capture_text,
 )
 
-MAX_REASONING_HISTORY_MESSAGES = 8
+# 20 messages = 10 exchanges of context for the model. 8 was the old value and
+# the main reason Blob "forgot" anything said more than four turns ago; small
+# local models still handle 20 short messages comfortably.
+MAX_REASONING_HISTORY_MESSAGES = 20
 EMPTY_REASONING_MARKERS = (
     "returned an empty response",
     "ollama returned an empty response",
@@ -351,6 +354,28 @@ class AssistantRuntime:
                     connector_scope_response,
                     source="server",
                 )
+
+        # A scope-shaped answer with no question open gets a truthful server
+        # reply — never the model, which is tempted to invent the action the
+        # answer sounds like it belongs to.
+        if (
+            self.pending_connector_scope_name is None
+            and _ORPHAN_SCOPE_ANSWER_RE.match(command)
+        ):
+            return self.finalize_response(
+                text,
+                command,
+                AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="No question open",
+                    speech=(
+                        "No scope question is open right now, so there's "
+                        'nothing to apply that to. Say "connect <service>" '
+                        "if you want to set one up."
+                    ),
+                ),
+                source="server",
+            )
 
         schedule_response = self.respond_to_schedule_intent(text, command)
         if schedule_response is not None:
@@ -2489,6 +2514,10 @@ class AssistantRuntime:
             "list, show, rename, and delete (deletion always asks the user to "
             "confirm first). Never claim a project action is impossible, and "
             "never invent project abilities beyond these.",
+            "Never claim a project or connector action already happened. The "
+            "server performs those and reports them itself; if no server "
+            "confirmation appears in the conversation, it did not happen — "
+            "say so instead of pretending.",
         ]
         if projects:
             lines.append(
@@ -4203,6 +4232,12 @@ class AssistantRuntime:
 
         scope = self.pending_scope_choice(command)
         if scope is None:
+            # A question or a fresh request is a topic change, not a bad
+            # answer: drop the scope question and let normal routing carry it
+            # (a repeated "connect X" re-asks the scope fresh).
+            if _scope_answer_changes_topic(command):
+                self.clear_pending_connector_scope()
+                return None
             project = self.project_for_context(
                 self.pending_connector_scope_project_id
             )
@@ -6995,6 +7030,38 @@ def parse_connector_connect_command(
 _CHOICE_INDEX_RE = re.compile(
     r"^(?:number\s+|option\s+|pick\s+|choose\s+|take\s+)?(\d{1,2})\s*\.?$"
 )
+_ORPHAN_SCOPE_ANSWER_RE = re.compile(
+    r"^(?:[\w\-]{1,40}(?:\s+[\w\-]{1,40}){0,2}\s+only|globally|global)[.!?]?$",
+    re.IGNORECASE,
+)
+_TOPIC_CHANGE_LEADS = (
+    "what",
+    "why",
+    "how",
+    "who",
+    "when",
+    "where",
+    "wait",
+    "actually",
+    "hold on",
+    "never mind that",
+)
+
+
+def _scope_answer_changes_topic(command: str) -> bool:
+    normalized = " ".join(command.lower().strip().split())
+    if not normalized:
+        return False
+    if normalized.endswith("?"):
+        return True
+    if any(
+        normalized == lead or normalized.startswith(f"{lead} ")
+        for lead in _TOPIC_CHANGE_LEADS
+    ):
+        return True
+    if " connect " in f" {normalized} " or normalized.startswith("connect"):
+        return True
+    return len(normalized.split()) >= 7
 
 
 def parse_choice_index(command: str) -> int | None:
@@ -8685,6 +8752,9 @@ def is_generic_dead_end_speech(speech: str) -> bool:
 
 
 def mentions_connector_or_work_tool(normalized_text: str) -> bool:
+    # Generous on purpose: this matcher only decides that the user's message
+    # is tool-adjacent, which switches OFF the casual name-drop guard. A false
+    # positive here just lets the model answer normally.
     markers = (
         "connect",
         "connector",
@@ -8701,6 +8771,20 @@ def mentions_connector_or_work_tool(normalized_text: str) -> bool:
         "files",
         "read it",
         "send",
+        "search",
+        "codex",
+        "chatgpt",
+        "openai",
+        "notes",
+        "note",
+        "weather",
+        "news",
+        "rss",
+        "voice",
+        "tool",
+        "tools",
+        "mcp",
+        "service",
     )
     return any(marker in normalized_text for marker in markers)
 
@@ -8751,10 +8835,20 @@ def mentions_known_connector_or_service(
     if any(marker in normalized for marker in generic_markers):
         return True
 
+    proper_names = ("codex", "chatgpt", "openai", "github", "git hub", "elevenlabs")
+    for name in proper_names:
+        if re.search(rf"\b{re.escape(name)}\b", normalized):
+            return True
+
+    # Everyday service words (notes, files, weather, calendar, web search…)
+    # only count as a name-drop next to connect-speak. A normal sentence like
+    # "I kept notes on that" must never be treated as connector promotion.
+    if "connect" not in normalized and "hook up" not in normalized:
+        return False
+
     names = set(service_names)
     names.update(_CONNECTOR_ALIASES)
     names.update(connector_display_name(name).lower() for name in service_names)
-    names.update({"github", "git hub", "codex", "chatgpt", "openai", "calendar"})
     for name in names:
         label = str(name).replace("_", " ").lower().strip()
         if label and re.search(rf"\b{re.escape(label)}\b", normalized):
