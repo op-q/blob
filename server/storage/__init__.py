@@ -30,6 +30,7 @@ from .repositories import (
     UserRecord,
     UserRepository,
     WorkerDefinitionRecord,
+    WorkerRunRecord,
     WorkerRepository,
 )
 
@@ -62,6 +63,7 @@ __all__ = [
     "UserRecord",
     "UserRepository",
     "WorkerDefinitionRecord",
+    "WorkerRunRecord",
     "WorkerRepository",
     "connect",
     "default_database_path",

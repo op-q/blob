@@ -160,7 +160,6 @@ class AssistantSession:
         if command in {
             "/mode",
             "/runtime",
-            "/brain",
             "/reasoning",
             "/provider",
             "/model",
