@@ -503,8 +503,15 @@ permission.
   Windows PowerShell.
 - [ ] Add signed release artifacts and checksum verification behind the hosted
   desktop installer.
-- [ ] Add a first local worker/agent handoff adapter around the `/task packet`
-  format.
+- [x] Add the first local worker boundary: typed Codex CLI, Claude CLI, and
+  optional Ollama adapters behind path admission, subprocess timeouts,
+  redacted evidence, explicit inspect/edit/execute modes, and persisted runs.
+  Inspect is immediate, edit needs approval, and execute fails closed until a
+  named bounded workflow allowlist exists.
+- [x] Define and enforce all three owner deployment profiles: keyless local
+  computer, Supabase/Postgres mobile cloud with the owner `admin` billing
+  bypass, and token-protected SQLite self-hosted server. Cross-deployment state
+  and project-file continuity remain a separate follow-up.
 - [ ] Add durable task/routine records with owner, objective, scope, status,
   schedule, approval policy, and recent run log.
 - [x] Add a scheduler worker for narrow local routines.
@@ -677,8 +684,11 @@ Multi-step work:
 - [ ] Add the reset-aware dispatcher: banked work orders × available service
   budget → existing delegation paths, one activity row per dispatch, no
   speculative token spending.
-- [ ] Add delegation adapters for owner-machine coding workers (`codex exec`,
-  Claude CLI) behind the same executor guardrails as connectors.
+- [x] Add delegation adapters for owner-machine coding workers (`codex exec`,
+  Claude CLI, optional Ollama wrapper) behind a dedicated local-worker policy
+  boundary with explicit selection, allowlisted roots, approval gates, and
+  durable run evidence. This is intentionally separate from connector
+  credentials and remote connector execution.
 - [ ] Prove the loop: bank two coding tasks in the evening, Blob spends the
   overnight Codex reset, truthful morning summary from the activity log.
 

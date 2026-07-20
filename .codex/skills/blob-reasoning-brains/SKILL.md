@@ -2,7 +2,7 @@
 name: blob-reasoning-brains
 description: >
   Load when working on Blob's reasoning layer: choosing/switching the brain
-  (Ollama local, Ollama Cloud, OpenAI hosted, offline), tuning model knobs
+  (Ollama local, Ollama Cloud, OpenAI hosted, Anthropic hosted, offline), tuning model knobs
   (num_predict, temperature, repeat_penalty, top_p), adding a reasoning
   provider, understanding provider selection order, grounding/prompt assembly,
   small-model failure patterns (parroting, thinking-token budgets, chain-of-
@@ -15,7 +15,7 @@ description: >
 
 The domain knowledge a mid-level engineer lacks: how a small local model is
 made trustworthy as an operator brain, and how the provider layer works.
-Verified 2026-07-03.
+Verified 2026-07-20.
 
 ## When NOT to use this skill
 
@@ -38,15 +38,20 @@ Verified 2026-07-03.
    Small models WILL hallucinate capabilities, clocks, and connect flows if the
    server doesn't feed them ground truth.
 
-## Provider selection order
+## Provider selection
 
 Built in `server/assistant_api/bootstrap.py` (`build_runtime_from_environment`):
+
+`BLOB_BRAIN_PROVIDER=offline|ollama|openai|anthropic` is authoritative. An
+explicit paid-provider selection with missing credentials/configuration raises
+`BrainConfigurationError`; it never falls through to another paid provider.
+When the selector is unset, the compatibility chain is:
 
 | Priority | Provider | Trigger | Notes |
 |---|---|---|---|
 | 1 | `OllamaReasoningProvider` | `OLLAMA_MODEL` set | Local daemon by default (`OLLAMA_BASE_URL` default `http://localhost:11434`) |
 | 2 | `OpenAIResponsesProvider` | `OPENAI_API_KEY` set | Model `ASSISTANT_MODEL`, default `gpt-5.4-mini` (`server/reasoning/openai_provider.py:21`) |
-| 3 | OpenAI via **stored codex_cloud key** | no env provider AND a connected codex_cloud credential | Startup fallback only (`bootstrap.py:74-82`) — NOT the removed connect-time brain swap; connecting Codex mid-session does not replace a configured brain |
+| 3 | `AnthropicMessagesProvider` | `ANTHROPIC_API_KEY` set | Model `ANTHROPIC_MODEL`, default `claude-sonnet-5` |
 | 4 | `OfflineReasoningProvider` | nothing configured | Deterministic; zero-key path always works |
 
 Contracts: `ReasoningProvider` protocol, `ReasoningRequest`/`ReasoningResponse`
@@ -101,7 +106,8 @@ machine state — check `/mode` in the terminal or `OLLAMA_MODEL` at runtime.
    caused by a provider request-builder silently dropping the services context
    (failure-log.md #4). Diff your request body against the prompt assembly in
    `runtime.py` (stage 11 table in `blob-architecture-contract`).
-3. Wire selection in `bootstrap.py` with an env trigger + explicit default.
+3. Wire selection in `bootstrap.py` with an explicit selector value, required
+   configuration, and compatibility-chain position.
 4. Fail loudly: raise on unusable output so `_on_model_failure` can surface it;
    never return a fake success string.
 5. Tests: mirror `tests/test_reasoning_ollama_provider.py` (env parsing,
@@ -120,7 +126,7 @@ that's a bug.
 
 ## Provenance and maintenance
 
-- Selection order: `grep -n "OLLAMA_MODEL\|OPENAI_API_KEY\|Offline" server/assistant_api/bootstrap.py`
+- Selection order: `grep -n "BLOB_BRAIN_PROVIDER\|ANTHROPIC_API_KEY\|OLLAMA_MODEL\|OPENAI_API_KEY\|Offline" server/assistant_api/bootstrap.py`
 - Knob defaults: `grep -n "DEFAULT_OLLAMA" server/reasoning/ollama_provider.py`
 - OpenAI default model: `grep -n "gpt-" server/reasoning/openai_provider.py`
 - Codex-not-brain still true: `grep -rn "reasoning" server/connectors/codex_cloud.py | head -3` (should show no provider swap)

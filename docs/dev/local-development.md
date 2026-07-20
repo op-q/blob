@@ -1,6 +1,6 @@
 # Local Development
 
-Last checked: 2026-07-10
+Last checked: 2026-07-20
 
 The full "run Blob on your machine, tune its brain, and talk to the live API"
 guide. This is the deep companion to the root `README.md` quick start. For the
@@ -12,8 +12,21 @@ one-line command recipes, see `docs/CODEX_COMMANDS.md`.
 - Python 3.12+
 - Node 22 (only for the mobile, desktop, and web clients)
 - SQLite (bundled with Python)
-- Optional: Ollama, an OpenAI key, ElevenLabs, or Supabase — all optional; the
-  local path runs with zero external keys.
+- Optional brain: Ollama, an OpenAI key, or an Anthropic key.
+- Optional workers: authenticated Codex CLI, Claude Code CLI, or a local
+  Ollama coding model. The local path runs without any of them.
+- Optional hosted/services: ElevenLabs or Supabase.
+
+## Choose A Deployment Profile
+
+The same server supports three explicit profiles:
+
+- `local`: this computer, one SQLite user, loopback-first and zero-key.
+- `hosted`: the Supabase/Postgres cloud API used by the mobile app.
+- `self_hosted`: an owner server using SQLite and a required bearer token.
+
+See `docs/architecture/deployment-profiles.md` for exact configuration,
+security posture, owner billing bypass, and the current no-sync limitation.
 
 ## Install And Run
 
@@ -49,6 +62,7 @@ The local server path stays zero-key:
 - Offline reasoning: no key, intentionally limited.
 - Ollama: set `OLLAMA_MODEL`; no app API key required.
 - OpenAI: set `OPENAI_API_KEY` only for hosted reasoning.
+- Anthropic: set `ANTHROPIC_API_KEY` only for hosted reasoning.
 - Supabase: only for email OTP, hosted sessions, and hosted migrations.
 - Brave Search: only when the `web_search` connector should actually search.
 
@@ -56,17 +70,45 @@ Copy `.env.example` (or `server/.env.example`) to the repository root as `.env`;
 the server auto-loads root `.env` on startup and does not read `server/.env`.
 Full variable reference lives in `.env.example`.
 
+For the private posture, keep these fundamentals:
+
+```bash
+export BLOB_MODE=local
+export ASSISTANT_API_HOST=127.0.0.1
+export ASSISTANT_DB_PATH=data/assistant.sqlite3
+export BLOB_ALLOWED_ROOTS=/home/you/code
+```
+
+For a remote owner server, use `BLOB_MODE=self_hosted`, configure a random
+`BLOB_SELF_HOSTED_TOKEN` of at least 32 characters, and put the API behind TLS.
+Do not expose unauthenticated `local` mode to a network.
+
+`BLOB_ALLOWED_ROOTS` must contain deliberate absolute project roots. Empty
+fails closed. Blob rejects `/`, the entire home directory, broad system roots,
+and credential/config trees. Comma-separate multiple roots.
+
 ## Reasoning Providers (Blob's brain)
 
-Blob's brain is a replaceable reasoning adapter. Selection order:
+Blob's brain is a replaceable reasoning adapter. Prefer explicit selection:
+
+```bash
+export BLOB_BRAIN_PROVIDER=ollama # offline, ollama, openai, or anthropic
+```
+
+An explicitly selected provider must have its required configuration. Blob
+fails clearly instead of silently switching to another paid provider. When
+`BLOB_BRAIN_PROVIDER` is empty, the compatible selection order is:
 
 1. **Local Ollama** (preferred default): set `OLLAMA_MODEL` (e.g. `qwen3:4b`,
    `llama3.2:3b`).
 2. **Hosted OpenAI**: set `OPENAI_API_KEY`; optional `ASSISTANT_MODEL`.
-3. **Offline**: deterministic local adapter when nothing else is configured.
+3. **Hosted Anthropic**: set `ANTHROPIC_API_KEY`; optional `ANTHROPIC_MODEL`.
+4. **Offline**: deterministic local adapter when nothing else is configured.
 
-Inside the terminal, `/status` shows the active brain and face state; `/mode`
-prints the longer routing summary.
+Inside the terminal, `/brain` and `/brain status` report the active and
+configured provider. `/brain anthropic` gives the required env change and says
+restart is required; it does not fake a runtime hot-swap. `/status` shows the
+brain and face state; `/mode` prints the longer routing summary.
 
 ### Ollama
 
@@ -119,6 +161,118 @@ The personality prompt is built from
 `server/assistant_api/personality.py`, with design notes in
 `docs/personality/`. The model is only a reasoning adapter; Blob still owns
 identity, policy, connectors, approvals, and final response shape.
+
+### Hosted Anthropic
+
+```bash
+export BLOB_BRAIN_PROVIDER=anthropic
+export ANTHROPIC_API_KEY="..."
+export ANTHROPIC_MODEL="claude-sonnet-5" # optional code default
+python3 -m server.assistant_api
+```
+
+The adapter uses Anthropic's Messages API, puts Blob's complete system
+instructions in the top-level `system` field, and converts conversation roles.
+Personality, memory, policy, permissions, connectors, workers, and the final
+response remain server-owned.
+
+## Local CLI Workers
+
+Workers receive one bounded task and return process evidence. They are not the
+brain and are not connectors. Full boundaries and failure modes are in
+`docs/architecture/local-operator.md` and `docs/services/cli-workers.md`.
+
+### Install And Authenticate Codex
+
+Current official Linux/macOS install and login:
+
+```bash
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+codex login
+codex login status
+```
+
+Blob inherits Codex's normal machine login for the subprocess. It never copies
+Codex authentication files, access tokens, or API keys into SQLite. Use
+`codex login`; worker subprocesses deliberately strip API-key environment
+variables and rely on the CLI's normal stored login.
+
+### Install And Authenticate Claude Code
+
+Current official Linux/macOS/WSL install and login:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+claude auth login
+claude auth status --text
+```
+
+Running `claude` and following the browser prompt is also supported. Blob
+discards auth-status output and stores only readiness, never the account
+identity or credentials. Worker subprocesses rely on the stored CLI login and
+do not inherit Anthropic API-key variables.
+
+### Optional Ollama Coding Worker
+
+This is separate from `OLLAMA_MODEL`, which selects Blob's brain:
+
+```bash
+ollama pull your-coding-model
+export BLOB_OLLAMA_WORKER_MODEL=your-coding-model
+```
+
+The Ollama worker is inspect-only. Plain model output is never reported as a
+file edit. A trusted wrapper can instead be configured through
+`BLOB_OLLAMA_WORKER_COMMAND`; arguments are still executed without a shell.
+
+### Configure And Use Workers
+
+```bash
+export BLOB_MODE=local
+export BLOB_ALLOWED_ROOTS=/home/you/code,/home/you/job
+export BLOB_DEFAULT_WORKER=codex
+export BLOB_REQUIRE_APPROVAL_FOR_WRITES=1
+export BLOB_REQUIRE_APPROVAL_FOR_EXECUTION=1
+export BLOB_WORKER_TIMEOUT_SECONDS=1800
+export BLOB_WORKER_OUTPUT_LIMIT=50000
+```
+
+Wake Blob, then use:
+
+```text
+/workers
+/worker status
+/worker codex inspect /home/you/code/project explain the architecture
+/worker claude inspect /home/you/code/project review the design
+/worker codex edit /home/you/code/project implement the approved task
+/worker runs
+/worker run <id>
+```
+
+Inspect starts immediately under read-only/plan restrictions. Edit returns a
+pending approval that names the worker, mode, path, task, and timeout; the CLI
+does not start until `/approve <id>`. Edit also requires a clean Git working
+tree whose root is the exact approved directory. Workspaces with symlinks that
+escape that directory are blocked. Execute requests are approval-gated but then blocked in this first slice
+because no generic natural-language command allowlist is safe enough yet.
+
+Every attempted run records status, timestamps, safe command display, exit
+code, summary, changed files, bounded/redacted output, and error evidence in
+SQLite. Missing executables, missing authentication, timeouts, and non-zero
+exits are never reported as completed.
+
+### Diagnose Workers
+
+```bash
+python3 -m server.assistant_api.doctor
+codex login status
+claude auth status --text
+ollama list
+```
+
+`/workers` distinguishes installed/authenticated, installed/not authenticated,
+missing executables, and optional Ollama configuration. If roots are empty or
+invalid, it says all worker requests fail closed.
 
 ## Voice
 
