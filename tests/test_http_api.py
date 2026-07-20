@@ -1,4 +1,5 @@
 import asyncio
+import os
 import time
 import tempfile
 import unittest
@@ -340,6 +341,9 @@ class HttpApiTests(unittest.TestCase):
         )
 
     def test_authenticated_http_state_is_isolated_by_verified_user_id(self) -> None:
+        hosted_mode = mock.patch.dict("os.environ", {"BLOB_MODE": "hosted"})
+        hosted_mode.start()
+        self.addCleanup(hosted_mode.stop)
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -464,6 +468,9 @@ class HttpApiTests(unittest.TestCase):
         self.assertIn("Nothing in the project pile", user_b_projects["speech"])
 
     def test_cached_runtime_provider_preserves_http_message_history(self) -> None:
+        hosted_mode = mock.patch.dict("os.environ", {"BLOB_MODE": "hosted"})
+        hosted_mode.start()
+        self.addCleanup(hosted_mode.stop)
         built: list[tuple[str | None, AssistantRuntime]] = []
 
         def build(user_id: str | None) -> AssistantRuntime:
@@ -512,6 +519,9 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(len(user_runtimes[0].history), 4)
 
     def test_connector_catalog_review_uses_verified_http_user_id(self) -> None:
+        hosted_mode = mock.patch.dict("os.environ", {"BLOB_MODE": "hosted"})
+        hosted_mode.start()
+        self.addCleanup(hosted_mode.stop)
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -972,6 +982,49 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(len(delivery_events), 1)
         self.assertIn("Stretch", delivery_events[0]["payload"]["speech"])
 
+    def test_self_hosted_websocket_requires_and_accepts_owner_bearer(self) -> None:
+        application = create_app(runtime=AssistantRuntime())
+        application.live_sessions.create(
+            session_id="self-hosted-live",
+            user_id="owner-local",
+        )
+        app = create_fastapi_app(application)
+        stream_route = route_endpoint(app, "/v1/sessions/{session_id}/stream")
+        token = "owner-token-" + "x" * 32
+
+        async def exercise() -> tuple[FakeWebSocket, FakeWebSocket]:
+            from fastapi import WebSocketDisconnect
+
+            rejected = FakeWebSocket(WebSocketDisconnect)
+            await stream_route(rejected, "self-hosted-live")
+
+            accepted = FakeWebSocket(
+                WebSocketDisconnect,
+                headers={"authorization": f"Bearer {token}"},
+            )
+            stream_task = asyncio.create_task(
+                stream_route(accepted, "self-hosted-live")
+            )
+            await asyncio.wait_for(accepted.receive_started.wait(), timeout=1)
+            accepted.disconnect()
+            await asyncio.wait_for(stream_task, timeout=1)
+            return rejected, accepted
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BLOB_MODE": "self_hosted",
+                "BLOB_SELF_HOSTED_TOKEN": token,
+                "ASSISTANT_LOCAL_USER_ID": "owner-local",
+            },
+            clear=True,
+        ):
+            rejected, accepted = asyncio.run(exercise())
+
+        self.assertEqual(rejected.close_code, 1008)
+        self.assertFalse(rejected.accepted)
+        self.assertTrue(accepted.accepted)
+
     def test_text_message_returns_structured_connect_need(self) -> None:
         runtime = AssistantRuntime()
         app = create_fastapi_app(create_app(runtime=runtime))
@@ -1177,10 +1230,14 @@ def runtime_with_http_autopilot(root: Path) -> tuple[AssistantRuntime, sqlite3.C
 
 
 class FakeWebSocket:
-    headers: dict[str, str] = {}
-
-    def __init__(self, disconnect_error) -> None:  # type: ignore[no-untyped-def]
+    def __init__(
+        self,
+        disconnect_error,  # type: ignore[no-untyped-def]
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         self.disconnect_error = disconnect_error
+        self.headers = headers or {}
         self.incoming: asyncio.Queue[object] = asyncio.Queue()
         self.receive_started = asyncio.Event()
         self.delivery_sent = asyncio.Event()
