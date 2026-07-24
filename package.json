@@ -2,11 +2,15 @@
   "name": "blob",
   "version": "0.1.0",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "workspaces": [
     "apps/mobile",
     "apps/desktop"
   ],
+  "overrides": {
+    "postcss": "8.5.15",
+    "uuid": "11.1.1"
+  },
   "scripts": {
     "check": "npm run server:test:venv && npm run mobile:typecheck --if-present && npm run desktop:typecheck --if-present && npm run web:typecheck --if-present && npm run web:test --if-present",
     "doctor": "python3 -m server.assistant_api.doctor",
