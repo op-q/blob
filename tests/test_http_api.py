@@ -134,8 +134,8 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(payload["name"], "assistant-api")
         self.assertIn("reasoning_provider", payload)
         self.assertIn("elevenlabs_configured", payload)
-        self.assertIn("elevenlabs_key_fingerprint", payload)
-        self.assertIn("elevenlabs_voice_fingerprint", payload)
+        self.assertNotIn("elevenlabs_key_fingerprint", payload)
+        self.assertNotIn("elevenlabs_voice_fingerprint", payload)
 
     def test_session_route_serializes_opening_live_events(self) -> None:
         app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
@@ -779,7 +779,8 @@ class HttpApiTests(unittest.TestCase):
         audio_route = route_endpoint(app, "/v1/audio/message")
 
         broken = asyncio.run(audio_route(BrokenFormRequest()))
-        self.assertIn("Audio upload parsing failed", broken["error"])
+        self.assertEqual(broken["error"], "Audio upload parsing failed.")
+        self.assertNotIn("private multipart detail", broken["error"])
         self.assertEqual(broken["face_state"], "error")
         self.assertTrue(broken["speech"])
         self.assertEqual(broken["transcript"], "")
@@ -827,6 +828,65 @@ class HttpApiTests(unittest.TestCase):
                 "install faster-whisper on the server for local transcription."
             ),
         )
+
+    def test_audio_message_does_not_expose_openai_transcription_errors(self) -> None:
+        import server.connectors.codex_cloud as codex_cloud
+        import server.reasoning.local_stt as local_stt
+
+        app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
+        audio_route = route_endpoint(app, "/v1/audio/message")
+
+        with (
+            mock.patch.object(
+                codex_cloud,
+                "transcribe_audio_bytes",
+                side_effect=RuntimeError("private provider detail"),
+            ),
+            mock.patch.object(local_stt, "local_stt_available", return_value=False),
+            patched_env("OPENAI_API_KEY", "sk-private-marker"),
+        ):
+            payload = asyncio.run(audio_route(FakeFormRequest()))
+
+        self.assertEqual(payload["error"], "Transcription failed.")
+        self.assertNotIn("private provider detail", str(payload))
+        self.assertNotIn("sk-private-marker", str(payload))
+
+    def test_audio_message_does_not_expose_local_transcription_errors(self) -> None:
+        import server.reasoning.local_stt as local_stt
+
+        app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
+        audio_route = route_endpoint(app, "/v1/audio/message")
+
+        with (
+            mock.patch.object(local_stt, "local_stt_available", return_value=True),
+            mock.patch.object(
+                local_stt,
+                "transcribe_audio_bytes_local",
+                side_effect=RuntimeError("private local detail"),
+            ),
+            patched_env("OPENAI_API_KEY", None),
+        ):
+            payload = asyncio.run(audio_route(FakeFormRequest()))
+
+        self.assertEqual(payload["error"], "Transcription failed.")
+        self.assertNotIn("private local detail", str(payload))
+
+    def test_speech_audio_diagnostics_ignore_credential_derived_fields(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+
+        runtime, connection = runtime_with_elevenlabs_repository()
+        self.addCleanup(connection.close)
+        app = create_fastapi_app(create_app(runtime=runtime))
+        message_route = route_endpoint(app, "/v1/message")
+        stderr = io.StringIO()
+
+        with redirect_stderr(stderr):
+            payload = asyncio.run(message_route(FakeRequest({"text": "hello Blob"})))
+
+        self.assertEqual(payload["speech_audio"]["status"], "ready")
+        self.assertNotIn("private-key-fingerprint", stderr.getvalue())
+        self.assertNotIn("private-voice-fingerprint", stderr.getvalue())
 
     def test_text_message_returns_optional_elevenlabs_audio_url(self) -> None:
         runtime, connection = runtime_with_elevenlabs_repository()
@@ -1290,7 +1350,7 @@ class BrokenFormRequest:
     headers: dict[str, str] = {}
 
     async def form(self) -> dict[str, object]:
-        raise RuntimeError("python-multipart is not installed")
+        raise RuntimeError("private multipart detail")
 
 
 class EmptyFormRequest:
@@ -1485,6 +1545,8 @@ class FakeElevenLabsConnector:
                 "audio_bytes": b"mp3-bytes",
                 "mime_type": "audio/mpeg",
                 "model_id": "test-model",
+                "api_key_fingerprint": "private-key-fingerprint",
+                "voice_fingerprint": "private-voice-fingerprint",
             },
         )
 

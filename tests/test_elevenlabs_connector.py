@@ -1,5 +1,6 @@
 import json
 import os
+import urllib.error
 import urllib.parse
 import unittest
 
@@ -66,7 +67,9 @@ class ElevenLabsConnectorTests(unittest.TestCase):
         self.assertEqual(result.data["mime_type"], "audio/mpeg")
         self.assertEqual(result.data["provider"], "elevenlabs")
         self.assertEqual(result.data["model_id"], "eleven_flash_v2_5")
-        self.assertEqual(result.data["voice_id"], "voice-1")
+        self.assertNotIn("voice_id", result.data)
+        self.assertNotIn("voice_fingerprint", result.data)
+        self.assertNotIn("api_key_fingerprint", result.data)
 
         self.assertIsNotNone(opener.request)
         parsed_url = urllib.parse.urlparse(opener.request.full_url)
@@ -109,6 +112,26 @@ class ElevenLabsConnectorTests(unittest.TestCase):
         self.assertEqual(result.data["audio_filter"], "robot")
         self.assertEqual(result.data["audio_filter_applied"], True)
 
+    def test_failure_results_do_not_include_credential_derived_fields(self) -> None:
+        connector = ElevenLabsConnector(
+            api_key="xi-private-marker",
+            voice_id="voice-private-marker",
+            opener=FailingOpener(),
+        )
+
+        result = connector.run(
+            ServiceRequest(
+                service_name="elevenlabs",
+                action_name="synthesize_speech",
+                parameters={"text": "hello"},
+            )
+        )
+
+        self.assertEqual(result.status, ServiceResultStatus.FAILED)
+        self.assertNotIn("voice_id", result.data)
+        self.assertNotIn("voice_fingerprint", result.data)
+        self.assertNotIn("api_key_fingerprint", result.data)
+
 
 class FakeHTTPResponse:
     def __init__(self, body: bytes, status: int = 200) -> None:
@@ -140,6 +163,11 @@ class CapturingOpener:
 class ExplodingOpener:
     def __call__(self, request, timeout):  # type: ignore[no-untyped-def]
         raise AssertionError("opener should not be called without configuration")
+
+
+class FailingOpener:
+    def __call__(self, request, timeout):  # type: ignore[no-untyped-def]
+        raise urllib.error.URLError("provider unavailable")
 
 
 class patched_env:

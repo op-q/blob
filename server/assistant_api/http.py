@@ -8,7 +8,6 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass
-from hashlib import sha256
 from typing import Any
 
 # Imported at module level so FastAPI can resolve the `Request` annotation on
@@ -135,8 +134,6 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
                 os.environ.get("ELEVENLABS_API_KEY", "").strip()
                 and os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
             ),
-            "elevenlabs_key_fingerprint": fingerprint_env_value("ELEVENLABS_API_KEY"),
-            "elevenlabs_voice_fingerprint": fingerprint_env_value("ELEVENLABS_VOICE_ID"),
         }
 
     @fastapi_app.post("/v1/sessions")
@@ -494,9 +491,9 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         # never a bare 4xx/500 the voice loop can't render or speak.
         try:
             form = await request.form()
-        except Exception as exc:
+        except Exception:
             result = {
-                "error": f"Audio upload parsing failed: {exc}",
+                "error": "Audio upload parsing failed.",
                 "transcript": "",
                 "face_state": "error",
                 "caption": "Upload failed",
@@ -550,9 +547,9 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
                         filename,
                     )
                     transcription_completed = True
-                except Exception as exc:
+                except Exception:
                     result = {
-                        "error": f"Transcription failed: {exc}",
+                        "error": "Transcription failed.",
                         "transcript": "",
                         "face_state": "error",
                         "caption": "Transcription failed",
@@ -586,7 +583,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
 
         if openai_error is not None and not transcription_completed:
             result = {
-                "error": f"Transcription failed: {openai_error}",
+                "error": "Transcription failed.",
                 "transcript": "",
                 "face_state": "error",
                 "caption": "Transcription failed",
@@ -1068,8 +1065,6 @@ def synthesize_speech_audio(
         audio_id = cache_speech_audio(speech_audio_cache, audio_bytes, mime_type)
         print(
             f"{provider} speech audio ready: "
-            f"key={result.data.get('api_key_fingerprint', '')} "
-            f"voice={result.data.get('voice_fingerprint', '')} "
             f"model={result.data.get('model_id', '')} "
             f"bytes={len(audio_bytes)}",
             file=sys.stderr,
@@ -1083,14 +1078,9 @@ def synthesize_speech_audio(
             "model_id": str(result.data.get("model_id") or ""),
         }
 
-    detail = str(result.data.get("detail") or "").strip()
-    detail_suffix = f" detail={detail}" if detail else ""
     print(
         f"{provider} speech audio unavailable: {result.status.value} "
-        f"({result.summary}) "
-        f"key={result.data.get('api_key_fingerprint', '')} "
-        f"voice={result.data.get('voice_fingerprint', '')}"
-        f"{detail_suffix}",
+        f"({result.summary})",
         file=sys.stderr,
     )
     return {
@@ -1134,13 +1124,6 @@ def reasoning_provider_status() -> str:
     if os.environ.get("OPENAI_API_KEY", "").strip():
         return "openai"
     return "offline_or_stored"
-
-
-def fingerprint_env_value(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
-        return ""
-    return sha256(value.encode("utf-8")).hexdigest()[:10]
 
 
 def component_to_dict(component: Any) -> dict[str, object]:
