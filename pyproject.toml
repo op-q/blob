@@ -31,9 +31,9 @@ assistant-server = "server.assistant_api.terminal:main"
 
 [project.urls]
 Homepage = "https://blob.ponchii.com"
-Documentation = "https://github.com/L-Lifbom/blob/tree/main/docs"
-Issues = "https://github.com/L-Lifbom/blob/issues"
-Repository = "https://github.com/L-Lifbom/blob"
+Documentation = "https://github.com/op-q/blob/tree/main/docs"
+Issues = "https://github.com/op-q/blob/issues"
+Repository = "https://github.com/op-q/blob"
 
 [tool.setuptools.packages.find]
 include = ["server*"]

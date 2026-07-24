@@ -6,8 +6,8 @@
 
 **A conversation-first assistant operator with a tiny interface and a lot going on behind it.**
 
-[![CI](https://github.com/L-Lifbom/blob/actions/workflows/ci.yml/badge.svg)](https://github.com/L-Lifbom/blob/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/L-Lifbom/blob/actions/workflows/codeql.yml/badge.svg)](https://github.com/L-Lifbom/blob/actions/workflows/codeql.yml)
+[![CI](https://github.com/op-q/blob/actions/workflows/ci.yml/badge.svg)](https://github.com/op-q/blob/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/op-q/blob/actions/workflows/codeql.yml/badge.svg)](https://github.com/op-q/blob/actions/workflows/codeql.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg)](pyproject.toml)
 
@@ -82,7 +82,7 @@ Read the deeper contracts in
 Requirements: Python 3.12+.
 
 ```bash
-git clone https://github.com/L-Lifbom/blob.git
+git clone https://github.com/op-q/blob.git
 cd blob
 python3 -m venv .venv
 .venv/bin/python -m pip install -e .

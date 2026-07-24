@@ -40,12 +40,15 @@ Use it like this:
 - [x] Decide whether the Gmail author/committer address embedded in 109 of the
   repository's original 110 commits may become public: the owner chose to
   replace it with GitHub noreply before publication.
-- [ ] Prepare and verify a one-time history rewrite that replaces the email and
-  private bookmark identifiers and removes the historical runtime database;
-  force-pushing the result requires a separate owner grant **(owner)**.
-- [ ] Review GitHub Actions history, run GitHub secret scanning over all refs,
-  enable push protection and branch rules, then make the repository public
-  **(owner)**.
+- [x] Prepare, execute, and independently verify the one-time history rewrite
+  that replaces the private email and bookmark identifiers and removes the
+  historical runtime database.
+- [x] Publish the sanitized repository and verify its public refs, Git object
+  database, GitHub secret-scanning alerts, and community profile.
+- [x] Remove exception details and credential-derived ElevenLabs fingerprints
+  from public responses and diagnostics, with regression coverage.
+- [x] Protect `main` against deletion and force pushes, require release pull
+  requests and passing checks, and make it the default branch.
 - [ ] Tag the first public release after CI and CodeQL pass on GitHub
   **(owner)**.
 
