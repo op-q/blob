@@ -13,7 +13,8 @@ description: >
 # Blob Architecture Contract
 
 The load-bearing design decisions, the invariants that must hold, and the known
-weak points — stated plainly. Anchors verified 2026-07-03 on branch `dev`;
+weak points — stated plainly. Anchors verified 2026-07-20 on branch
+`feat/local-worker-system`;
 `runtime.py` churns fastest in the repo, so re-verify line numbers (see
 Provenance) before relying on them.
 
@@ -46,6 +47,11 @@ Provenance) before relying on them.
 6. **Truthfulness is server-enforced, not model-promised.** Grounding lines +
    post-model guards exist because models lied (see `blob-debugging-playbook`
    incidents 4–5).
+7. **Deployment posture is explicit and independent.** `local` is keyless
+   SQLite on one computer; `hosted` is Supabase/Postgres identity and
+   entitlement; `self_hosted` is owner-token SQLite. Brains and workers do not
+   select deployment posture. Independent deployments do not synchronize
+   Blob-owned state or files. (`docs/architecture/deployment-profiles.md`.)
 
 ## Response contract — `AssistantResponse`
 
@@ -140,7 +146,8 @@ is committed anywhere — faces render blank by design until a URL is configured
 | MCP execution wired but has no user-facing command (tests only) | open — M9 |
 | `reflexes.py` carries ~20 dead helpers from the model-first flip | open cleanup — save row 2026-06-29 |
 | `runtime.py` is a 4300+-line god-module, highest churn in repo | accepted for now |
-| `billing/`, `realtime/`, `workers/`, `workflows/` are empty stubs | placeholders |
+| Local CLI worker subprocesses rely on provider CLI permission modes plus path admission, Git/diff inspection, and fail-closed checks; this is not hardened OS/container isolation | open hardening; execute remains blocked until named bounded workflows exist |
+| `billing/`, `realtime/`, `workflows/` are empty stubs | placeholders |
 
 ## Provenance and maintenance
 

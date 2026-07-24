@@ -23,7 +23,7 @@ class DoctorTests(unittest.TestCase):
             )
 
         lines = [check.line() for check in checks]
-        self.assertTrue(any("local server keys" in line and "[ok]" in line for line in lines))
+        self.assertTrue(any("local core keys" in line and "[ok]" in line for line in lines))
         self.assertTrue(any("reasoning" in line and "[optional]" in line for line in lines))
         self.assertTrue(any("supabase db push" in line and "[missing]" in line for line in lines))
 
@@ -102,6 +102,58 @@ class DoctorTests(unittest.TestCase):
         report = format_report(checks)
         self.assertIn("[missing] supabase db push", report)
         self.assertIn("DATABASE_URL", report)
+
+    def test_doctor_requires_self_hosted_owner_token_without_printing_it(self) -> None:
+        missing = format_report(
+            build_setup_report(
+                {"BLOB_MODE": "self_hosted"},
+                supabase_cli=None,
+                database_path=Path("missing.sqlite3"),
+            )
+        )
+        self.assertIn("[missing] self-hosted access", missing)
+
+        token = "owner-secret-" + "x" * 32
+        ready = format_report(
+            build_setup_report(
+                {
+                    "BLOB_MODE": "self_hosted",
+                    "BLOB_SELF_HOSTED_TOKEN": token,
+                    "ASSISTANT_API_HOST": "0.0.0.0",
+                },
+                supabase_cli=None,
+                database_path=Path("missing.sqlite3"),
+            )
+        )
+        self.assertIn("[ok] self-hosted access", ready)
+        self.assertIn("TLS reverse proxy", ready)
+        self.assertNotIn(token, ready)
+
+    def test_doctor_marks_missing_hosted_auth_as_required(self) -> None:
+        report = format_report(
+            build_setup_report(
+                {"BLOB_MODE": "hosted"},
+                supabase_cli=None,
+                database_path=Path("missing.sqlite3"),
+            )
+        )
+        self.assertIn("[missing] supabase auth", report)
+        self.assertIn("routes fail closed", report)
+
+    def test_doctor_accepts_legacy_anon_key_for_hosted_auth(self) -> None:
+        report = format_report(
+            build_setup_report(
+                {
+                    "BLOB_MODE": "hosted",
+                    "SUPABASE_URL": "https://example.supabase.co",
+                    "SUPABASE_ANON_KEY": "legacy-key",
+                    "DATABASE_URL": "postgresql://example",
+                },
+                supabase_cli=None,
+                database_path=Path("missing.sqlite3"),
+            )
+        )
+        self.assertIn("[ok] supabase auth", report)
 
 
 if __name__ == "__main__":

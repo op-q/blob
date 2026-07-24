@@ -1,4 +1,4 @@
-# Full configuration table (verified 2026-07-07)
+# Full configuration table (verified 2026-07-20)
 
 Anchors are approximate where the file churns; regenerate with the Provenance
 greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
@@ -7,6 +7,7 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 
 | Var | Default | Read at | Purpose | Class | Example? |
 |---|---|---|---|---|---|
+| BLOB_BRAIN_PROVIDER | "" (compatibility chain) | server/assistant_api/bootstrap.py | Explicit `offline`, `ollama`, `openai`, or `anthropic`; configured selections fail closed instead of crossing paid providers | production | yes |
 | OLLAMA_MODEL | "" (disables Ollama) | server/reasoning/ollama_provider.py:52 | Select local/cloud Ollama brain | production | yes |
 | OLLAMA_BASE_URL | http://localhost:11434 | ollama_provider.py:58 | Endpoint; https://ollama.com = direct cloud | production | yes |
 | OLLAMA_API_KEY | "" | ollama_provider.py:60 | Bearer for direct Ollama Cloud | production | yes |
@@ -16,7 +17,28 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | OLLAMA_TOP_P | 0.92 | ollama_provider.py:72 | Sampling | production | yes |
 | OPENAI_API_KEY | "" | openai_provider.py:33; http.py:260 (Whisper) | Hosted reasoning + STT | production | yes |
 | ASSISTANT_MODEL | gpt-5.4-mini | openai_provider.py:39 | OpenAI model | production | yes |
+| ANTHROPIC_API_KEY | "" | server/reasoning/anthropic_provider.py | Anthropic Messages API brain credential | production | yes |
+| ANTHROPIC_MODEL | claude-sonnet-5 | same | Anthropic brain model | production | yes |
 | CODEX_MODEL | gpt-4o-mini | server/connectors/codex_cloud.py:16 | Codex connector model (was codex-mini-latest → 404 fix 2026-06-30) | production | **no** |
+
+## Server — local operator and CLI workers
+
+| Var | Default | Read at | Purpose | Class | Example? |
+|---|---|---|---|---|---|
+| BLOB_MODE | local | server/deployment.py; server/assistant_api/bootstrap.py; server/assistant_api/http.py | `local` = keyless SQLite; `hosted` = Supabase/Postgres auth + entitlement; `self_hosted` = owner-token SQLite | production | yes |
+| BLOB_SELF_HOSTED_TOKEN | "" (invalid) | server/deployment.py; server/assistant_api/http.py | Required secret in `self_hosted`; minimum 32 characters; bearer for HTTP/WebSocket callers | production | yes |
+| BLOB_ALLOWED_ROOTS | "" (fail closed) | server/workers/config.py | Comma/newline-separated absolute worker roots; broad and credential/config trees rejected | production | yes |
+| BLOB_DEFAULT_WORKER | codex | same | Default worker shown by status/config | production | yes |
+| BLOB_DEFAULT_WORKER_MODE | inspect | same | Default parsed access mode | production | yes |
+| BLOB_REQUIRE_APPROVAL_FOR_WRITES | true | same | Require explicit edit approval | production | yes |
+| BLOB_REQUIRE_APPROVAL_FOR_EXECUTION | true | same | Require distinct execute approval | production | yes |
+| BLOB_WORKER_TIMEOUT_SECONDS | 1800 | same | Per-process timeout | production | yes |
+| BLOB_WORKER_OUTPUT_LIMIT | 50000 | same | Redacted stdout/stderr persistence limit | production | yes |
+| BLOB_CODEX_COMMAND | codex | same | Codex CLI executable/prefix parsed with `shlex`, launched without a shell | production | yes |
+| BLOB_CLAUDE_COMMAND | claude | same | Claude CLI executable/prefix parsed with `shlex`, launched without a shell | production | yes |
+| BLOB_CLAUDE_MAX_TURNS | 12 | same | Headless Claude turn bound | production | yes |
+| BLOB_OLLAMA_WORKER_COMMAND | "" | same | Optional explicit Ollama worker wrapper; otherwise `ollama run` is used | experimental | yes |
+| BLOB_OLLAMA_WORKER_MODEL | "" | same | Ollama CLI inspect-worker model; empty means unavailable | experimental | yes |
 
 ## Server — API surface
 

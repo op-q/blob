@@ -2,7 +2,7 @@
 
 Status: active
 Created: 2026-07-10
-Last updated: 2026-07-10
+Last updated: 2026-07-20
 
 ## Goal
 
@@ -17,9 +17,11 @@ Two tracks, cheapest first:
 - **Track A — workflow lane (docs, near-term):** add a "local model" tier to
   `docs/dev/autonomous-agent-workflow.md` for low-risk mechanical work and
   offline fallback, following that doc's own `Workflow Change Proposal` process.
-- **Track B — Blob feature (larger, later):** a local-coding-worker execution
-  adapter so Blob's do-loop can delegate real coding to a self-hosted model,
-  gated by the same approval and never-touch rules as the Codex path.
+- **Track B — Blob feature:** the first generic local CLI-worker boundary is
+  implemented by
+  [`local-private-operator-plan-2026-07-20.md`](./local-private-operator-plan-2026-07-20.md).
+  Ollama is intentionally inspect-only; verifiable edit/application support
+  remains later work.
 
 ## Verified Context
 
@@ -30,11 +32,12 @@ Two tracks, cheapest first:
   (`server/connectors/codex_cloud.py`) via `ConnectorExecutor`
   (`respond_to_codex_intent` in `server/assistant_api/runtime.py`): `ask_code`
   answers directly; write-ish work uses approval-gated `submit_task`.
-- The autopilot executor (`server/autopilot/executor.py`) is already
+- The autopilot executor (`server/autopilot/executor.py`) remains
   **delegate-agnostic**: `.env.example` exposes `BLOB_AUTOPILOT_CODEX_CMD`
   (default `codex exec --sandbox workspace-write`) and `BLOB_AUTOPILOT_CHECK_CMD`
   (the validation command that must pass before any commit). A self-hosted model
-  can be wired through this indirection instead of a bespoke path.
+  available for its supervised commit-producing loop, but it is not the
+  generic user-invoked worker boundary.
 - Autopilot never-touch list and connector approval gates apply to any executor.
 - Small local coding models (e.g. `qwen2.5-coder`, `deepseek-coder`) are weaker
   than Codex/Fable — they belong on low-risk, well-specified, mechanical work.
@@ -45,9 +48,9 @@ Two tracks, cheapest first:
 
 - Keep **reasoning brain** and **coding executor** as separate adapters. Do not
   conflate `OLLAMA_MODEL` (the brain) with the coding worker.
-- Reuse the existing delegate-command indirection
-  (`BLOB_AUTOPILOT_CODEX_CMD` + `BLOB_AUTOPILOT_CHECK_CMD`) and
-  `ConnectorExecutor` rather than inventing a parallel path.
+- Keep generic local workers in the dedicated `server/workers/` permission and
+  evidence boundary. They are neither connectors nor the commit-producing
+  autopilot executor; this corrects the original reuse assumption.
 - The local lane is **opt-in and risk-limited**. Codex Sol / Claude Fable stay
   the default for anything non-trivial or risky.
 - Ship Track A first (immediately useful, doc-only). Track B is a larger
@@ -62,11 +65,11 @@ Track A:
 - `docs/dev/autonomous-agent-workflow.md` (add the local-model lane)
 - this plan; `docs/plans/README.md` index
 
-Track B (future, gated):
+Track B (first slice complete, editing still gated):
 
 - a service doc under `docs/services/` per `docs/rules/SERVICE_DOCS.md`
-- a local-coding-worker execution path (delegate command + sandbox + check
-  command) routed through `ConnectorExecutor` with approval gates
+- a local-coding-worker execution path with provider CLI permission modes,
+  server-owned root admission, approval gates, and durable evidence
 - `.env.example` variables for the local worker
 - tests (fake worker / injected transport), then optional natural-language
   intent wiring
@@ -93,11 +96,12 @@ Track B (later):
 - [ ] Evaluate a local coding harness (e.g. `aider` + Ollama, or a minimal
   `ollama run <coder>` + patch-apply wrapper) and a model
   (`qwen2.5-coder` / `deepseek-coder`), on GPU and CPU.
-- [ ] Write the service doc per `SERVICE_DOCS.md`.
-- [ ] Wire the local worker through the delegate-command indirection and
-  `ConnectorExecutor`, reusing `BLOB_AUTOPILOT_CHECK_CMD` as the mandatory
-  pre-commit gate, with approval-gated writes.
-- [ ] Add `.env.example` vars and tests (fake worker).
+- [x] Write the service doc per `SERVICE_DOCS.md`.
+- [x] Wire an inspect-only Ollama adapter through the generic local-worker
+  boundary with allowlisted roots and real process evidence. Scope changed:
+  worker execution is intentionally separate from `ConnectorExecutor` and
+  autopilot commit/revert behavior.
+- [x] Add `.env.example` vars and fake-runner tests.
 - [ ] Validate on a real low-risk task; record the actual diff + check result.
 
 ## Risks And Mitigations

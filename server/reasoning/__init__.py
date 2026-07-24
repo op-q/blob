@@ -8,9 +8,11 @@ from .models import (
     ReasoningRequest,
     ReasoningResponse,
 )
+from .anthropic_provider import AnthropicMessagesProvider
 from .openai_provider import OpenAIResponsesProvider
 
 __all__ = [
+    "AnthropicMessagesProvider",
     "ConversationMessage",
     "MessageRole",
     "OfflineReasoningProvider",

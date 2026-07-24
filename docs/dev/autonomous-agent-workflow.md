@@ -256,8 +256,13 @@ second one:
 8. Fable review is dispatched only when the task's risk justifies it.
 
 Codex cloud is a valid no-local-computer path when the user connected it and
-configured repository access. Blob must never claim implementation, review,
-validation, or GitHub success without a real connector result.
+configured repository access. Blob also has owner-machine CLI workers for
+explicit `/worker codex ...` and `/worker claude ...` requests. Those local
+workers use approved absolute roots, inspect/edit access modes, write approval,
+clean-tree checks, and durable process-backed run receipts; they do not replace
+the task-packet workflow or the Codex cloud connector. The Ollama worker is
+inspect-only. Blob must never claim implementation, review, validation, or
+GitHub success without a real connector or worker result.
 
 ## Reusable Prompts
 

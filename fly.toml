@@ -6,6 +6,7 @@ primary_region = "arn"
 [build]
 
 [env]
+  BLOB_MODE = "hosted"
   ASSISTANT_API_HOST = "0.0.0.0"
   ASSISTANT_API_PORT = "8080"
   ASSISTANT_DB_PATH = "/data/assistant.sqlite3"

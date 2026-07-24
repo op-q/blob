@@ -68,6 +68,11 @@ The important boundary is deliberate: the reasoning model may suggest text and
 actions, but the server decides what exists, what is connected, what needs
 approval, and what actually runs.
 
+Run me on one computer, through the mobile cloud, or on your own server →
+[`docs/architecture/deployment-profiles.md`](docs/architecture/deployment-profiles.md) ·
+the long local guide → [`docs/dev/local-development.md`](docs/dev/local-development.md) ·
+the rest of my paperwork → [`docs/`](docs/README.md)
+
 Read the deeper contracts in
 [`docs/architecture/server-first.md`](docs/architecture/server-first.md) and
 [`docs/product/companion-thesis.md`](docs/product/companion-thesis.md).

@@ -12,7 +12,7 @@ description: >
 # Blob Run and Operate
 
 Command anatomy for every surface, data conventions, and deploy. Verified
-2026-07-03. Full terminal command list: `commands.md`. Deploy detail:
+2026-07-20. Full terminal command list: `commands.md`. Deploy detail:
 `deploy.md`. All commands run from the repo root unless stated.
 
 ## When NOT to use this skill
@@ -26,6 +26,17 @@ Command anatomy for every surface, data conventions, and deploy. Verified
 the user asked for (`AGENTS.md` Architecture Rules).
 
 ## Server surfaces
+
+Choose identity/storage posture separately from the server surface:
+
+| Profile | Minimum configuration | Caller posture |
+|---|---|---|
+| Local computer | `BLOB_MODE=local` (default), loopback bind | One local user, no token; never expose publicly |
+| Mobile cloud | `BLOB_MODE=hosted`, Supabase URL/key, `DATABASE_URL` | Supabase bearer + database entitlement; owner `admin` bypasses billing |
+| Owner server | `BLOB_MODE=self_hosted`, `BLOB_SELF_HOSTED_TOKEN` (32+ chars) | Owner bearer on HTTP and WebSocket; SQLite, no Supabase/billing; use TLS remotely |
+
+See `docs/architecture/deployment-profiles.md`. The installations do not yet
+synchronize state, and workers see only files on their server machine.
 
 | Surface | Command | Notes |
 |---|---|---|
@@ -71,7 +82,8 @@ lost on server restart (`server/assistant_api/background_work.py`).
 
 - **Fly.io:** app `blob-api`, region `arn`, volume `blob_data`→`/data`,
   health `GET /health`, CORS locked to `https://blob.lifbom.com` +
-  `https://api.ponchii.com` (fly.toml). **`fly deploy`/secrets/DNS are
+  `https://api.ponchii.com`, and `BLOB_MODE=hosted` (fly.toml).
+  **`fly deploy`/secrets/DNS are
   OWNER-ONLY** (never-touch list). Agent-safe dry run:
   `docker build -t blob-api . && docker run -p 8080:8080 blob-api` then
   `curl -s localhost:8080/health`. Live deploy state as of 2026-07-03:

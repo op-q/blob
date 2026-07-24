@@ -57,7 +57,6 @@ review. The proposal fields and evaluation rules live in
 `docs/dev/autonomous-agent-workflow.md`.
 
 ## Active
-
 - [`project-scoped-connectors-plan-2026-07-14.md`](./project-scoped-connectors-plan-2026-07-14.md)
   — work order F (next Codex work order): per-project key/MCP isolation —
   nullable connection scope (migration 0021), effective-scope execution
@@ -81,10 +80,21 @@ review. The proposal fields and evaluation rules live in
   — checklist/docs split.
 - [`local-model-dev-lane-plan-2026-07-10.md`](./local-model-dev-lane-plan-2026-07-10.md)
   — optional self-hosted (Ollama) coding-model lane: Track A adds a risk-limited
-  local-model tier to the agent workflow; Track B is the local-coding-worker
-  Blob feature reusing the delegate/validation indirection.
+  local-model tier to the agent workflow; Track B's first inspect-only worker
+  slice now lives in the generic local-worker boundary, while a live low-risk
+  model run and safe patch/application mechanism remain open.
 
 ## Done
+
+- [`three-deployment-profiles-plan-2026-07-20.md`](./three-deployment-profiles-plan-2026-07-20.md)
+  — completed 2026-07-20: local computer, Supabase/Postgres mobile cloud, and
+  owner-token self-hosted server profiles, with future subscription code kept
+  intact and cross-deployment continuity named as follow-up.
+
+- [`local-private-operator-plan-2026-07-20.md`](./local-private-operator-plan-2026-07-20.md)
+  — completed 2026-07-20: generic Codex/Claude/Ollama CLI workers, Anthropic
+  brain, explicit brain/local-mode selection, filesystem and approval
+  boundaries, durable run evidence, and the local-private operating guide.
 
 - [`ai-agent-workflow-plan-2026-07-10.md`](./ai-agent-workflow-plan-2026-07-10.md)
   — completed 2026-07-10: Codex Sol / Claude Fable division of work, the

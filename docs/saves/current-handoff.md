@@ -11,15 +11,32 @@ archives so this file stays cheap to read.
 
 ## Current Save
 
-- Date: 2026-07-24: open-source release preparation is complete locally on
-  `chore/open-source-release`. The branch replaces the proprietary license
-  with MIT, removes the tracked runtime database from the current tree,
-  refreshes public project/community/security documentation, adds CodeQL and
-  Dependabot, patches npm/pnpm advisories, and adds the hosted privacy route.
-  Nothing has been committed, pushed, deployed, or made public. The remaining
-  publication decision is whether to expose the Gmail address embedded in 109
-  historical commits or explicitly authorize an author-email-only history
-  rewrite first. Qualified counsel should review the hosted legal copy.
+- Date: 2026-07-24: open-source release preparation is committed locally on
+  `chore/open-source-release` as `4f52f8a` and `4ece30e`, and the owner
+  authorized local branch integration plus an offline backup. The release
+  replaces the proprietary license with MIT, removes the tracked runtime
+  database from the current tree, refreshes public
+  project/community/security documentation, adds CodeQL and Dependabot,
+  patches npm/pnpm advisories, and adds the hosted privacy route. Nothing has
+  been pushed, deployed, history-rewritten, renamed, or made public. The
+  remaining publication work is the separately authorized history rewrite and
+  remote release. Qualified counsel should review the hosted legal copy.
+- Date: 2026-07-20: the local-private operator pivot and the owner's three
+  deployment profiles are complete locally on topic branch
+  `feat/local-worker-system`; see
+  `docs/plans/local-private-operator-plan-2026-07-20.md` and
+  `docs/plans/three-deployment-profiles-plan-2026-07-20.md`. `local` is the
+  zero-key SQLite computer profile; `hosted` is the Fly/mobile
+  Supabase/Postgres auth and entitlement profile, where the owner's `admin`
+  role bypasses billing while future subscription logic remains; `self_hosted`
+  is SQLite with a required owner bearer for HTTP/WebSocket. Mobile now carries
+  its Supabase bearer into the live WebSocket upgrade. Brain and local-worker
+  selection remain independent, and worker safety/evidence from the operator
+  slice remains intact. Separate installations do not yet synchronize state or
+  files. No real worker task, paid model request, deploy, external-account
+  change, PR, or dev server was run. The owner subsequently authorized one
+  commit-and-push publication of this topic branch; no PR or merge was included
+  in that earlier grant.
 - Date: 2026-07-16 (**work order G reviewed and approved; owner authorized
   commit + push to `dev`**): autopilot preserves/restores the user's exact active/paused/
   blocked task capsule, and executor-backed API loops now acknowledge
@@ -38,16 +55,13 @@ archives so this file stays cheap to read.
   a task pinned mid-run must not be settled or retired as the autopilot capsule.
 - End goal (see `docs/product/roadmap.md` and `docs/checklist.md`): **Blob
   can use anything and help with anything**. Milestones 9–11 path there.
-- Current focus: publish work order G, fix the confirmed pinned-task
-  concurrency follow-up recorded in its Fable review, then run
-  `docs/plans/autopilot-completion-plan-2026-07-07.md` Phase F's owner away
-  demo. Phase B now remains open only for the deprioritized output-only packet
-  mode. The
-  morning-briefing sprint's server side is complete and
-  committed: scheduler, briefing/RSS, project-targeted queue/schedules/status
-  cards, consent-gated due follow-through, banked prompts, and
-  Codex-to-GitHub approval glue. Remaining sprint work is the owner-run real
-  mobile rehearsals and optional persistent named briefing specs.
+- Current focus: owner review and intentional commit of the uncommitted
+  operator/deployment-profile pivot. The recommended product follow-up is one
+  owner-controlled continuity layer for selected memory, projects, approvals,
+  and activity. Local project files need an explicit paired local agent or Git
+  workflow; cloud instances must not acquire an implicit path into the owner's
+  computer. Durable cancellable workers and hardened isolation remain the next
+  worker phase.
 - The showable mobile demo (`docs/product/mvp-demo.md`) remains the next product
   rehearsal after that owner proof.
   Recent demo groundwork: per-user runtime cache (HTTP turns finally share history/
@@ -58,9 +72,12 @@ archives so this file stays cheap to read.
   scrollable un-truncated turn panel, and a keyless local STT fallback
   (faster-whisper) behind OpenAI Whisper — live-verified on wav and mobile
   m4a audio.
-- Current small goal: publish work order G, then land its pinned-task follow-up
-  before the Phase F away demo. Owner also runs the two physical-phone flow
-  rehearsals and pushes Supabase migrations 0016–0021. The
+- Current small goal: review the combined diff; configure deliberate
+  `BLOB_ALLOWED_ROOTS` and `BLOB_BRAIN_PROVIDER` for local use; configure only
+  the chosen remote profile's secrets (`hosted` Supabase or `self_hosted` owner
+  token); then run a low-risk local inspect task. Owner also
+  runs the two physical-phone flow rehearsals and pushes Supabase migrations
+  0016–0021. The
   physical-phone LAN rehearsal in
   `docs/plans/mobile-first-mvp-plan-2026-07-07.md` and the general-tool live
   Ollama rehearsal remain owner-run proof steps.
@@ -98,11 +115,10 @@ archives so this file stays cheap to read.
 - Decided: Blob is a full-body slime (not face-only, not humanoid) with the
   asymmetric face on the body, two arms, a bimodal `energy` axis, and a `prop`
   layer (glasses/book/magnifier/hat/cartridge/nightcap/dizzy).
-- Next engineering checkpoint: fix the confirmed pinned-task-mid-run
-  clobbering follow-up, then run Phase F's away-session proof. Owner pushes
-  Supabase migrations 0016–0021, then runs the physical-phone briefing and
-  project-flow rehearsal. Owner-only rehearsals also remain the local-Ollama
-  tool demo, physical-phone voice/projects, and hosted access/migration checks.
+- Next engineering checkpoint: durable worker queue/cancellation plus stronger
+  isolation and named execute workflows. Owner-only proofs also remain a real
+  low-risk Codex/Claude inspect run, the local-Ollama tool demo, physical-phone
+  voice/projects, and hosted access/migration checks.
 
 ## Handoff Instructions For The Next Agent
 
@@ -162,7 +178,10 @@ rewriting their history.
 
 | Date | Message / Work | Result |
 | --- | --- | --- |
-| 2026-07-24 | Owner asked to make Blob safe for open source, switch to MIT, improve its resume value, and then authorized the audited local release-preparation changes while asking whether the existing repository can become public with its commit history. | Prepared `chore/open-source-release` locally without commit, push, deploy, visibility change, or history rewrite. Replaced the proprietary license/package metadata with MIT; added trademark, third-party font, contribution, conduct, security, issue-template, Dependabot, and CodeQL files; removed the current tracked runtime SQLite database and nested-DB gap; rewrote the README as a public project page; added `/privacy`; aligned stale trial/price/contact/CORS/Postmark copy; generalized the maintainer-memory path; upgraded vulnerable npm/pnpm packages. Current and all-refs strong-token scans found zero candidates across 110 commits; the only historical sensitive-type file is one placeholder SQLite database, previously inspected without user email or credential data. Material publication choice: 109 commits embed a Gmail author/committer address, so raw history will expose it unless the owner separately authorizes an email-only rewrite. Owner-gated grant: the owner's “go ahead” after the open-source audit explicitly sanctioned the `.env.example`, `.github/`, `AGENTS.md`, and `fly.toml` release edits. Validation before the final gate: 641 Python tests, mobile/desktop/web typechecks, 39 web tests, web and desktop production builds, doctor, TOML/JSON/YAML parsing, Python `pip-audit`, root `npm audit`, and web `pnpm audit` all passed; both JavaScript audits report zero known vulnerabilities. Initial preflight accurately failed because the grant declared the three new issue-form files while Git represented them as the `.github/ISSUE_TEMPLATE` directory: Preflight 2026-07-24: FAILED (1 failures, 12 warnings); 39 changed paths; suite: Ran 641 tests in 4.795s; OK; typechecks: npm run check passed. The corrected declaration passed: Preflight 2026-07-24: passed (0 failures, 13 warnings); 39 changed paths; suite: Ran 641 tests in 4.751s; OK; typechecks: npm run check passed. |
+| 2026-07-24 | Owner asked to make Blob safe for open source, switch to MIT, improve its resume value, and then authorized the audited local release-preparation changes, followed by a local-only commit, backup, and branch-integration phase. | Prepared and committed `chore/open-source-release` locally as `4f52f8a` and `4ece30e`; no push, deploy, visibility change, repository rename, or history rewrite. Replaced the proprietary license/package metadata with MIT; added trademark, third-party font, contribution, conduct, security, issue-template, Dependabot, and CodeQL files; removed the current tracked runtime SQLite database and nested-DB gap; rewrote the README as a public project page; added `/privacy`; aligned stale trial/price/contact/CORS/Postmark copy; generalized the maintainer-memory path; upgraded vulnerable npm/pnpm packages. Current and all-refs strong-token scans found zero candidates across 110 pre-integration commits; the only historical sensitive-type file is one placeholder SQLite database, previously inspected without user email or credential data. Material publication requirement: sanitize the Gmail author/committer address, historical private bookmark identifiers, and database blob before public visibility. Owner-gated grant: the owner's “go ahead” after the open-source audit explicitly sanctioned the `.env.example`, `.github/`, `AGENTS.md`, and `fly.toml` release edits; the later “you go ahead” authorized local commits, an offline backup, and local branch integration only. Validation before integration: 641 Python tests, mobile/desktop/web typechecks, 39 web tests, web and desktop production builds, doctor, TOML/JSON/YAML parsing, Python `pip-audit`, root `npm audit`, and web `pnpm audit` all passed; both JavaScript audits reported zero known vulnerabilities. Initial preflight accurately failed because the grant declared the three new issue-form files while Git represented them as the `.github/ISSUE_TEMPLATE` directory: Preflight 2026-07-24: FAILED (1 failures, 12 warnings); 39 changed paths; suite: Ran 641 tests in 4.795s; OK; typechecks: npm run check passed. The corrected declaration passed: Preflight 2026-07-24: passed (0 failures, 13 warnings); 39 changed paths; suite: Ran 641 tests in 4.751s; OK; typechecks: npm run check passed. |
+| 2026-07-20 | Owner explicitly said, "go ahead and push the branch." | One-time publication grant for the complete validated `feat/local-worker-system` worktree: create thematic local commits and push this topic branch to `origin`. Scope is the local operator plus three deployment profiles already recorded below. No PR, merge, deployment, migration push, secret/account change, force-push, or branch deletion is authorized. Validation immediately before publication: focused 96 OK; full suite 702 OK / 0 skips; `npm run check` green; preflight passed with 0 failures and the five recorded warnings. |
+| 2026-07-20 | Owner clarified that Blob must work in three forms now: local on the computer, mobile through the cloud, and on an owner-operated self-hosted server; only the owner uses it today, while subscriptions may come later. | Added strict `BLOB_MODE=local|hosted|self_hosted` deployment parsing. Local stays zero-key SQLite. Hosted now fails closed without Supabase auth, retains Postgres entitlement and the existing `admin`/`comped` billing bypass, and the mobile live WebSocket now carries its Supabase bearer. Self-hosted uses SQLite, never attaches Supabase/billing, requires a 32+ character `BLOB_SELF_HOSTED_TOKEN` on HTTP and WebSocket, compares it in constant time, and maps it to the local owner id. Doctor, `.env.example`, architecture/operator/billing/deploy docs, config and operating skills, AGENTS.md, README, checklist, and plans were synchronized; the no-sync and machine-local-worker limits are explicit. Validation: focused 96 OK; full suite 702 OK / 0 skips; `npm run check` green (702 backend, all client typechecks, 39 web tests); direct local/self-hosted/hosted caller probes and doctor modes passed. Preflight 2026-07-20: passed (0 failures, 5 warnings); 55 changed paths; suite: Ran 702 tests in 4.559s; OK; typechecks were run separately by `npm run check`. Warnings: unpushed topic branch, declared owner grants for `.env.example`/`AGENTS.md`/`fly.toml`, and the preflight typecheck nudge. The user's three-profile correction grants the first two current-file edits; `fly.toml` remains under the prior local-operator plan grant. No deployment, secret/account change, commit, push, PR, migration, external model/worker call, or dev server. |
+| 2026-07-20 | Owner requested the first safe local/private operator pivot: generic Codex/Claude/Ollama CLI workers, Anthropic brain support, explicit brain selection, filesystem/approval boundaries, durable receipts, local-first config/docs, tests, and no commit/push/PR. | Implemented on `feat/local-worker-system`: typed worker contracts/registry; shell-free subprocess runner; real installed-version Codex and Claude command construction; inspect-only Ollama; fail-closed absolute roots and sensitive/broad-root rejection; escaping-workspace-symlink, scrubbed-secret-environment, exact-clean-Git-root, changed-file, and Git-HEAD guards; separate edit/execute approvals with execute still disabled; redacted/truncated run persistence and `/workers`/`/worker ...`/history commands; Anthropic Messages provider; `BLOB_BRAIN_PROVIDER` plus `/brain`; `BLOB_MODE=local|hosted` across terminal/HTTP/Fly; doctor and complete operating docs. Owner grant used for the explicitly requested protected-path sync in `.env.example`, `AGENTS.md`, and `fly.toml`. Validation: focused 60 OK; full suite 688 OK / 0 skips; `npm run check` green (688 backend, mobile/desktop/web typechecks, 39 web tests); temp SQLite init + doctor + actual terminal start + `/brain` + `/workers` + root-escape + edit-approval smokes passed. Preflight 2026-07-20: passed (0 failures, 4 warnings); 46 changed paths; suite: Ran 688 tests in 4.572s; OK; typechecks were run separately by `npm run check`. Warnings: unpushed topic branch plus the three declared protected-file grants. No real worker/paid-model call, commit, push, PR, migration, or dev server. |
 | 2026-07-17 | Owner asked Fable to "try Blob a lot" before they touch it, and how to close the gap from "can't comprehend more than one message" to frontier-smart. | Ran six multi-turn trial batteries in-process against the real brain (Ollama Cloud `gpt-oss:120b`, scratch `ASSISTANT_DB_PATH`, harness in session scratchpad). Found and fixed five conversation-killers, all with tests (plan Round 2 section): (1) `guard_casual_connector_name_drop` replaced whole real answers with "I'm here, awake enough…" whenever the reply contained everyday service words like "notes"/"weather" — narrowed to proper nouns + connect-speak; this was the single biggest remaining stupidity source. (2) Widened `mentions_connector_or_work_tool` + `CAPABILITY_MARKERS` so "what does web search even do?" / "what can you actually do?" get real answers. (3) Orphan scope-shaped input ("project-1 only" with nothing pending) made the model fabricate "Project-1 is now created" — now a truthful server reply + anti-fabrication grounding line. (4) `GLOBAL_ROUTINE_KEYWORDS` bare "news"/"timer"/"alarm" hijacked plain statements into the reminder reflex — narrowed to routine phrasing (news-tracking phrases kept for the pinned news-updates flow). (5) Mid-scope topic changes fall through to normal routing instead of striking; `MAX_REASONING_HISTORY_MESSAGES` 8→20. After fixes all batteries pass: 6-turn recall/summary perfect, interleaved connect flow natural, no fabrication. Validation: Preflight 2026-07-17: passed (0 failures, 2 warnings); 7 changed paths; suite: Ran 641 tests in 5.530s; OK; typechecks: not run (server-only diff; earlier full `npm run check` green this session). Warnings: local commits not pushed (correct — no push grant), and the save row (this row). Committed locally on dev; not pushed. |
 | 2026-07-17 | Owner showed live log `blob-chat-20260717T064346Z-15199.jsonl` ("it is just jarringly bad") and asked Fable to diagnose and fix in multiple passes. | Diagnosed five failures from the log and landed the conversation-core upgrade per `docs/plans/conversation-core-upgrade-plan-2026-07-17.md` (all boxes checked). Pass 1: `remember_exchange`/`finalize_proactive_response` now fold shown `content` into model history (bounded 700 chars via `history_message_with_content`) — fixes "delete all" after "list my projects" hallucinating one project. Pass 2: real project delete/rename — `ProjectRepository.rename`/`set_status` (soft delete `status='deleted'`), parser phrases (`delete project X`, `delete it`, `delete all`, `rename [project X\|it] to Y`), server-owned yes/no confirmation state (`pending_project_deletion_ids`, non-answer silently cancels), current-project clearing on delete, and `project_grounding_lines()` in the model prompt so the model can't deny or invent project actions. Pass 3: `ChoiceListBlock`/`ChoiceItem` in `server/ui`, runtime `PendingChoice` (digits/labels rewrite the turn into the option's canonical command at the top of `respond()`), connectors list (`connectors`, `/connectors`, bare "connect a service") now short speech + numbered `content` + `choice_list` block, scope question is a 2-option choice; mobile `BlobBlocks.tsx` renders `choice_list` as scrollable read-only numbered rows. Pass 4: scope answers accept the project's real name/"1"/"2"/bare "project" (`pending_scope_choice`), scope-shaped answers are intercepted before generic command dispatch (fixes "project" dumping the detail view mid-question), two unparseable answers cancel the question, `/components` and connect-what moved data from `speech` to `content`, `clean_project_name_payload` strips "that's/its called" leads (the "called ponchii" bug). **Owner-gated edit: AGENTS.md** (Response Contract `ChoiceListBlock` + natural-language projects/connectors paragraph — doc-sync for the shipped behavior, grant claimed from the owner's "resolve and upgrade blob for me" instruction; please review). Tests: 18 new (project lifecycle, choice list, scope answers, shown-content history, block serialization) + 6 updated to the content-not-speech contract. Validation: Preflight 2026-07-17: passed (0 failures, 1 warnings); 16 changed paths; suite: Ran 634 tests in 4.427s; OK; typechecks: npm run check passed. The one warning is the declared AGENTS.md grant named above. Committed locally on dev in three thematic commits (server core + tests, mobile choice_list, docs); not pushed. |
 | 2026-07-16 | Owner authorized Codex to commit and push work order G. | Publishing the reviewed 13-file implementation + docs/test set to `dev` as one thematic commit, `Run autopilot in background without losing the current task`. No PR requested. Final gates before authorization: 616 backend tests with 0 skips; `npm run check` green with mobile/desktop/web typechecks and 39 web tests; preflight 0 failures/0 warnings. Fable's confirmed pinned-task-mid-run follow-up remains required before Phase F. |

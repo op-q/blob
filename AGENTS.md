@@ -97,12 +97,20 @@ send input to the server and render the returned response contract.
 - Console scripts after install: `assistant-server`, `assistant-api`,
   `assistant-doctor`
 
-Blob's brain is its reasoning provider. Selection order:
+Blob's brain is its reasoning provider. Set `BLOB_BRAIN_PROVIDER` to select one
+explicitly: `ollama`, `openai`, `anthropic`, or `offline`. Explicit selections
+fail closed when their required configuration is missing; Blob never silently
+falls through to another paid provider. When the selector is unset, the
+compatibility order is Ollama (`OLLAMA_MODEL`), OpenAI (`OPENAI_API_KEY`),
+Anthropic (`ANTHROPIC_API_KEY`), then deterministic offline mode. Local Ollama
+remains the preferred brain and all providers sit behind server-owned identity,
+policy, memory, and response shaping.
 
-- Local Ollama brain (preferred): set `OLLAMA_MODEL` (e.g. `qwen3:4b`). This is the
-  intended default — Blob is a local model with its own server-owned personality.
-- Hosted mode: set `OPENAI_API_KEY`; optional `ASSISTANT_MODEL`.
-- Offline mode: deterministic local adapter when nothing else is configured.
+Blob has three deployment profiles, selected independently with `BLOB_MODE`:
+`local` is the zero-key SQLite path on the owner's computer; `hosted` is the
+Supabase/Postgres identity and entitlement path used by the mobile cloud API;
+`self_hosted` is a single-owner SQLite server protected by a required bearer
+token. Independent deployments do not synchronize state or files.
 
 Codex Cloud is a delegated coding tool, not the brain. Connecting it stores the
 user's OpenAI key for the `codex_cloud` connector (`/codex <prompt>`); it does not
@@ -124,7 +132,7 @@ server/
   auth/            Future users, sessions, devices, identities
   billing/         Future Stripe, entitlements, subscriptions
   realtime/        Future websocket/SSE streaming and presence
-  workers/         Future queue consumers and background jobs
+  workers/         Local CLI coding-worker adapters and subprocess policy
   workflows/       Future durable approvals and tool workflows
 docs/
   architecture/    Server-first architecture notes
@@ -149,8 +157,12 @@ home.
 - `docs/checklist.md`: living checklist of next checkpoints; update it when
   adding, finishing, or changing planned work.
 - `docs/architecture/server-first.md`: architecture rules and future stack.
+- `docs/architecture/deployment-profiles.md`: local, mobile-cloud hosted, and
+  owner self-hosted identity, billing, storage, and continuity boundaries.
 - `docs/architecture/dynamic-mcp.md`: MCP-specific admission, discovery,
   policy, and execution direction for arbitrary MCP servers.
+- `docs/architecture/local-operator.md`: local/private operating posture,
+  brain selection, CLI worker boundaries, permissions, and persistence.
 - `docs/architecture/minimal-db.md`: current minimal DB schema and local setup.
 - `docs/personality/blob.md`: Blob personality design.
 - `docs/personality/workshop.md`: questions for evolving personality.
@@ -200,9 +212,16 @@ home.
 - `server/assistant_api/http.py`: FastAPI health, live session creation, and
   WebSocket stream boundary.
 - `server/assistant_api/personality.py`: structured personality prompt and voice shaping.
+- `server/deployment.py`: strict local, hosted, and self-hosted mode parsing
+  plus self-hosted owner-token configuration.
 - `server/auth/supabase.py`: Supabase email OTP adapter and terminal auth service.
 - `server/reasoning/models.py`: reasoning adapter contracts.
 - `server/reasoning/openai_provider.py`: optional OpenAI Responses API adapter.
+- `server/reasoning/anthropic_provider.py`: optional Anthropic Messages API adapter.
+- `server/assistant_api/worker_commands.py`: explicit local worker command,
+  approval, and persisted run-record surface.
+- `server/workers/`: Codex CLI, Claude CLI, and Ollama worker adapters plus
+  path, subprocess, redaction, timeout, and access-mode policy.
 - `server/storage/database.py`: SQLite schema and connection helpers.
 - `server/storage/repositories.py`: SQLite repositories for users, connectors,
   sessions, workers, and memory items.
@@ -337,6 +356,12 @@ Three behaviors keep this honest and useful:
   ("commit", "open a PR") uses the approval-gated `submit_task`. See
   `respond_to_codex_intent`. Codex is currently the only connector wired to
   natural language; every other "do" path is still slash-command or unbuilt.
+- Local CLI workers: `/workers` and `/worker ...` select Codex CLI, Claude CLI,
+  or an optional Ollama wrapper explicitly. The server validates an absolute
+  working directory against `BLOB_ALLOWED_ROOTS` before any worker process is
+  started, runs inspect immediately, requires separate approvals for edit and
+  execute, and persists truthful request/result evidence. Execute currently
+  fails closed until named bounded workflow allowlists are implemented.
 
 ## Personality Rules
 
@@ -484,6 +509,13 @@ Useful terminal commands after waking with `blob`:
 ```text
 /mode
 /status
+/brain
+/brain status
+/workers
+/worker status
+/worker runs
+/worker run <run-id>
+/worker <codex|claude|ollama> <inspect|edit|execute> <absolute-path> <task>
 /connectors
 /components
 /connector calendar
