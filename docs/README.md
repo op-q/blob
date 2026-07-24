@@ -41,6 +41,11 @@ docs/
 
 - `server-first.md` — the server is the assistant operator; the model is a
   replaceable reasoning adapter behind server policy.
+- `deployment-profiles.md` — the local computer, mobile-cloud hosted, and
+  owner self-hosted profiles, including identity, billing, storage, and
+  no-sync boundaries.
+- `local-operator.md` — private local mode, brain/worker/connector/runtime
+  boundaries, approved roots, and worker evidence.
 - `minimal-db.md` — current minimal DB schema and local setup, kept aligned with
   the Supabase migrations.
 - `dynamic-connectors.md` — dynamic connector runtime so Blob does not grow one
@@ -103,6 +108,8 @@ External service and connector reference docs. New real connectors must follow
 
 - `codex.md` — Codex web/cloud, local CLI/app boundaries, GitHub PR path, and
   Blob connector status.
+- `cli-workers.md` — local Codex, Claude Code, and optional Ollama worker
+  configuration, permissions, failure modes, and validation.
 - `elevenlabs.md` — ElevenLabs text-to-speech configuration, boundaries, and failure modes.
 - `github.md` — GitHub scopes, read/write actions, and approval rules for the doer loop.
 - `google-calendar.md` — Calendar scopes, actions, approvals, failure modes.

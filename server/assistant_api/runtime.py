@@ -107,6 +107,7 @@ from .briefing import (
     curate_briefing,
     is_briefing_request,
 )
+from .brain_commands import respond_to_brain_command
 from .intent import analyze_intent
 from .memory import (
     MemoryBook,
@@ -129,6 +130,7 @@ from .reflexes import (
     respond_to_conversation_reflex,
 )
 from .session import AssistantResponse, FaceState, TerminalMessage
+from .worker_commands import WorkerCommandHandler
 from .schedule_intent import (
     ScheduleDraft,
     ScheduleParseError,
@@ -233,6 +235,9 @@ class AssistantRuntime:
     # packet-only mode (chooses a task and writes the handoff packet, but never
     # executes) — the safe default until a delegate is configured.
     autopilot_executor: AutopilotExecutor | None = None
+    operating_mode: str = "local"
+    brain_provider_selection: str = ""
+    worker_command_handler: WorkerCommandHandler | None = None
     # The API composition root injects BackgroundWorkManager.start_with_progress.
     # Terminal and direct runtimes leave this unset and keep inline behavior.
     background_dispatch: Callable[..., object] | None = None
@@ -1855,6 +1860,7 @@ class AssistantRuntime:
             provider_detail = provider_name
 
         return (
+            f"Operating mode: {self.operating_mode}. "
             f"Reasoning provider: {provider_detail}. "
             f"{memory_detail} "
             "Server-owned replies handle wake, sleep, status, auth, connector "
@@ -1873,6 +1879,25 @@ class AssistantRuntime:
         text: str,
         command: str,
     ) -> AssistantResponse | None:
+        brain_response = respond_to_brain_command(
+            command,
+            reasoning_provider=self.reasoning_provider,
+            configured_selection=self.brain_provider_selection,
+        )
+        if brain_response is not None:
+            return brain_response
+
+        if self.worker_command_handler is not None:
+            worker_approval = self.worker_command_handler.respond_to_approval(
+                text,
+                command,
+            )
+            if worker_approval is not None:
+                return worker_approval
+            worker_response = self.worker_command_handler.respond(text, command)
+            if worker_response is not None:
+                return worker_response
+
         if is_frustrated_or_hostile(command):
             return AssistantResponse(
                 face_state=FaceState.CONCERNED,

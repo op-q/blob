@@ -8,6 +8,8 @@ from threading import RLock
 from uuid import uuid4
 
 from server.connectors.services import ServiceAction, ServiceConnector, ServiceRegistry
+from server.workers.models import WorkerRequest, WorkerResult
+from server.workers.subprocess_worker import redact_and_truncate
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,27 @@ class WorkerDefinitionRecord:
     description: str
     connector_name: str | None = None
     status: str = "draft"
+
+
+@dataclass(frozen=True)
+class WorkerRunRecord:
+    id: str
+    user_id: str
+    worker: str
+    task: str
+    working_directory: str
+    access_mode: str
+    status: str
+    started_at: str
+    finished_at: str
+    command_display: tuple[str, ...]
+    exit_code: int | None
+    summary: str
+    stdout: str
+    stderr: str
+    files_changed: tuple[str, ...]
+    validation_result: str = ""
+    error_detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -1796,6 +1819,108 @@ class WorkerRepository:
             for row in rows
         ]
 
+    def create_run(
+        self,
+        *,
+        user_id: str,
+        request: WorkerRequest,
+        result: WorkerResult,
+        validation_result: str = "",
+    ) -> WorkerRunRecord:
+        run_id = str(uuid4())
+        safe_task = redact_and_truncate(request.task.strip(), 10_000)
+        safe_context = redact_and_truncate(request.context.strip(), 10_000)
+        safe_summary = redact_and_truncate(result.summary.strip(), 2_000)
+        safe_stdout = redact_and_truncate(result.stdout, 50_000)
+        safe_stderr = redact_and_truncate(result.stderr, 50_000)
+        safe_command_display = [
+            redact_and_truncate(argument, 2_000)
+            for argument in result.command_display
+        ]
+        input_payload = {
+            "task": safe_task,
+            "working_directory": str(request.working_directory),
+            "access_mode": request.access_mode.value,
+            "timeout_seconds": request.timeout_seconds,
+            "context": safe_context,
+            "requested_worker": request.requested_worker,
+        }
+        result_payload = {
+            "summary": safe_summary,
+            "stdout": safe_stdout,
+            "stderr": safe_stderr,
+            "exit_code": result.exit_code,
+            "files_changed": list(result.files_changed),
+            "command_display": safe_command_display,
+            "started_at": result.started_at.isoformat(),
+            "finished_at": result.finished_at.isoformat(),
+            "validation_result": redact_and_truncate(
+                validation_result.strip(),
+                10_000,
+            ),
+            "error_detail": (
+                safe_stderr
+                if not result.succeeded
+                else ""
+            ),
+        }
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO worker_jobs
+                    (
+                        id, worker_name, user_id, status, input_json,
+                        result_json
+                    )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    result.worker,
+                    user_id,
+                    result.status.value,
+                    json.dumps(input_payload, sort_keys=True),
+                    json.dumps(result_payload, sort_keys=True),
+                ),
+            )
+        record = self.get_run(run_id, user_id=user_id)
+        assert record is not None
+        return record
+
+    def get_run(
+        self,
+        run_id: str,
+        *,
+        user_id: str,
+    ) -> WorkerRunRecord | None:
+        row = self.connection.execute(
+            """
+            SELECT id, worker_name, user_id, status, input_json, result_json
+            FROM worker_jobs
+            WHERE id = ? AND user_id = ?
+            """,
+            (run_id, user_id),
+        ).fetchone()
+        return worker_run_from_row(row) if row is not None else None
+
+    def list_runs(
+        self,
+        user_id: str,
+        *,
+        limit: int = 10,
+    ) -> list[WorkerRunRecord]:
+        rows = self.connection.execute(
+            """
+            SELECT id, worker_name, user_id, status, input_json, result_json
+            FROM worker_jobs
+            WHERE user_id = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        ).fetchall()
+        return [worker_run_from_row(row) for row in rows]
+
 
 class AutopilotActivityRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -1938,6 +2063,45 @@ def auth_type_for_connector(connector_name: str) -> str:
     if connector_name == "calendar":
         return "oauth"
     return "manual"
+
+
+def worker_run_from_row(row: sqlite3.Row) -> WorkerRunRecord:
+    try:
+        input_payload = json.loads(row["input_json"] or "{}")
+    except json.JSONDecodeError:
+        input_payload = {}
+    try:
+        result_payload = json.loads(row["result_json"] or "{}")
+    except json.JSONDecodeError:
+        result_payload = {}
+    if not isinstance(input_payload, dict):
+        input_payload = {}
+    if not isinstance(result_payload, dict):
+        result_payload = {}
+    exit_code = result_payload.get("exit_code")
+    return WorkerRunRecord(
+        id=str(row["id"]),
+        user_id=str(row["user_id"] or ""),
+        worker=str(row["worker_name"]),
+        task=str(input_payload.get("task") or ""),
+        working_directory=str(input_payload.get("working_directory") or ""),
+        access_mode=str(input_payload.get("access_mode") or "inspect"),
+        status=str(row["status"]),
+        started_at=str(result_payload.get("started_at") or ""),
+        finished_at=str(result_payload.get("finished_at") or ""),
+        command_display=tuple(
+            str(value) for value in result_payload.get("command_display", [])
+        ),
+        exit_code=exit_code if isinstance(exit_code, int) else None,
+        summary=str(result_payload.get("summary") or ""),
+        stdout=str(result_payload.get("stdout") or ""),
+        stderr=str(result_payload.get("stderr") or ""),
+        files_changed=tuple(
+            str(value) for value in result_payload.get("files_changed", [])
+        ),
+        validation_result=str(result_payload.get("validation_result") or ""),
+        error_detail=str(result_payload.get("error_detail") or ""),
+    )
 
 
 def memory_item_from_row(row: sqlite3.Row) -> MemoryItemRecord:

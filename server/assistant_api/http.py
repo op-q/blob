@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import os
+import secrets
 import sys
 import time
 import uuid
@@ -23,6 +24,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only without FastAPI
 
 from server.connectors.policy import mcp_candidate_from_fields, split_csv_field
 from server.autopilot import is_autopilot_start_phrase
+from server.deployment import (
+    operating_mode_from_environment,
+    self_hosted_token_from_environment,
+    self_hosted_token_is_valid,
+)
 
 from .app import ApiApplication, create_app
 from .background_work import WorkRun, WorkRunEvent
@@ -1186,16 +1192,55 @@ def _runtime_for_caller(application: ApiApplication, caller: CallerContext) -> A
 
 
 def _caller_from_request_if_configured(request: Any) -> CallerContext:
-    """Return the verified Supabase caller, or a local anonymous caller when auth is off."""
+    """Resolve one caller through the selected deployment's identity boundary."""
+    mode = operating_mode_from_environment()
+    if mode == "local":
+        return CallerContext(user_id=None)
+
+    from fastapi import HTTPException
+
+    if mode == "self_hosted":
+        if not self_hosted_token_is_valid():
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Self-hosted Blob requires BLOB_SELF_HOSTED_TOKEN with at "
+                    "least 32 characters."
+                ),
+            )
+        auth_header = request.headers.get("authorization", "")
+        scheme, separator, token = auth_header.partition(" ")
+        token = token.strip()
+        if scheme.lower() != "bearer" or not separator or not token:
+            raise HTTPException(
+                status_code=401,
+                detail="Self-hosted owner token required.",
+            )
+        expected_token = self_hosted_token_from_environment()
+        if not secrets.compare_digest(token, expected_token):
+            raise HTTPException(
+                status_code=401,
+                detail="Self-hosted owner token rejected.",
+            )
+        user_id = (
+            os.environ.get("ASSISTANT_LOCAL_USER_ID", "local-terminal").strip()
+            or "local-terminal"
+        )
+        return CallerContext(user_id=user_id)
+
     supabase_url = os.environ.get("SUPABASE_URL", "").strip()
     supabase_key = (
         os.environ.get("SUPABASE_PUBLISHABLE_KEY")
         or os.environ.get("SUPABASE_ANON_KEY", "")
     ).strip()
     if not supabase_url or not supabase_key:
-        return CallerContext(user_id=None)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Hosted Blob requires SUPABASE_URL and a Supabase publishable key."
+            ),
+        )
 
-    from fastapi import HTTPException
     from server.auth.supabase import SupabaseAuthClient
     from server.auth.services import AuthProviderError
 
@@ -1213,14 +1258,16 @@ def _caller_from_request_if_configured(request: Any) -> CallerContext:
 def _caller_is_entitled(caller: CallerContext) -> bool:
     """Whether an authenticated caller may use Blob right now.
 
-    The gate only bites for authenticated callers on the hosted path (Supabase
-    + Postgres configured). Local/offline callers have no ``user_id`` and are
-    always entitled, so nothing here runs in the terminal/dev path. An
-    authenticated hosted caller must be positively authorized by the database;
-    missing configuration or an infrastructure error fails closed.
+    The gate only bites for authenticated callers in ``hosted`` mode.
+    ``local`` and owner-token ``self_hosted`` are single-owner profiles and
+    always bypass billing. An authenticated hosted caller must be positively
+    authorized by the database; missing configuration or an infrastructure
+    error fails closed.
     """
-    if caller.user_id is None:
+    if operating_mode_from_environment() != "hosted":
         return True
+    if caller.user_id is None:
+        return False
 
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if not database_url:
