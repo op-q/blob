@@ -71,7 +71,7 @@ ElevenLabs) — including claims made by a previous agent session or the save fi
 1. Find the authoritative read-only probe:
    - Hosted DB migrations: `npx --yes supabase migration list` +
      `supabase db push --dry-run` (expect "Remote database is up to date").
-   - Hosted API: `curl -s https://blob-api.fly.dev/health` (or api.ponchii.com).
+   - Hosted API: `curl -s https://blob-api.fly.dev/health` (or api.blob.lifbom.com).
    - Local container parity: `docker build -t blob-api . && docker run -p 8080:8080 blob-api`
      then `curl -s localhost:8080/health`.
 2. State what you verified vs what you assumed, explicitly.

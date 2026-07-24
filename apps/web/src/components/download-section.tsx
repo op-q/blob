@@ -6,7 +6,7 @@ import type { ComponentType } from "react";
 import { Modal } from "./ui/modal";
 import { AndroidIcon, AppleIcon, LinuxIcon, WindowsIcon } from "./ui/platform-icons";
 
-const curlInstallCommand = "curl -fsSL https://blob.ponchii.com/install.sh | sh";
+const curlInstallCommand = "curl -fsSL https://blob.lifbom.com/install.sh | sh";
 
 type PlatformId = "iphone" | "android" | "linux" | "macos" | "windows";
 type PlatformStatus = "live" | "beta" | "soon";

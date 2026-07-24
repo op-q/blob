@@ -9,7 +9,7 @@ Older snapshots may not receive patches.
 
 Do not open a public issue for a suspected vulnerability.
 
-Email [hello@ponchii.com](mailto:hello@ponchii.com) with the subject
+Email [hello@lifbom.com](mailto:hello@lifbom.com) with the subject
 `SECURITY: <short summary>`. Include the affected surface, impact, reproduction
 steps or proof of concept, and the commit or version when known.
 
@@ -19,8 +19,8 @@ a reasonable investigation and remediation window before disclosure.
 ## Scope
 
 - This repository and its release artifacts.
-- The hosted API at `api.ponchii.com`.
-- The account website at `blob.ponchii.com`.
+- The hosted API at `api.blob.lifbom.com`.
+- The account website at `blob.lifbom.com`.
 
 Especially useful reports include authentication or authorization bypasses,
 cross-user data access, RLS failures, credential exposure, connector
@@ -37,4 +37,5 @@ without the required user approval.
 - Use test accounts and the smallest proof necessary.
 - If you encounter a credential, report it without using it.
 
-Good-faith research following these rules will not be pursued by Ponchii OÜ.
+Good-faith research following these rules will not be pursued by the project
+maintainers.

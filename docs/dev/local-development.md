@@ -393,7 +393,7 @@ continues.
 
 ## Hosted And Migrations
 
-- **Deploy the API to Fly.io** (`api.ponchii.com`): `docs/dev/deploy-fly.md`.
+- **Deploy the API to Fly.io** (`api.blob.lifbom.com`): `docs/dev/deploy-fly.md`.
 - **Supabase config and hosted migration push**: `docs/services/supabase.md`
   and the DB Push recipe in `docs/CODEX_COMMANDS.md`. Copy
   `.env.supabase.example` to `.env.supabase` (uncommitted). Hosted DB push is a

@@ -86,7 +86,6 @@ write/send/delete/publish action.
 | `docs/product/discussion-behavior.md` (~line 52) | Still says Blob "can't wire Codex by itself" — the Codex do-loop landed 2026-06-29. Flagged in the save file, still unfixed | MEDIUM |
 | Pricing currency | `INIT.md`/`onboarding-billing.md` say USD 20/mo; `apps/web/README.md` says EUR 20/mo — unreconciled | LOW (owner decision, `open`) |
 | `INIT.md` "First MVP Scope" | Describes the OLD mock-response MVP; the live sprint authority is `mvp-demo.md`. INIT.md is vision history, not current plan | MEDIUM if mistaken for current |
-| Public domain naming | api.ponchii.com vs blob.lifbom.com vs `<blob-site>` placeholder — no canonical statement | LOW, `open` |
 | `docs/dev/mobile-rive-dev-build.md` | Oldest freshness stamp (2026-06-16); content still appears valid | LOW |
 
 Fixing any of these = normal doc change on `dev` or a topic branch + save-file row. Do NOT copy

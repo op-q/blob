@@ -1,4 +1,4 @@
-# Deploying The Blob API To Fly.io (api.ponchii.com)
+# Deploying The Blob API To Fly.io (api.blob.lifbom.com)
 
 Last checked: 2026-07-20
 
@@ -66,21 +66,21 @@ curl -s https://blob-api.fly.dev/health
 ## Custom Domain (owner)
 
 ```bash
-fly certs add api.ponchii.com
+fly certs add api.blob.lifbom.com
 ```
 
-Then at the DNS provider for ponchii.com, add the records `fly certs show
-api.ponchii.com` asks for (CNAME `api` → `blob-api.fly.dev`, or the A/AAAA
-pair it prints). Wait for the cert to issue, then:
+Then at the DNS provider for lifbom.com, add the records `fly certs show
+api.blob.lifbom.com` asks for (CNAME `api.blob` →
+`blob-api.fly.dev`, or the A/AAAA pair it prints). Wait for the cert to issue, then:
 
 ```bash
-curl -s https://api.ponchii.com/health
+curl -s https://api.blob.lifbom.com/health
 ```
 
 ## Production Client Wiring
 
 - `apps/mobile/eas.json` already pins
-  `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com` into the `preview` and
+  `EXPO_PUBLIC_BLOB_API_URL=https://api.blob.lifbom.com` into the `preview` and
   `production` profiles.
 - If a web origin needs the API later, add it to
   `ASSISTANT_ALLOWED_ORIGINS` in `fly.toml` (comma-separated) and redeploy.

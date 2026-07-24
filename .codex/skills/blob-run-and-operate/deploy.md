@@ -14,7 +14,7 @@ them** (`docs/product/autopilot.md` never-touch list).
 - `fly.toml`: app `blob-api`, region `arn`, mount `blob_data`→`/data`,
   force_https, auto stop/start (min 0 machines), health `GET /health` every
   30s, VM shared-cpu-1x/512MB, CORS `ASSISTANT_ALLOWED_ORIGINS=
-  https://blob.lifbom.com,https://api.ponchii.com`.
+  https://blob.lifbom.com`.
 
 ## Agent-safe: local container dry run
 
@@ -37,8 +37,8 @@ fly secrets set BLOB_ENCRYPTION_KEY=... SUPABASE_URL=... SUPABASE_ANON_KEY=... \
   ELEVENLABS_API_KEY=... ELEVENLABS_VOICE_ID=...        # (owner; names only here)
 fly deploy                                       # (owner)
 fly status && curl -s https://blob-api.fly.dev/health
-fly certs add api.ponchii.com                    # (owner) + DNS CNAME api -> blob-api.fly.dev
-curl -s https://api.ponchii.com/health
+fly certs add api.blob.lifbom.com                    # (owner) + DNS CNAME api.blob -> blob-api.fly.dev
+curl -s https://api.blob.lifbom.com/health
 ```
 
 Status 2026-07-03: scaffolding ready, **first deploy pending (owner)** —
@@ -52,7 +52,7 @@ npx eas build --platform android --profile preview      # sideloadable APK
 npx eas build --platform android --profile production   # Play AAB, autoIncrement
 ```
 
-Both profiles bake `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com`
+Both profiles bake `EXPO_PUBLIC_BLOB_API_URL=https://api.blob.lifbom.com`
 (commit `4682abf`). The `development` profile stays on local `.env`/Metro.
 Deploy the API before shipping these builds or the app points at a dead host.
 
@@ -72,7 +72,6 @@ which is stale on this — see `blob-docs-and-writing`).
 
 ## Domains
 
-`api.ponchii.com` = hosted API (target). `blob.lifbom.com` = web app origin /
-mobile connect deep-link default. Desktop installer docs still use a
-`<blob-site>` placeholder. No doc declares one canonical public domain —
-`open` naming decision; don't hardcode new references without asking.
+`blob.lifbom.com` is the canonical website and account origin.
+`api.blob.lifbom.com` is the canonical hosted API. Desktop installer docs may
+still use a `<blob-site>` placeholder when documenting an arbitrary deployment.

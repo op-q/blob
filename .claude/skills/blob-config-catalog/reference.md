@@ -26,7 +26,7 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 | ASSISTANT_API_HOST | 127.0.0.1 | http.py:711 | Bind host | production | yes |
 | ASSISTANT_API_PORT | 8000 | http.py:714 | Bind port | production | yes |
 | PORT | (fallback for above) | http.py:715 | Container port (Fly 8080) | production | n/a |
-| ASSISTANT_ALLOWED_ORIGINS | * | server/assistant_api/security.py:57 | CORS + WS origins; fly.toml locks to blob.lifbom.com, api.ponchii.com | production | yes |
+| ASSISTANT_ALLOWED_ORIGINS | * | server/assistant_api/security.py:57 | CORS + WS origins; fly.toml locks to blob.lifbom.com | production | yes |
 | ASSISTANT_RATE_LIMIT_PER_MINUTE | 120 | security.py:43 | Per-client rate limit | production | yes |
 | ASSISTANT_REQUIRE_INTERNAL_API_HEADER | false | security.py:48 | Require header on non-public paths (/health and /v1/sessions stay public) | production | yes |
 | ASSISTANT_INTERNAL_API_HEADER | x-blob-internal | security.py:52 | Header name | production | yes |
@@ -78,7 +78,7 @@ greps in SKILL.md. "Example?" = present in the relevant `.env.example`.
 
 | Var | Default | Read at | Purpose | Example? |
 |---|---|---|---|---|
-| EXPO_PUBLIC_BLOB_API_URL | http://127.0.0.1:8000 | useBlobLiveSession.ts:34 | Server URL; eas.json preview/production bake https://api.ponchii.com | yes |
+| EXPO_PUBLIC_BLOB_API_URL | http://127.0.0.1:8000 | useBlobLiveSession.ts:34 | Server URL; eas.json preview/production bake https://api.blob.lifbom.com | yes |
 | EXPO_PUBLIC_BLOB_WEB_URL | https://blob.lifbom.com (code default) | useBlobSession.ts | Connect deep-link target | **no** |
 | EXPO_PUBLIC_BLOB_IDLE_NUDGE_MS | 45000 (min 10000) | useBlobSession.ts | Idle nudge timing (0/absent-safe) | yes |
 | EXPO_PUBLIC_BLOB_MIC | on unless literally `off` | useBlobSession.ts:54 | Mic-loop kill switch (mic re-enabled 2026-07-04) | yes |

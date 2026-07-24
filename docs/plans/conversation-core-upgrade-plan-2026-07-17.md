@@ -76,7 +76,7 @@ which surfaced five failures in one two-minute conversation:
   question. Two unparseable answers in a row cancel the question instead of
   looping forever.
 - [x] `clean_project_name_payload` also strips "that's called / it's called"
-  leads (the "called ponchii" class of stored-garbage names).
+  leads (the "called atlas" class of stored-garbage names).
 
 ## Validation
 

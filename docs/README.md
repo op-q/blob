@@ -167,7 +167,7 @@ Local setup notes for specific tools.
   architecture escalation, selective review, durable handoffs, reusable
   prompts, and controlled workflow evolution.
 - `deploy-fly.md` — Fly.io deploy steps for the hosted API at
-  api.ponchii.com, with owner-only moments marked.
+  api.blob.lifbom.com, with owner-only moments marked.
 - `email-templates/` — source of truth for every email Blob sends: one folder
   per template (`body.html` + `body.txt`), subjects/variables and the
   Postmark-vs-Supabase destination split in its README

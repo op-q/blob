@@ -160,10 +160,10 @@ privately through [`SECURITY.md`](.github/SECURITY.md).
 
 ## Hosted Project
 
-- Website: [blob.ponchii.com](https://blob.ponchii.com)
-- API health: [api.ponchii.com/health](https://api.ponchii.com/health)
-- [Terms](https://blob.ponchii.com/terms) ·
-  [Privacy](https://blob.ponchii.com/privacy)
+- Website: [blob.lifbom.com](https://blob.lifbom.com)
+- API health: [api.blob.lifbom.com/health](https://api.blob.lifbom.com/health)
+- [Terms](https://blob.lifbom.com/terms) ·
+  [Privacy](https://blob.lifbom.com/privacy)
 
 The hosted service has its own terms and privacy notice. The open-source
 license does not grant access to hosted infrastructure, accounts, or user data.
@@ -174,5 +174,5 @@ Blob's original source code, documentation, and artwork are available under the
 [MIT License](LICENSE). Third-party components retain their own licenses; see
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-The license does not grant permission to imply endorsement by Ponchii OÜ. See
+The license does not grant permission to imply endorsement by op-q. See
 [`TRADEMARKS.md`](TRADEMARKS.md).

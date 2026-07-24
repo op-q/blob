@@ -9,9 +9,9 @@ Owner decisions captured this session (2026-07-09):
   wave-away and he goes back to sleep. No cold paywall error.
 - **Payments are web-only.** Store builds show access state but do not steer to
   an outside checkout unless the applicable storefront program is in place.
-- **Domain is ponchii.com / blob.ponchii.com / api.ponchii.com.** Never
-  `lifbom`. Any lingering `blob.lifbom.com` default is wrong and should be
-  fixed when touched.
+- **Canonical domains (superseded 2026-07-24):** `blob.lifbom.com` is the
+  website and account origin; `api.blob.lifbom.com` is the hosted API. This
+  replaces the original 2026-07-09 domain decision.
 
 ## Problem
 

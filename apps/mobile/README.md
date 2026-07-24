@@ -179,7 +179,7 @@ npm install
 
 Supabase Auth works in React Native through `@supabase/supabase-js` and
 AsyncStorage. The first mobile auth slice uses Supabase directly with the same
-email-code idea as Ponchii web: request a code with `shouldCreateUser: true`,
+email-code flow as the Blob account website: request a code with `shouldCreateUser: true`,
 then verify against both existing email login and signup OTP types. As the
 server HTTP API comes online, the app should pass the Supabase access token to
 Blob so the server can own assistant sessions, work state, approvals,

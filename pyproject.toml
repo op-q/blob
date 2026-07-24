@@ -9,7 +9,7 @@ description = "Server-first prototype for a face-state driven assistant operator
 readme = "README.md"
 license = "MIT"
 authors = [
-    { name = "Ponchii OÜ", email = "hello@ponchii.com" },
+    { name = "op-q", email = "hello@lifbom.com" },
 ]
 requires-python = ">=3.12"
 keywords = ["assistant", "agents", "fastapi", "ollama", "openai"]
@@ -30,7 +30,7 @@ assistant-doctor = "server.assistant_api.doctor:main"
 assistant-server = "server.assistant_api.terminal:main"
 
 [project.urls]
-Homepage = "https://blob.ponchii.com"
+Homepage = "https://blob.lifbom.com"
 Documentation = "https://github.com/op-q/blob/tree/main/docs"
 Issues = "https://github.com/op-q/blob/issues"
 Repository = "https://github.com/op-q/blob"

@@ -1,4 +1,4 @@
-# Fly.io config for the Blob API (served at https://api.ponchii.com).
+# Fly.io config for the Blob API (served at https://api.blob.lifbom.com).
 # Deploy steps and owner-only moments: docs/dev/deploy-fly.md
 app = "blob-api"
 primary_region = "arn"
@@ -11,7 +11,7 @@ primary_region = "arn"
   ASSISTANT_API_PORT = "8080"
   ASSISTANT_DB_PATH = "/data/assistant.sqlite3"
   # Lock CORS to real client origins in production.
-  ASSISTANT_ALLOWED_ORIGINS = "https://blob.ponchii.com"
+  ASSISTANT_ALLOWED_ORIGINS = "https://blob.lifbom.com"
 
 [[mounts]]
   source = "blob_data"
