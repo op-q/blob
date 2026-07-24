@@ -37,9 +37,12 @@ Use it like this:
   CodeQL configuration.
 - [ ] Have the hosted terms and privacy notice reviewed by qualified counsel
   before treating them as legal compliance advice **(owner)**.
-- [ ] Decide whether the Gmail author/committer address embedded in 109 of the
-  repository's 110 commits may become public. If not, explicitly authorize a
-  one-time author-email history rewrite before changing visibility **(owner)**.
+- [x] Decide whether the Gmail author/committer address embedded in 109 of the
+  repository's original 110 commits may become public: the owner chose to
+  replace it with GitHub noreply before publication.
+- [ ] Prepare and verify a one-time history rewrite that replaces the email and
+  private bookmark identifiers and removes the historical runtime database;
+  force-pushing the result requires a separate owner grant **(owner)**.
 - [ ] Review GitHub Actions history, run GitHub secret scanning over all refs,
   enable push protection and branch rules, then make the repository public
   **(owner)**.

@@ -13,14 +13,21 @@ archives so this file stays cheap to read.
 
 - Date: 2026-07-24: open-source release preparation is committed locally on
   `chore/open-source-release` as `4f52f8a` and `4ece30e`, and the owner
-  authorized local branch integration plus an offline backup. The release
-  replaces the proprietary license with MIT, removes the tracked runtime
-  database from the current tree, refreshes public
+  authorized and completed local branch integration plus an offline backup.
+  Local `dev` now points at reconciliation merge `6df1902`: it retains the
+  existing `main` release merges, normally merges the three
+  `feat/local-worker-system` commits, and preserves the superseded
+  `ai-workflow` commit through an ours merge without applying its stale files.
+  The owner-only all-refs backup is
+  `/home/user/code/blob-before-public-2026-07-24.bundle`. The release replaces
+  the proprietary license with MIT, removes the tracked runtime database from
+  the current tree, refreshes public
   project/community/security documentation, adds CodeQL and Dependabot,
   patches npm/pnpm advisories, and adds the hosted privacy route. Nothing has
   been pushed, deployed, history-rewritten, renamed, or made public. The
-  remaining publication work is the separately authorized history rewrite and
-  remote release. Qualified counsel should review the hosted legal copy.
+  history rewrite, remote release, and visibility change each remain separate
+  authorization boundaries. Qualified counsel should review the hosted legal
+  copy.
 - Date: 2026-07-20: the local-private operator pivot and the owner's three
   deployment profiles are complete locally on topic branch
   `feat/local-worker-system`; see
@@ -55,13 +62,12 @@ archives so this file stays cheap to read.
   a task pinned mid-run must not be settled or retired as the autopilot capsule.
 - End goal (see `docs/product/roadmap.md` and `docs/checklist.md`): **Blob
   can use anything and help with anything**. Milestones 9–11 path there.
-- Current focus: owner review and intentional commit of the uncommitted
-  operator/deployment-profile pivot. The recommended product follow-up is one
-  owner-controlled continuity layer for selected memory, projects, approvals,
-  and activity. Local project files need an explicit paired local agent or Git
-  workflow; cloud instances must not acquire an implicit path into the owner's
-  computer. Durable cancellable workers and hardened isolation remain the next
-  worker phase.
+- Current focus: keep the integrated local `dev` frozen and clean while the
+  owner decides when to authorize a disposable, verified history rewrite.
+  After sanitation, the intended remote sequence is a new private `blob`
+  container, a sanitized `dev` → `main` release PR, hosted CI/CodeQL and secret
+  scanning, branch rules, and only then public visibility. The old GitHub
+  repository can remain private as `blob-private-archive`.
 - The showable mobile demo (`docs/product/mvp-demo.md`) remains the next product
   rehearsal after that owner proof.
   Recent demo groundwork: per-user runtime cache (HTTP turns finally share history/
@@ -72,12 +78,11 @@ archives so this file stays cheap to read.
   scrollable un-truncated turn panel, and a keyless local STT fallback
   (faster-whisper) behind OpenAI Whisper — live-verified on wav and mobile
   m4a audio.
-- Current small goal: review the combined diff; configure deliberate
-  `BLOB_ALLOWED_ROOTS` and `BLOB_BRAIN_PROVIDER` for local use; configure only
-  the chosen remote profile's secrets (`hosted` Supabase or `self_hosted` owner
-  token); then run a low-risk local inspect task. Owner also
-  runs the two physical-phone flow rehearsals and pushes Supabase migrations
-  0016–0021. The
+- Current small goal: prepare and validate the history-rewrite inputs without
+  touching the current working repository or any remote. A later owner grant is
+  required before force-push, repository rename/create, PR, or visibility
+  changes. The owner also runs the two physical-phone flow rehearsals and
+  pushes Supabase migrations 0016–0021. The
   physical-phone LAN rehearsal in
   `docs/plans/mobile-first-mvp-plan-2026-07-07.md` and the general-tool live
   Ollama rehearsal remain owner-run proof steps.
@@ -178,6 +183,7 @@ rewriting their history.
 
 | Date | Message / Work | Result |
 | --- | --- | --- |
+| 2026-07-24 | Owner said “you go ahead” after the concrete consolidation guide. | Interpreted exactly as the proposed safe local phase: commit the open-source branch, create an offline backup, and integrate local branches; no push, history rewrite, repository rename/create, PR, deploy, branch deletion, or visibility change. Configured this repository to use its existing GitHub noreply identity. Created open-source commits `4f52f8a` and `4ece30e`; created and verified the owner-only complete-history bundle `/home/user/code/blob-before-public-2026-07-24.bundle`; merged `main` into `dev` as `fef6666`; merged the three validated local-worker commits as `bf06beb`; preserved the stale `ai-workflow` commit without applying its files through ours merge `5aa01ec`; reconciled integrated `dev` into the open-source branch as `6df1902` and fast-forwarded local `dev` to it. The only reconciliation conflicts were README and this handoff, resolved by retaining both the public release and deployment-profile facts. Validation on the combined tree: 702 Python tests passed with zero skips; mobile, desktop, and web typechecks passed; 39 web tests passed; doctor passed in local mode; web and desktop production builds passed; root npm, web pnpm, and Python audits report zero known vulnerabilities; JSON/TOML/YAML parsing passed; current-tree and all-refs strong-token scans found zero candidates. `pip-audit` initially exited 2 because the sandbox denied its uv cache lock, then passed with approved cache access. Preflight 2026-07-24: passed (0 failures, 1 warnings); 2 changed paths; suite: Ran 702 tests in 4.950s; OK; typechecks: npm run check passed. The warning is the intentional 14 local commits not on `origin/dev`; no push grant was used. |
 | 2026-07-24 | Owner asked to make Blob safe for open source, switch to MIT, improve its resume value, and then authorized the audited local release-preparation changes, followed by a local-only commit, backup, and branch-integration phase. | Prepared and committed `chore/open-source-release` locally as `4f52f8a` and `4ece30e`; no push, deploy, visibility change, repository rename, or history rewrite. Replaced the proprietary license/package metadata with MIT; added trademark, third-party font, contribution, conduct, security, issue-template, Dependabot, and CodeQL files; removed the current tracked runtime SQLite database and nested-DB gap; rewrote the README as a public project page; added `/privacy`; aligned stale trial/price/contact/CORS/Postmark copy; generalized the maintainer-memory path; upgraded vulnerable npm/pnpm packages. Current and all-refs strong-token scans found zero candidates across 110 pre-integration commits; the only historical sensitive-type file is one placeholder SQLite database, previously inspected without user email or credential data. Material publication requirement: sanitize the Gmail author/committer address, historical private bookmark identifiers, and database blob before public visibility. Owner-gated grant: the owner's “go ahead” after the open-source audit explicitly sanctioned the `.env.example`, `.github/`, `AGENTS.md`, and `fly.toml` release edits; the later “you go ahead” authorized local commits, an offline backup, and local branch integration only. Validation before integration: 641 Python tests, mobile/desktop/web typechecks, 39 web tests, web and desktop production builds, doctor, TOML/JSON/YAML parsing, Python `pip-audit`, root `npm audit`, and web `pnpm audit` all passed; both JavaScript audits reported zero known vulnerabilities. Initial preflight accurately failed because the grant declared the three new issue-form files while Git represented them as the `.github/ISSUE_TEMPLATE` directory: Preflight 2026-07-24: FAILED (1 failures, 12 warnings); 39 changed paths; suite: Ran 641 tests in 4.795s; OK; typechecks: npm run check passed. The corrected declaration passed: Preflight 2026-07-24: passed (0 failures, 13 warnings); 39 changed paths; suite: Ran 641 tests in 4.751s; OK; typechecks: npm run check passed. |
 | 2026-07-20 | Owner explicitly said, "go ahead and push the branch." | One-time publication grant for the complete validated `feat/local-worker-system` worktree: create thematic local commits and push this topic branch to `origin`. Scope is the local operator plus three deployment profiles already recorded below. No PR, merge, deployment, migration push, secret/account change, force-push, or branch deletion is authorized. Validation immediately before publication: focused 96 OK; full suite 702 OK / 0 skips; `npm run check` green; preflight passed with 0 failures and the five recorded warnings. |
 | 2026-07-20 | Owner clarified that Blob must work in three forms now: local on the computer, mobile through the cloud, and on an owner-operated self-hosted server; only the owner uses it today, while subscriptions may come later. | Added strict `BLOB_MODE=local|hosted|self_hosted` deployment parsing. Local stays zero-key SQLite. Hosted now fails closed without Supabase auth, retains Postgres entitlement and the existing `admin`/`comped` billing bypass, and the mobile live WebSocket now carries its Supabase bearer. Self-hosted uses SQLite, never attaches Supabase/billing, requires a 32+ character `BLOB_SELF_HOSTED_TOKEN` on HTTP and WebSocket, compares it in constant time, and maps it to the local owner id. Doctor, `.env.example`, architecture/operator/billing/deploy docs, config and operating skills, AGENTS.md, README, checklist, and plans were synchronized; the no-sync and machine-local-worker limits are explicit. Validation: focused 96 OK; full suite 702 OK / 0 skips; `npm run check` green (702 backend, all client typechecks, 39 web tests); direct local/self-hosted/hosted caller probes and doctor modes passed. Preflight 2026-07-20: passed (0 failures, 5 warnings); 55 changed paths; suite: Ran 702 tests in 4.559s; OK; typechecks were run separately by `npm run check`. Warnings: unpushed topic branch, declared owner grants for `.env.example`/`AGENTS.md`/`fly.toml`, and the preflight typecheck nudge. The user's three-profile correction grants the first two current-file edits; `fly.toml` remains under the prior local-operator plan grant. No deployment, secret/account change, commit, push, PR, migration, external model/worker call, or dev server. |
