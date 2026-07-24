@@ -23,6 +23,29 @@ Use it like this:
 - Full AI-created plans live in `docs/plans/`; keep this checklist as the
   tactical mirror, not the only copy of a detailed plan.
 
+## Open-Source Release
+
+- [x] Replace the proprietary repository license and package metadata with
+  MIT.
+- [x] Add third-party font notices, a trademark policy, public contribution
+  guidance, issue forms, and an open-source security policy.
+- [x] Remove the tracked runtime database, ignore nested runtime databases,
+  and remove internal dashboard/account identifiers from the public README.
+- [x] Add a public privacy route and align stale trial, price, contact, and
+  production-origin copy.
+- [x] Patch known npm/pnpm production advisories and add Dependabot plus
+  CodeQL configuration.
+- [ ] Have the hosted terms and privacy notice reviewed by qualified counsel
+  before treating them as legal compliance advice **(owner)**.
+- [ ] Decide whether the Gmail author/committer address embedded in 109 of the
+  repository's 110 commits may become public. If not, explicitly authorize a
+  one-time author-email history rewrite before changing visibility **(owner)**.
+- [ ] Review GitHub Actions history, run GitHub secret scanning over all refs,
+  enable push protection and branch rules, then make the repository public
+  **(owner)**.
+- [ ] Tag the first public release after CI and CodeQL pass on GitHub
+  **(owner)**.
+
 ## Current Sprint: Next-Week MVP Demo (target ~2026-07-09)
 
 Goal: a showable Blob — real Android build talking to a hosted API, one
@@ -179,7 +202,7 @@ account, key, or approval and cannot be finished by an agent alone.
 12. Docs organization:
    - [x] Create `docs/plans/` for full AI-created plans and move the recovered
      mobile-first MVP plan there.
-   - [x] Create `docs/users/maintainer/memory.md` for durable owner/developer
+   - [x] Create `docs/users/maintainer/memory.md` for durable maintainer
      workflow memory.
    - [x] Rename the oversized save/version-history file to
      `docs/saves/current-handoff.md` and move older message-log rows into

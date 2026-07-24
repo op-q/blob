@@ -14,5 +14,5 @@ Rules:
 
 Current entries:
 
-- `l-lifbom/memory.md` — owner/developer workflow memory.
+- `maintainer/memory.md` — maintainer workflow memory.
 - `templates/memory.md` — template for future dev-user memory files.

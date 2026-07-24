@@ -76,12 +76,12 @@ Flow:
 
 There are no passwords.
 
-Every new account gets 24 hours of free full-feature access starting after first successful passcode verification.
+Every new account gets 3 days of free full-feature access starting after first successful passcode verification.
 
-After the 24-hour trial ends:
+After the 3-day trial ends:
 
 * The server sends an email telling the user they need to subscribe to continue.
-* The subscription is USD 20 per month.
+* The subscription is EUR 15 per month.
 * Subscription checkout and billing management happen on the website.
 * The app should show account status and subscription-required states when needed.
 

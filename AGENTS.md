@@ -177,7 +177,7 @@ home.
   `docs/saves/archive/`.
 - `docs/plans/`: full AI-created plans; save the entire plan text there, then
   update `[ ]` / `[x]` progress as work lands.
-- `docs/users/maintainer/memory.md`: owner/developer workflow memory for how to
+- `docs/users/maintainer/memory.md`: maintainer workflow memory for how to
   collaborate, validate, and hand off work across machines and token limits.
 - `docs/dev/mobile-rive-dev-build.md`: fresh-computer mobile, Rive, and EAS dev-build setup.
 - `apps/desktop/README.md`: desktop shell direction; one Electron/Vite app with

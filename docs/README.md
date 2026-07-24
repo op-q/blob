@@ -19,6 +19,16 @@ New to the project, read these first, in order:
 4. `product/roadmap.md` — phase order and the V1 definition of done.
 5. `checklist.md` — the tactical, living checkpoint list.
 
+## Project Policies
+
+- [`../LICENSE`](../LICENSE) — MIT license for Blob's original work.
+- [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) — bundled
+  dependency and asset notices.
+- [`../.github/CONTRIBUTING.md`](../.github/CONTRIBUTING.md) — contribution
+  workflow and validation expectations.
+- [`../.github/SECURITY.md`](../.github/SECURITY.md) — private vulnerability
+  reporting and testing rules.
+
 ## Layout
 
 ```text
@@ -175,7 +185,7 @@ Lightweight cross-agent handoff files:
 
 Durable user/developer workflow memory. Keep this folder free of secrets.
 
-- `users/l-lifbom/memory.md` — owner/developer collaboration, planning, and
+- `users/maintainer/memory.md` — maintainer collaboration, planning, and
   validation preferences.
 - `users/templates/memory.md` — template for future dev-user memory files.
 

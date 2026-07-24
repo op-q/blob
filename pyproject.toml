@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,8 +7,12 @@ name = "assistant-server"
 version = "0.1.0"
 description = "Server-first prototype for a face-state driven assistant operator."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+authors = [
+    { name = "Ponchii OÜ", email = "hello@ponchii.com" },
+]
 requires-python = ">=3.12"
+keywords = ["assistant", "agents", "fastapi", "ollama", "openai"]
 dependencies = [
     "cryptography>=42.0",
     "fastapi>=0.115",
@@ -24,6 +28,12 @@ local-tts = ["piper-tts>=1.2"]
 assistant-api = "server.assistant_api.http:main"
 assistant-doctor = "server.assistant_api.doctor:main"
 assistant-server = "server.assistant_api.terminal:main"
+
+[project.urls]
+Homepage = "https://blob.ponchii.com"
+Documentation = "https://github.com/L-Lifbom/blob/tree/main/docs"
+Issues = "https://github.com/L-Lifbom/blob/issues"
+Repository = "https://github.com/L-Lifbom/blob"
 
 [tool.setuptools.packages.find]
 include = ["server*"]

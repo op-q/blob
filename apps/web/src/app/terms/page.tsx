@@ -14,7 +14,7 @@ export default function TermsPage() {
     <main className="legal-page">
       <p className="legal-page__eyebrow">blob</p>
       <h1>Terms of service</h1>
-      <p className="legal-page__updated">Last updated 10 July 2026</p>
+      <p className="legal-page__updated">Last updated 24 July 2026</p>
 
       <section>
         <h2>The service</h2>
@@ -69,12 +69,14 @@ export default function TermsPage() {
         <h2>Changes and contact</h2>
         <p>
           If these terms change in a way that matters, you will be told before the change applies
-          to you. Questions go to 141008398+L-Lifbom@users.noreply.github.com.
+          to you. Questions go to hello@ponchii.com.
         </p>
       </section>
 
       <p className="legal-page__back">
-        <Link href="/">← back to Blob</Link>
+        <Link href="/privacy">privacy</Link>
+        {" · "}
+        <Link href="/">back to Blob</Link>
       </p>
     </main>
   );

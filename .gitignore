@@ -16,7 +16,7 @@ logs/
 .env.*
 !.env.example
 !.env.supabase.example
-data/*.sqlite3
+**/data/*.sqlite3
 supabase/.temp
 __pycache__
 .pytest_cache
