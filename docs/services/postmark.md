@@ -21,13 +21,13 @@ it (their templates live in the Supabase dashboard; sources in
 
 ## Env Vars
 
-Blob shares Ponchii's Postmark server and verified sender signature (owner
-decision 2026-07-10) — the token is the same one the Ponchii repo uses, and no
-new sender/domain verification is needed.
+Use a dedicated Postmark server token for Blob so another application cannot
+expand its credential blast radius. The sender signature may still use the
+verified Ponchii domain.
 
 Server-only (apps/web, never exposed to the client):
 
-- `POSTMARK_SERVER_TOKEN`: Postmark server API token (same value as Ponchii's).
+- `POSTMARK_SERVER_TOKEN`: Blob's server API token.
 - `POSTMARK_FROM_EMAIL`: sender signature; defaults to `hello@ponchii.com`,
   the signature already verified for Ponchii.
 - `POSTMARK_DORMANCY_TEMPLATE_ALIAS`: template alias, defaults to
@@ -110,8 +110,8 @@ select cron.schedule(
 ## Status
 
 - 2026-07-10: route, rule, migration 0018 (`dormancy_warned_at`), and this doc
-  landed. Postmark server/sender are Ponchii's existing ones, so NOT live
-  until the owner: creates the `account-dormancy-warning` template on that
-  server, sets `POSTMARK_SERVER_TOKEN` (Ponchii's) + `CLEANUP_CRON_SECRET`
-  where the web app is hosted, pushes migration 0018, and schedules the
-  pg_cron job. Optional: Postmark is not needed for the zero-key local path.
+  landed. It is NOT live until the owner: creates a dedicated Blob Postmark
+  server and `account-dormancy-warning` template, sets its
+  `POSTMARK_SERVER_TOKEN` + `CLEANUP_CRON_SECRET` where the web app is hosted,
+  pushes migration 0018, and schedules the pg_cron job. Optional: Postmark is
+  not needed for the zero-key local path.

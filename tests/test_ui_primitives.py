@@ -2,6 +2,8 @@ import unittest
 
 from server.ui import (
     ActionStyle,
+    ChoiceItem,
+    ChoiceListBlock,
     FeedBlock,
     IconName,
     MeterBlock,
@@ -116,6 +118,32 @@ class ContentBlockTests(unittest.TestCase):
             [
                 {"type": "stat", "label": "Weather", "value": "18C", "trend": None},
                 {"type": "meter", "label": "Codex usage", "value": 1, "max": 10, "unit": None},
+            ],
+        )
+
+    def test_choice_list_block_serializes_numbered_items(self) -> None:
+        block = ChoiceListBlock(
+            title="Connectors",
+            items=(
+                ChoiceItem(id="1", label="Codex", detail="not connected", status="not_connected"),
+                ChoiceItem(id="2", label="weather"),
+            ),
+        )
+
+        payload = block.as_dict()
+
+        self.assertEqual(payload["type"], "choice_list")
+        self.assertEqual(payload["title"], "Connectors")
+        self.assertEqual(
+            payload["items"],
+            [
+                {
+                    "id": "1",
+                    "label": "Codex",
+                    "detail": "not connected",
+                    "status": "not_connected",
+                },
+                {"id": "2", "label": "weather", "detail": None, "status": None},
             ],
         )
 

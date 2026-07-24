@@ -1,11 +1,22 @@
 # Deploying The Blob API To Fly.io (api.ponchii.com)
 
-Last checked: 2026-07-02
+Last checked: 2026-07-20
 
 The repo ships `Dockerfile`, `.dockerignore`, and `fly.toml`. The API serves
 `/health` for checks, honors `ASSISTANT_API_HOST`/`ASSISTANT_API_PORT` (and
 container-conventional `PORT`), stores local SQLite on the `/data` volume,
 and locks CORS through `ASSISTANT_ALLOWED_ORIGINS`.
+
+`fly.toml` explicitly sets `BLOB_MODE=hosted`. The repository default is now
+`local`, so any other hosted deployment must set hosted mode deliberately to
+activate Supabase authentication and entitlement checks.
+
+This Fly API is Blob's mobile-cloud profile. The owner can use it now without
+buying a subscription by keeping the owner's `public.account_access.role` set
+to `admin`; the existing entitlement function intentionally treats `admin`
+and `comped` as billing bypasses. Keep public signup closed operationally while
+Blob is owner-only. Trial and subscription checks remain intact for a future
+commercial release.
 
 Owner-only moments are marked **(owner)** — they need the owner's accounts,
 keys, or DNS and must never be done by an agent alone.
@@ -42,6 +53,7 @@ Notes:
 - `ELEVENLABS_*` is optional — without it (or without credits) mobile falls
   back to on-device speech.
 - Skip any secret that is not in use yet; the server degrades truthfully.
+- Hosted mode fails closed when Supabase URL/key configuration is missing.
 
 ## Deploy
 
@@ -110,7 +122,8 @@ profile keeps using the local `.env` / Metro flow and is unaffected.
 - Local container dry run: `docker build -t blob-api . && docker run -p
   8080:8080 blob-api`, then `curl -s localhost:8080/health`.
 - Expected safe failure: with no secrets set, the API boots in offline
-  reasoning mode and `/health` still returns ok.
+  reasoning mode and `/health` still returns ok, but authenticated product
+  routes return `503` until Supabase auth is configured.
 
 ## Status
 

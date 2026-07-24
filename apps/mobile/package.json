@@ -2,7 +2,7 @@
   "name": "blob-mobile",
   "version": "0.1.0",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "main": "index.js",
   "scripts": {
     "start": "expo start",

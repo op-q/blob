@@ -1,15 +1,23 @@
 import asyncio
+import os
 import time
+import tempfile
 import unittest
 import importlib.util
 import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
 from unittest import mock
 
 from server.assistant_api.app import create_app
-from server.assistant_api.http import assistant_response_to_dict, create_fastapi_app
+from server.assistant_api.http import (
+    assistant_response_to_dict,
+    create_fastapi_app,
+    should_start_background_work,
+)
 from server.assistant_api.runtime import AssistantRuntime
 from server.assistant_api.runtime_cache import cached_runtime_provider
-from server.assistant_api.session import AssistantResponse, FaceState
+from server.assistant_api.session import AssistantResponse, FaceState, TerminalMessage
 from server.auth.supabase import SupabaseUser
 from server.connectors.builtin import default_connectors
 from server.connectors.services import (
@@ -19,15 +27,20 @@ from server.connectors.services import (
     ServiceResult,
 )
 from server.storage import (
+    AutopilotActivityRepository,
+    AutopilotPermissionRepository,
     ConnectorRepository,
     MemoryRepository,
+    PendingDeliveryRepository,
     ProjectNoteRepository,
     ProjectRepository,
+    ScheduledItemRepository,
     TaskRepository,
     UserRecord,
     UserRepository,
     initialize_database,
 )
+from server.autopilot import CycleResult
 from server.reasoning.models import ReasoningRequest, ReasoningResponse
 
 
@@ -121,8 +134,8 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(payload["name"], "assistant-api")
         self.assertIn("reasoning_provider", payload)
         self.assertIn("elevenlabs_configured", payload)
-        self.assertIn("elevenlabs_key_fingerprint", payload)
-        self.assertIn("elevenlabs_voice_fingerprint", payload)
+        self.assertNotIn("elevenlabs_key_fingerprint", payload)
+        self.assertNotIn("elevenlabs_voice_fingerprint", payload)
 
     def test_session_route_serializes_opening_live_events(self) -> None:
         app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
@@ -149,7 +162,9 @@ class HttpApiTests(unittest.TestCase):
         before = list_route(FakeRequest({}))
         connected = asyncio.run(connect_route("web_search", FakeRequest({})))
         after_connect = list_route(FakeRequest({}))
-        disconnected = disconnect_route("web_search", FakeRequest({}))
+        disconnected = asyncio.run(
+            disconnect_route("web_search", FakeRequest({}))
+        )
         after_disconnect = list_route(FakeRequest({}))
 
         self.assertEqual(before["connectors"][0]["status"], "not_connected")
@@ -171,6 +186,71 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(row["label"], "Web Search")
         self.assertEqual(row["auth_type"], "api_key")
         self.assertEqual(row["key_url"], "https://brave.com/search/api/")
+
+    def test_connector_http_scope_is_validated_and_exact_scope_is_reported(self) -> None:
+        runtime, connection = runtime_with_connector_repository()
+        self.addCleanup(connection.close)
+        projects = ProjectRepository(connection)
+        project = projects.create(user_id="user-1", name="A")
+        UserRepository(connection).upsert(UserRecord(id="user-2", display_name="N"))
+        hidden_project = projects.create(user_id="user-2", name="Hidden")
+        runtime.enter_project(project)
+        app = create_fastapi_app(create_app(runtime=runtime))
+        list_route = route_endpoint(app, "/v1/connectors")
+        connect_route = route_endpoint(app, "/v1/connectors/{connector_name}/connect")
+        disconnect_route = route_endpoint(
+            app,
+            "/v1/connectors/{connector_name}/disconnect",
+        )
+
+        before = list_route(FakeRequest({}))
+        runtime.respond(TerminalMessage(text="connect web search"))
+        runtime.respond(TerminalMessage(text="this project"))
+        selected = list_route(FakeRequest({}))
+        project_connected = asyncio.run(
+            connect_route(
+                "web_search",
+                FakeRequest({"project_id": project.id}),
+            )
+        )
+        global_connected = asyncio.run(
+            connect_route("web_search", FakeRequest({}))
+        )
+        project_disconnected = asyncio.run(
+            disconnect_route(
+                "web_search",
+                FakeRequest({"project_id": project.id}),
+            )
+        )
+
+        self.assertEqual(
+            before["connect_scopes"]["web_search"],
+            {"scope": "unselected", "project_name": "A"},
+        )
+        self.assertEqual(
+            selected["connect_scopes"]["web_search"],
+            {
+                "scope": "project",
+                "project_id": project.id,
+                "project_name": "A",
+            },
+        )
+        self.assertEqual(project_connected["status"], "connected")
+        self.assertEqual(project_connected["project_id"], project.id)
+        self.assertEqual(global_connected["status"], "connected")
+        self.assertEqual(project_disconnected["status"], "not_connected")
+        self.assertEqual(runtime.connector_status_for("web_search"), "connected")
+
+        from fastapi import HTTPException
+
+        with self.assertRaises(HTTPException) as raised:
+            asyncio.run(
+                connect_route(
+                    "web_search",
+                    FakeRequest({"project_id": hidden_project.id}),
+                )
+            )
+        self.assertEqual(raised.exception.status_code, 404)
 
     def test_mcp_admit_route_evaluates_and_persists_candidate(self) -> None:
         runtime, connection = runtime_with_connector_repository()
@@ -195,8 +275,9 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(payload["response"]["face_state"], "done")
         self.assertIn(
             "Saved connector: playwright (pending_review)",
-            payload["response"]["speech"],
+            payload["response"]["content"],
         )
+        self.assertNotIn("pending_review", payload["response"]["speech"])
 
     def test_mcp_admit_route_is_truthful_about_thin_candidates(self) -> None:
         runtime, connection = runtime_with_connector_repository()
@@ -209,7 +290,7 @@ class HttpApiTests(unittest.TestCase):
         )
 
         self.assertEqual(thin["status"], "needs_more_info")
-        self.assertIn("docs_url", thin["response"]["speech"])
+        self.assertIn("docs_url", thin["response"]["content"])
 
         from fastapi import HTTPException
 
@@ -217,7 +298,52 @@ class HttpApiTests(unittest.TestCase):
             asyncio.run(admit_route(FakeRequest({"command": "npx mystery"})))
         self.assertEqual(raised.exception.status_code, 400)
 
+    def test_mcp_http_admission_records_only_the_validated_project_scope(self) -> None:
+        runtime, connection = runtime_with_connector_repository()
+        self.addCleanup(connection.close)
+        projects = ProjectRepository(connection)
+        project = projects.create(user_id="user-1", name="A")
+        app = create_fastapi_app(create_app(runtime=runtime))
+        admit_route = route_endpoint(app, "/v1/connectors/mcp/admit")
+
+        payload = asyncio.run(
+            admit_route(
+                FakeRequest(
+                    {
+                        "name": "ProjectTools",
+                        "docs_url": "https://github.com/blob/projecttools-mcp",
+                        "command": "npx @blob/projecttools-mcp",
+                        "actions": "search_notes",
+                        "project_id": project.id,
+                    }
+                )
+            )
+        )
+
+        scoped = ConnectorRepository(connection).get_connection(
+            "user-1",
+            "projecttools",
+            project_id=project.id,
+        )
+        self.assertEqual(payload["status"], "greenlit")
+        self.assertEqual(payload["project_id"], project.id)
+        self.assertIn("Scope: to project A only", payload["response"]["content"])
+        self.assertEqual(scoped.status, "connected")
+        self.assertIsNone(
+            ConnectorRepository(connection).get_connection(
+                "user-1",
+                "projecttools",
+            )
+        )
+        self.assertIn(
+            "projecttools",
+            [record.connector_name for record in projects.list_connectors(project.id)],
+        )
+
     def test_authenticated_http_state_is_isolated_by_verified_user_id(self) -> None:
+        hosted_mode = mock.patch.dict("os.environ", {"BLOB_MODE": "hosted"})
+        hosted_mode.start()
+        self.addCleanup(hosted_mode.stop)
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -342,6 +468,9 @@ class HttpApiTests(unittest.TestCase):
         self.assertIn("Nothing in the project pile", user_b_projects["speech"])
 
     def test_cached_runtime_provider_preserves_http_message_history(self) -> None:
+        hosted_mode = mock.patch.dict("os.environ", {"BLOB_MODE": "hosted"})
+        hosted_mode.start()
+        self.addCleanup(hosted_mode.stop)
         built: list[tuple[str | None, AssistantRuntime]] = []
 
         def build(user_id: str | None) -> AssistantRuntime:
@@ -390,6 +519,9 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(len(user_runtimes[0].history), 4)
 
     def test_connector_catalog_review_uses_verified_http_user_id(self) -> None:
+        hosted_mode = mock.patch.dict("os.environ", {"BLOB_MODE": "hosted"})
+        hosted_mode.start()
+        self.addCleanup(hosted_mode.stop)
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -647,7 +779,8 @@ class HttpApiTests(unittest.TestCase):
         audio_route = route_endpoint(app, "/v1/audio/message")
 
         broken = asyncio.run(audio_route(BrokenFormRequest()))
-        self.assertIn("Audio upload parsing failed", broken["error"])
+        self.assertEqual(broken["error"], "Audio upload parsing failed.")
+        self.assertNotIn("private multipart detail", broken["error"])
         self.assertEqual(broken["face_state"], "error")
         self.assertTrue(broken["speech"])
         self.assertEqual(broken["transcript"], "")
@@ -696,6 +829,65 @@ class HttpApiTests(unittest.TestCase):
             ),
         )
 
+    def test_audio_message_does_not_expose_openai_transcription_errors(self) -> None:
+        import server.connectors.codex_cloud as codex_cloud
+        import server.reasoning.local_stt as local_stt
+
+        app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
+        audio_route = route_endpoint(app, "/v1/audio/message")
+
+        with (
+            mock.patch.object(
+                codex_cloud,
+                "transcribe_audio_bytes",
+                side_effect=RuntimeError("private provider detail"),
+            ),
+            mock.patch.object(local_stt, "local_stt_available", return_value=False),
+            patched_env("OPENAI_API_KEY", "sk-private-marker"),
+        ):
+            payload = asyncio.run(audio_route(FakeFormRequest()))
+
+        self.assertEqual(payload["error"], "Transcription failed.")
+        self.assertNotIn("private provider detail", str(payload))
+        self.assertNotIn("sk-private-marker", str(payload))
+
+    def test_audio_message_does_not_expose_local_transcription_errors(self) -> None:
+        import server.reasoning.local_stt as local_stt
+
+        app = create_fastapi_app(create_app(runtime=AssistantRuntime()))
+        audio_route = route_endpoint(app, "/v1/audio/message")
+
+        with (
+            mock.patch.object(local_stt, "local_stt_available", return_value=True),
+            mock.patch.object(
+                local_stt,
+                "transcribe_audio_bytes_local",
+                side_effect=RuntimeError("private local detail"),
+            ),
+            patched_env("OPENAI_API_KEY", None),
+        ):
+            payload = asyncio.run(audio_route(FakeFormRequest()))
+
+        self.assertEqual(payload["error"], "Transcription failed.")
+        self.assertNotIn("private local detail", str(payload))
+
+    def test_speech_audio_diagnostics_ignore_credential_derived_fields(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+
+        runtime, connection = runtime_with_elevenlabs_repository()
+        self.addCleanup(connection.close)
+        app = create_fastapi_app(create_app(runtime=runtime))
+        message_route = route_endpoint(app, "/v1/message")
+        stderr = io.StringIO()
+
+        with redirect_stderr(stderr):
+            payload = asyncio.run(message_route(FakeRequest({"text": "hello Blob"})))
+
+        self.assertEqual(payload["speech_audio"]["status"], "ready")
+        self.assertNotIn("private-key-fingerprint", stderr.getvalue())
+        self.assertNotIn("private-voice-fingerprint", stderr.getvalue())
+
     def test_text_message_returns_optional_elevenlabs_audio_url(self) -> None:
         runtime, connection = runtime_with_elevenlabs_repository()
         self.addCleanup(connection.close)
@@ -717,6 +909,181 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(payload["face_state"], "listening")
         self.assertTrue(payload["speech"])
         self.assertIn("response_source", payload)
+
+    def test_delivery_poll_drains_once_with_normal_response_contract(self) -> None:
+        runtime, connection, scheduled_items = runtime_with_schedule_repositories()
+        self.addCleanup(connection.close)
+        application = create_app(runtime=runtime)
+        due = datetime(2026, 7, 13, 9, 0, tzinfo=UTC)
+        item = scheduled_items.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to stretch.",
+            schedule={"kind": "at", "at": due.isoformat()},
+            timezone="Europe/Stockholm",
+            next_fire_at=due,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        application.scheduler.tick(now=due)
+        app = create_fastapi_app(application)
+        deliveries_route = route_endpoint(app, "/v1/deliveries")
+
+        first = deliveries_route(FakeRequest({}))
+        second = deliveries_route(FakeRequest({}))
+
+        self.assertEqual(len(first["deliveries"]), 1)
+        self.assertEqual(first["deliveries"][0]["response"]["caption"], "Reminder")
+        self.assertEqual(
+            first["deliveries"][0]["response"]["response_source"],
+            "server-schedule-delivery",
+        )
+        self.assertEqual(first["deliveries"][0]["scheduled_for"], due.isoformat())
+        self.assertEqual(second["deliveries"], [])
+        self.assertEqual(runtime.pending_delivery_repository.list_for_item(item.id)[0].delivery_status, "delivered")
+
+    def test_nudge_poll_returns_waiting_delivery_as_primary_turn(self) -> None:
+        runtime, connection, scheduled_items = runtime_with_schedule_repositories()
+        self.addCleanup(connection.close)
+        application = create_app(runtime=runtime)
+        due = datetime(2026, 7, 13, 9, 0, tzinfo=UTC)
+        scheduled_items.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to stretch.",
+            schedule={"kind": "at", "at": due.isoformat()},
+            timezone="Europe/Stockholm",
+            next_fire_at=due,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        application.scheduler.tick(now=due)
+        app = create_fastapi_app(application)
+        nudge_route = route_endpoint(app, "/v1/nudge")
+
+        payload = asyncio.run(nudge_route(FakeRequest({})))
+
+        self.assertEqual(payload["caption"], "Reminder")
+        self.assertEqual(payload["response_source"], "server-schedule-delivery")
+        self.assertEqual(len(payload["deliveries"]), 1)
+
+    def test_message_poll_attaches_waiting_delivery_without_losing_reply(self) -> None:
+        runtime, connection, scheduled_items = runtime_with_schedule_repositories()
+        self.addCleanup(connection.close)
+        application = create_app(runtime=runtime)
+        due = datetime(2026, 7, 13, 9, 0, tzinfo=UTC)
+        scheduled_items.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to stretch.",
+            schedule={"kind": "at", "at": due.isoformat()},
+            timezone="Europe/Stockholm",
+            next_fire_at=due,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        application.scheduler.tick(now=due)
+        app = create_fastapi_app(application)
+        message_route = route_endpoint(app, "/v1/message")
+
+        payload = asyncio.run(message_route(FakeRequest({"text": "hello Blob"})))
+
+        self.assertTrue(payload["speech"])
+        self.assertNotEqual(payload["response_source"], "server-schedule-delivery")
+        self.assertEqual(
+            payload["deliveries"][0]["response"]["response_source"],
+            "server-schedule-delivery",
+        )
+
+    def test_connected_websocket_gets_scheduler_delivery_event(self) -> None:
+        runtime, connection, scheduled_items = runtime_with_schedule_repositories()
+        self.addCleanup(connection.close)
+        application = create_app(runtime=runtime)
+        session = application.live_sessions.create(
+            session_id="live-schedule",
+            runtime_factory=lambda: runtime,
+        )
+        session.handle_client_event({"type": "session.wake"})
+        due = datetime(2026, 7, 13, 9, 0, tzinfo=UTC)
+        scheduled_items.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to stretch.",
+            schedule={"kind": "at", "at": due.isoformat()},
+            timezone="Europe/Stockholm",
+            next_fire_at=due,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        app = create_fastapi_app(application)
+        stream_route = route_endpoint(app, "/v1/sessions/{session_id}/stream")
+
+        async def exercise() -> list[dict[str, object]]:
+            from fastapi import WebSocketDisconnect
+
+            websocket = FakeWebSocket(WebSocketDisconnect)
+            stream_task = asyncio.create_task(
+                stream_route(websocket, "live-schedule")
+            )
+            await asyncio.wait_for(websocket.receive_started.wait(), timeout=1)
+
+            tick = application.scheduler.tick(now=due)
+            await application.delivery_notifier.publish(tick.ready_user_ids)
+            await asyncio.wait_for(websocket.delivery_sent.wait(), timeout=1)
+            websocket.disconnect()
+            await asyncio.wait_for(stream_task, timeout=1)
+            return websocket.sent
+
+        events = asyncio.run(exercise())
+
+        delivery_events = [
+            event
+            for event in events
+            if event.get("type") == "assistant.response"
+            and event.get("payload", {}).get("response_source")
+            == "server-schedule-delivery"
+        ]
+        self.assertEqual(len(delivery_events), 1)
+        self.assertIn("Stretch", delivery_events[0]["payload"]["speech"])
+
+    def test_self_hosted_websocket_requires_and_accepts_owner_bearer(self) -> None:
+        application = create_app(runtime=AssistantRuntime())
+        application.live_sessions.create(
+            session_id="self-hosted-live",
+            user_id="owner-local",
+        )
+        app = create_fastapi_app(application)
+        stream_route = route_endpoint(app, "/v1/sessions/{session_id}/stream")
+        token = "owner-token-" + "x" * 32
+
+        async def exercise() -> tuple[FakeWebSocket, FakeWebSocket]:
+            from fastapi import WebSocketDisconnect
+
+            rejected = FakeWebSocket(WebSocketDisconnect)
+            await stream_route(rejected, "self-hosted-live")
+
+            accepted = FakeWebSocket(
+                WebSocketDisconnect,
+                headers={"authorization": f"Bearer {token}"},
+            )
+            stream_task = asyncio.create_task(
+                stream_route(accepted, "self-hosted-live")
+            )
+            await asyncio.wait_for(accepted.receive_started.wait(), timeout=1)
+            accepted.disconnect()
+            await asyncio.wait_for(stream_task, timeout=1)
+            return rejected, accepted
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BLOB_MODE": "self_hosted",
+                "BLOB_SELF_HOSTED_TOKEN": token,
+                "ASSISTANT_LOCAL_USER_ID": "owner-local",
+            },
+            clear=True,
+        ):
+            rejected, accepted = asyncio.run(exercise())
+
+        self.assertEqual(rejected.close_code, 1008)
+        self.assertFalse(rejected.accepted)
+        self.assertTrue(accepted.accepted)
 
     def test_text_message_returns_structured_connect_need(self) -> None:
         runtime = AssistantRuntime()
@@ -753,6 +1120,73 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(final["status"], "succeeded")
         self.assertIsNotNone(final["response"])
         self.assertTrue(final["response"]["speech"])
+
+    def test_autopilot_start_is_never_double_wrapped_by_http_backgrounding(self) -> None:
+        text = "keep improving yourself in the background while I'm away"
+
+        self.assertFalse(should_start_background_work(text, {}))
+        self.assertFalse(should_start_background_work(text, {"background": True}))
+
+    def test_autopilot_http_start_acks_once_and_work_route_returns_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_autopilot_backlog(root)
+            runtime, connection = runtime_with_http_autopilot(root)
+            self.addCleanup(connection.close)
+            application = create_app(runtime=runtime)
+            app = create_fastapi_app(application)
+            message_route = route_endpoint(app, "/v1/message")
+            work_route = route_endpoint(app, "/v1/work/{run_id}")
+
+            payload = asyncio.run(
+                message_route(
+                    FakeRequest(
+                        {
+                            "text": "keep improving yourself while I'm away",
+                            "background": True,
+                        }
+                    )
+                )
+            )
+            self.assertNotIn("work_run", payload)
+            self.assertEqual(payload["face_state"], "working")
+            self.assertIn("Task: Render server-owned content", payload["content"])
+            run_id = payload["content"].rsplit(" ", 1)[-1]
+            self.assertIsNotNone(application.work_runs.wait(run_id, timeout=2))
+
+            final = work_route(run_id, FakeRequest({}))
+
+            self.assertEqual(final["status"], "succeeded")
+            self.assertEqual(final["response"]["caption"], "Autopilot ran")
+            progress = [
+                event["message"]
+                for event in final["events"]
+                if event["type"] == "progress"
+            ]
+            self.assertTrue(progress[0].startswith("cycle started:"))
+            self.assertTrue(progress[-1].startswith("cycle committed"))
+
+    def test_work_route_exposes_cycle_progress_events(self) -> None:
+        application = create_app(runtime=AssistantRuntime())
+        app = create_fastapi_app(application)
+        work_route = route_endpoint(app, "/v1/work/{run_id}")
+        run = application.work_runs.start_with_progress(
+            "autopilot proof",
+            lambda emit: progress_work_response(emit),
+        )
+        self.assertIsNotNone(application.work_runs.wait(run.id, timeout=2))
+
+        payload = work_route(run.id, FakeRequest({}))
+
+        progress = [
+            event["message"]
+            for event in payload["events"]
+            if event["type"] == "progress"
+        ]
+        self.assertEqual(
+            progress,
+            ["cycle started: proof", "cycle committed abc123: proof"],
+        )
 
     def test_create_project_message_returns_direct_response(self) -> None:
         connection = sqlite3.connect(":memory:")
@@ -792,6 +1226,112 @@ class FakeRequest:
         return self._body
 
 
+def progress_work_response(emit):  # type: ignore[no-untyped-def]
+    emit("cycle started: proof")
+    emit("cycle committed abc123: proof")
+    return AssistantResponse(
+        face_state=FaceState.DONE,
+        caption="Done",
+        speech="Autopilot proof finished.",
+    )
+
+
+class HttpAutopilotExecutor:
+    def run_cycle(
+        self,
+        *,
+        task: str,
+        reason: str,
+        packet: str,
+        next_planned_task: str = "",
+    ) -> CycleResult:
+        return CycleResult(
+            status="committed",
+            task=task,
+            reason=reason,
+            files_changed=["docs/product/generated.md"],
+            checks_run="check: passed",
+            review_result="review approved",
+            commit_hash="abc123",
+            detail="task completed and committed",
+            next_planned_task=next_planned_task,
+        )
+
+
+def write_autopilot_backlog(root: Path) -> None:
+    (root / "docs/product").mkdir(parents=True)
+    (root / "docs/saves").mkdir(parents=True)
+    (root / "docs/checklist.md").write_text(
+        "## Current Sprint\n\n- [ ] Render server-owned content.\n"
+    )
+    (root / "docs/product/roadmap.md").write_text("## Current Focus\n")
+    (root / "docs/saves/current-handoff.md").write_text(
+        "## Recent Message Log\n"
+    )
+
+
+def runtime_with_http_autopilot(root: Path) -> tuple[AssistantRuntime, sqlite3.Connection]:
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_database(connection)
+    UserRepository(connection).upsert(UserRecord(id="owner-1", display_name="O"))
+    runtime = AssistantRuntime(
+        task_repository=TaskRepository(connection),
+        task_user_id="owner-1",
+        autopilot_activity_repository=AutopilotActivityRepository(connection),
+        autopilot_activity_user_id="owner-1",
+        autopilot_permission_repository=AutopilotPermissionRepository(connection),
+        autopilot_permission_user_id="owner-1",
+        autopilot_repo_root=str(root),
+        autopilot_executor=HttpAutopilotExecutor(),
+    )
+    return runtime, connection
+
+
+class FakeWebSocket:
+    def __init__(
+        self,
+        disconnect_error,  # type: ignore[no-untyped-def]
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.disconnect_error = disconnect_error
+        self.headers = headers or {}
+        self.incoming: asyncio.Queue[object] = asyncio.Queue()
+        self.receive_started = asyncio.Event()
+        self.delivery_sent = asyncio.Event()
+        self.sent: list[dict[str, object]] = []
+        self.accepted = False
+        self.close_code: int | None = None
+
+    async def accept(self) -> None:
+        self.accepted = True
+
+    async def send_json(self, payload: dict[str, object]) -> None:
+        self.sent.append(payload)
+        event_payload = payload.get("payload")
+        if (
+            payload.get("type") == "assistant.response"
+            and isinstance(event_payload, dict)
+            and event_payload.get("response_source") == "server-schedule-delivery"
+        ):
+            self.delivery_sent.set()
+
+    async def receive_json(self):  # type: ignore[no-untyped-def]
+        self.receive_started.set()
+        value = await self.incoming.get()
+        if value is self:
+            raise self.disconnect_error()
+        return value
+
+    async def close(self, code: int) -> None:
+        self.close_code = code
+
+    def disconnect(self) -> None:
+        self.incoming.put_nowait(self)
+
+
 class FakeUploadFile:
     filename = "utterance.m4a"
 
@@ -810,7 +1350,7 @@ class BrokenFormRequest:
     headers: dict[str, str] = {}
 
     async def form(self) -> dict[str, object]:
-        raise RuntimeError("python-multipart is not installed")
+        raise RuntimeError("private multipart detail")
 
 
 class EmptyFormRequest:
@@ -893,6 +1433,10 @@ def runtime_with_connector_repository() -> tuple[AssistantRuntime, sqlite3.Conne
             service_registry=registry,
             connector_repository=connector_repository,
             connector_user_id="user-1",
+            user_repository=UserRepository(connection),
+            project_repository=ProjectRepository(connection),
+            project_note_repository=ProjectNoteRepository(connection),
+            project_user_id="user-1",
         ),
         connection,
     )
@@ -922,6 +1466,31 @@ def runtime_with_task_repository() -> tuple[AssistantRuntime, sqlite3.Connection
         ),
         connection,
     )
+
+
+def runtime_with_schedule_repositories() -> tuple[
+    AssistantRuntime,
+    sqlite3.Connection,
+    ScheduledItemRepository,
+]:
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_database(connection)
+
+    UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+    scheduled_items = ScheduledItemRepository(connection)
+    pending_deliveries = PendingDeliveryRepository(
+        connection,
+        lock=scheduled_items.lock,
+    )
+    runtime = AssistantRuntime(
+        scheduled_item_repository=scheduled_items,
+        pending_delivery_repository=pending_deliveries,
+        schedule_user_id="user-1",
+        schedule_timezone="Europe/Stockholm",
+    )
+    return runtime, connection, scheduled_items
 
 
 def runtime_with_elevenlabs_repository() -> tuple[AssistantRuntime, sqlite3.Connection]:
@@ -976,6 +1545,8 @@ class FakeElevenLabsConnector:
                 "audio_bytes": b"mp3-bytes",
                 "mime_type": "audio/mpeg",
                 "model_id": "test-model",
+                "api_key_fingerprint": "private-key-fingerprint",
+                "voice_fingerprint": "private-voice-fingerprint",
             },
         )
 

@@ -44,6 +44,26 @@ class IntentTests(unittest.TestCase):
 
         self.assertEqual(intent.work_scope, WorkScope.GLOBAL_ROUTINE)
 
+    def test_mentioning_timers_or_news_is_not_a_routine_request(self) -> None:
+        for text in (
+            "the app is react native and the hard part is background timers",
+            "i read the news today",
+            "my alarm clock broke",
+        ):
+            with self.subTest(text=text):
+                intent = analyze_intent(text, ["calendar", "files"])
+                self.assertNotEqual(intent.work_scope, WorkScope.GLOBAL_ROUTINE)
+
+    def test_explicit_routine_phrasing_still_routes_to_routines(self) -> None:
+        for text in (
+            "remind me to stretch at 15:00",
+            "set a timer for ten minutes",
+            "give me a news briefing every morning",
+        ):
+            with self.subTest(text=text):
+                intent = analyze_intent(text, ["calendar", "files"])
+                self.assertEqual(intent.work_scope, WorkScope.GLOBAL_ROUTINE)
+
     def test_one_shot_weather_is_a_weather_tool_need_not_a_routine(self) -> None:
         intent = analyze_intent(
             "What is the weather in Stockholm?",

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 import json
 import os
 import re
 import sys
+from threading import RLock
 
 from server.autopilot import (
     AutopilotExecutor,
@@ -29,18 +31,26 @@ from server.storage.repositories import (
     AutopilotActivityRecord,
     AutopilotActivityRepository,
     AutopilotPermissionRepository,
+    ConnectorConnectionRecord,
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
+    PendingDeliveryRecord,
+    PendingDeliveryRepository,
     ProjectNoteRecord,
     ProjectNoteRepository,
     ProjectRecord,
     ProjectRepository,
+    QueuedTaskRecord,
+    QueuedTaskRepository,
+    ScheduledItemRecord,
+    ScheduledItemRepository,
     TaskCapsuleRecord,
     TaskRepository,
     TaskRunEntryRecord,
     UserRepository,
 )
+from server.ui import ChoiceItem, ChoiceListBlock, FeedBlock, StatBlock
 from server.reasoning.models import (
     ConversationMessage,
     MessageRole,
@@ -90,6 +100,14 @@ from .components import (
     ComponentRegistry,
     build_component_registry,
 )
+from .briefing import (
+    BRIEFING_SOURCE_NAMES,
+    briefing_feed,
+    briefing_inputs_from_context,
+    curate_briefing,
+    is_briefing_request,
+)
+from .brain_commands import respond_to_brain_command
 from .intent import analyze_intent
 from .memory import (
     MemoryBook,
@@ -112,9 +130,42 @@ from .reflexes import (
     respond_to_conversation_reflex,
 )
 from .session import AssistantResponse, FaceState, TerminalMessage
+from .worker_commands import WorkerCommandHandler
+from .schedule_intent import (
+    ScheduleDraft,
+    ScheduleParseError,
+    banked_tasks_schedule_capture_text,
+    format_absolute_time,
+    format_schedule_confirmation,
+    format_scheduled_item,
+    is_schedule_cancel_request,
+    is_banked_tasks_ping_request,
+    is_schedule_capture_request,
+    is_schedule_confirmation,
+    is_schedule_list_request,
+    is_schedule_rejection,
+    parse_schedule_draft,
+    schedule_capture_interrupted,
+    server_local_timezone_name,
+)
 from .tool_calls import ToolCall, parse_tool_call, tool_call_proposal_count
+from .task_queue import (
+    format_queued_task,
+    format_task_queue,
+    is_banked_tasks_request,
+    parse_banked_task_run_request,
+    parse_queue_command,
+    parse_task_schedule_request,
+    queued_task_matches,
+    split_task_payload,
+    task_queue_blocks,
+    task_schedule_capture_text,
+)
 
-MAX_REASONING_HISTORY_MESSAGES = 8
+# 20 messages = 10 exchanges of context for the model. 8 was the old value and
+# the main reason Blob "forgot" anything said more than four turns ago; small
+# local models still handle 20 short messages comfortably.
+MAX_REASONING_HISTORY_MESSAGES = 20
 EMPTY_REASONING_MARKERS = (
     "returned an empty response",
     "ollama returned an empty response",
@@ -126,6 +177,7 @@ USER_PROFILE_MEMORY_CONTENT = (
 )
 USER_PROFILE_PREFIX = "User profile:"
 PROJECT_OVERVIEW_NOTE_TITLE = "Overview"
+_CURRENT_PROJECT_CONTEXT = object()
 
 
 @dataclass(frozen=True)
@@ -133,6 +185,23 @@ class CachedReply:
     face_state: FaceState
     caption: str
     speech: str
+
+
+@dataclass(frozen=True)
+class ChoiceOption:
+    """One numbered option offered to the user. `command` is the canonical
+    text the server routes when this option is picked."""
+
+    label: str
+    command: str
+    detail: str | None = None
+    status: str | None = None
+
+
+@dataclass(frozen=True)
+class PendingChoice:
+    kind: str
+    options: tuple[ChoiceOption, ...]
 
 
 @dataclass
@@ -145,6 +214,13 @@ class AssistantRuntime:
     connector_user_id: str | None = None
     task_repository: TaskRepository | None = None
     task_user_id: str | None = None
+    queued_task_repository: QueuedTaskRepository | None = None
+    queued_task_user_id: str | None = None
+    scheduled_item_repository: ScheduledItemRepository | None = None
+    pending_delivery_repository: PendingDeliveryRepository | None = None
+    schedule_user_id: str | None = None
+    schedule_timezone: str | None = None
+    schedule_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     user_repository: UserRepository | None = None
     project_repository: ProjectRepository | None = None
     project_note_repository: ProjectNoteRepository | None = None
@@ -159,6 +235,12 @@ class AssistantRuntime:
     # packet-only mode (chooses a task and writes the handoff packet, but never
     # executes) — the safe default until a delegate is configured.
     autopilot_executor: AutopilotExecutor | None = None
+    operating_mode: str = "local"
+    brain_provider_selection: str = ""
+    worker_command_handler: WorkerCommandHandler | None = None
+    # The API composition root injects BackgroundWorkManager.start_with_progress.
+    # Terminal and direct runtimes leave this unset and keep inline behavior.
+    background_dispatch: Callable[..., object] | None = None
     connected_services: set[str] = field(default_factory=set)
     component_registry: ComponentRegistry = field(init=False)
     history: list[ConversationMessage] = field(default_factory=list)
@@ -167,15 +249,38 @@ class AssistantRuntime:
     reply_cache: dict[str, list[CachedReply]] = field(default_factory=dict)
     seen_speech_counts: dict[str, int] = field(default_factory=dict)
     pending_approvals: dict[str, ServiceRequest] = field(default_factory=dict)
+    pending_approval_project_ids: dict[str, str | None] = field(default_factory=dict)
     pending_tool_approval_ids: set[str] = field(default_factory=set)
     activity_events: list[ServiceActivityEvent] = field(default_factory=list)
     current_project_id: str | None = None
     idle_nudge_count: int = 0
     pending_mcp_server_names: dict[str, str] = field(default_factory=dict)
+    pending_connector_scope_name: str | None = None
+    pending_connector_scope_project_id: str | None = None
+    pending_connector_scope_status: str = "connected"
+    pending_connector_scope_credential: str | None = None
+    pending_connector_scope_connect_immediately: bool = False
+    pending_connector_scope_attempts: int = 0
+    pending_mcp_candidate: ConnectorAdmissionRequest | None = None
+    prepared_connector_scopes: dict[str, str | None] = field(default_factory=dict)
     autopilot_loop: AutopilotLoopState = field(default_factory=AutopilotLoopState)
+    _autopilot_loop_lock: RLock = field(
+        default_factory=RLock,
+        init=False,
+        repr=False,
+    )
     # The latest successful Codex answer, kept so "open a PR" can turn the
     # proposed change into a GitHub branch + pull request without re-asking.
     last_codex_answer: str = ""
+    pending_schedule_draft: ScheduleDraft | None = None
+    pending_task_due_id: str | None = None
+    pending_banked_task_ids: tuple[str, ...] = ()
+    # Server-owned destructive-action confirmation: project ids awaiting a
+    # yes/no before deletion. Anything other than a clear yes cancels.
+    pending_project_deletion_ids: tuple[str, ...] = ()
+    # Server-owned numbered choice offered last turn (connector list, scope
+    # question). A digit or exact label answer resolves to a canonical command.
+    pending_choice: PendingChoice | None = None
 
     def __post_init__(self) -> None:
         if self.memory_repository is not None and self.memory_user_id is not None:
@@ -219,12 +324,129 @@ class AssistantRuntime:
         text = message.text.strip()
         command = text.lower()
 
+        # A numbered-choice answer rewrites the turn into the picked option's
+        # canonical command, then flows through the normal pipeline. Any other
+        # input drops the offer and routes normally.
+        routed_choice = self.resolve_pending_choice(command)
+        if routed_choice is not None:
+            text = routed_choice
+            command = routed_choice.lower()
+
+        # Destructive actions confirm before anything else can hijack the
+        # yes/no. A non-answer cancels the deletion and routes normally.
+        deletion_response = self.respond_to_pending_project_deletion(command)
+        if deletion_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                deletion_response,
+                source="server",
+            )
+
+        # A pending scope question owns scope-shaped answers ("project-1 only",
+        # "project", "globally") before generic command dispatch can hijack
+        # them. Everything else still routes normally and the catch-all scope
+        # stage below re-asks.
+        if self.is_scope_shaped_answer(command):
+            connector_scope_response = self.respond_to_connector_scope_answer(
+                text,
+                command,
+            )
+            if connector_scope_response is not None:
+                return self.finalize_response(
+                    text,
+                    command,
+                    connector_scope_response,
+                    source="server",
+                )
+
+        # A scope-shaped answer with no question open gets a truthful server
+        # reply — never the model, which is tempted to invent the action the
+        # answer sounds like it belongs to.
+        if (
+            self.pending_connector_scope_name is None
+            and _ORPHAN_SCOPE_ANSWER_RE.match(command)
+        ):
+            return self.finalize_response(
+                text,
+                command,
+                AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="No question open",
+                    speech=(
+                        "No scope question is open right now, so there's "
+                        'nothing to apply that to. Say "connect <service>" '
+                        "if you want to set one up."
+                    ),
+                ),
+                source="server",
+            )
+
+        schedule_response = self.respond_to_schedule_intent(text, command)
+        if schedule_response is not None:
+            if self.pending_task_due_id is not None and schedule_capture_interrupted(text):
+                self.pending_task_due_id = None
+            return self.finalize_response(
+                text,
+                command,
+                schedule_response,
+                source="server-schedule",
+            )
+
+        task_due_response = self.respond_to_pending_task_due(text, command)
+        if task_due_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                task_due_response,
+                source="server-task-due",
+            )
+
+        banked_response = self.respond_to_banked_tasks_intent(text, command)
+        if banked_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                banked_response,
+                source="server-banked-tasks",
+            )
+
+        queue_response = self.respond_to_queue_intent(text)
+        if queue_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                queue_response,
+                source="server-queue",
+            )
+
         component_response = self.respond_to_component_command(text, command)
         if component_response is not None:
             return self.finalize_response(
                 text,
                 command,
                 component_response,
+                source="server",
+            )
+
+        briefing_response = self.respond_to_briefing_intent(text)
+        if briefing_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                briefing_response,
+                source="server-briefing",
+            )
+
+        connector_scope_response = self.respond_to_connector_scope_answer(
+            text,
+            command,
+        )
+        if connector_scope_response is not None:
+            return self.finalize_response(
+                text,
+                command,
+                connector_scope_response,
                 source="server",
             )
 
@@ -317,6 +539,10 @@ class AssistantRuntime:
         if connector_status_response is not None:
             return self.finalize_response(text, command, connector_status_response)
 
+        disconnect_response = self.respond_to_disconnect_intent(text, command)
+        if disconnect_response is not None:
+            return self.finalize_response(text, command, disconnect_response)
+
         connect_response = self.respond_to_connect_intent(text, command)
         if connect_response is not None:
             return self.finalize_response(text, command, connect_response)
@@ -350,6 +576,7 @@ class AssistantRuntime:
                             *self.current_project_context_lines(),
                             "The server owns connector execution and approval policy.",
                             *self.connector_grounding_lines(),
+                            *self.project_grounding_lines(),
                             *self.callable_tool_grounding_lines(),
                             TOOL_CALL_PROMPT,
                             RESPONSE_STYLE_PROMPT,
@@ -411,6 +638,373 @@ class AssistantRuntime:
             source=f"model:{self.reasoning_provider.name}",
         )
 
+    def respond_to_schedule_intent(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if self.pending_schedule_draft is not None:
+            if is_schedule_confirmation(command):
+                draft = self.pending_schedule_draft
+                self.pending_schedule_draft = None
+                if self.scheduled_item_repository is None or self.schedule_user_id is None:
+                    return self._schedule_storage_unavailable()
+                item = self.scheduled_item_repository.create(
+                    user_id=self.schedule_user_id,
+                    project_id=draft.project_id,
+                    kind="scheduled_task" if draft.task_id else draft.kind,
+                    spec_text=draft.spec_text,
+                    schedule=draft.schedule,
+                    timezone=draft.timezone,
+                    next_fire_at=draft.next_fire_at,
+                    action=(
+                        {"type": "task_due", "task_id": draft.task_id}
+                        if draft.task_id
+                        else (
+                            {"type": "banked_tasks"}
+                            if draft.action_type == "banked_tasks"
+                            else (
+                                {"type": "briefing"}
+                                if is_briefing_request(draft.action_text)
+                                else {"type": "speak", "text": draft.action_text}
+                            )
+                        )
+                    ),
+                )
+                if draft.task_id:
+                    if (
+                        self.queued_task_repository is None
+                        or self.queued_task_user_id is None
+                        or self.queued_task_repository.mark_scheduled(
+                            user_id=self.queued_task_user_id,
+                            task_id=draft.task_id,
+                            scheduled_item_id=item.id,
+                        )
+                        is None
+                    ):
+                        self.scheduled_item_repository.cancel(
+                            user_id=self.schedule_user_id,
+                            item_id=item.id,
+                        )
+                        return AssistantResponse(
+                            face_state=FaceState.CONCERNED,
+                            caption="Task not scheduled",
+                            speech=(
+                                "That queue row changed before I could link the clock. "
+                                "I cancelled the schedule, so nothing will fire."
+                            ),
+                        )
+                return AssistantResponse(
+                    face_state=FaceState.DONE,
+                    caption="Scheduled",
+                    speech="Locked in. Tiny clock acquired; no forms survived.",
+                    content=format_scheduled_item(item),
+                )
+            if is_schedule_rejection(command):
+                self.pending_schedule_draft = None
+                return AssistantResponse(
+                    face_state=FaceState.IDLE,
+                    caption="Not scheduled",
+                    speech="Nope. Draft dropped. Nothing will fire.",
+                )
+            if schedule_capture_interrupted(command):
+                self.pending_schedule_draft = None
+                return None
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Confirm schedule",
+                speech="Need a yes or no on that resolved time before I write it.",
+                content=format_schedule_confirmation(self.pending_schedule_draft),
+            )
+
+        if is_schedule_list_request(command):
+            if self.scheduled_item_repository is None or self.schedule_user_id is None:
+                return self._schedule_storage_unavailable()
+            items = self.scheduled_item_repository.list_for_user(self.schedule_user_id)
+            if not items:
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Schedule",
+                    speech="Nothing ticking in the pile right now.",
+                )
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Schedule",
+                speech="Found the clocks. Suspicious little things —",
+                content="\n".join(
+                    f"{index}. {format_scheduled_item(item)}"
+                    for index, item in enumerate(items, start=1)
+                ),
+            )
+
+        if is_schedule_cancel_request(command):
+            if self.scheduled_item_repository is None or self.schedule_user_id is None:
+                return self._schedule_storage_unavailable()
+            items = self.scheduled_item_repository.list_for_user(self.schedule_user_id)
+            matches = schedule_cancel_matches(command, items)
+            if not matches:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Schedule",
+                    speech=(
+                        "I couldn't match that to an active reminder. "
+                        "Ask what's scheduled and point at one."
+                    ),
+                )
+            if len(matches) > 1:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Which one?",
+                    speech=(
+                        "More than one clock matches. Tell me the reminder text "
+                        "or exact time."
+                    ),
+                    content="\n".join(format_scheduled_item(item) for item in matches),
+                )
+            cancelled = self.scheduled_item_repository.cancel(
+                user_id=self.schedule_user_id,
+                item_id=matches[0].id,
+            )
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Cancelled",
+                speech="Clock disarmed. It won't fire.",
+                content=format_scheduled_item(cancelled or matches[0]),
+            )
+
+        task_schedule = parse_task_schedule_request(text)
+        if task_schedule is not None:
+            if self.queued_task_repository is None or self.queued_task_user_id is None:
+                return self._queue_storage_unavailable()
+            reference, when = task_schedule
+            tasks = self.queued_task_repository.list_for_user(
+                self.queued_task_user_id,
+            )
+            matches = queued_task_matches(reference, tasks)
+            if not matches:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task schedule",
+                    speech="I couldn't match that to an active queued task. Nothing was scheduled.",
+                    content=format_task_queue(tasks),
+                    blocks=task_queue_blocks(tasks),
+                )
+            if len(matches) > 1:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Which task?",
+                    speech="More than one queued task matches. Use its queue number or full title.",
+                    content=format_task_queue(matches),
+                    blocks=task_queue_blocks(matches, title="Matching tasks"),
+                )
+            task = matches[0]
+            if task.status == "scheduled":
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Task already scheduled",
+                    speech=f'Task {tasks.index(task) + 1} already has a clock. Nothing changed.',
+                    content=format_queued_task(task),
+                    blocks=task_queue_blocks([task], title="Already scheduled"),
+                )
+            timezone_name = self.schedule_timezone or server_local_timezone_name()
+            try:
+                draft = parse_schedule_draft(
+                    task_schedule_capture_text(task.title, when),
+                    now=self.schedule_clock(),
+                    timezone_name=timezone_name,
+                )
+            except ScheduleParseError as exc:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Need a time",
+                    speech=str(exc),
+                )
+            if self.scheduled_item_repository is None or self.schedule_user_id is None:
+                return self._schedule_storage_unavailable()
+            self.pending_schedule_draft = replace(
+                draft,
+                kind="scheduled_task",
+                spec_text=text.strip(),
+                action_text=task.title,
+                task_id=task.id,
+                project_id=task.project_id,
+            )
+            return AssistantResponse(
+                face_state=FaceState.WAITING_FOR_APPROVAL,
+                caption="Confirm task schedule",
+                speech="I resolved the due time. Check it before I attach the clock.",
+                content=format_schedule_confirmation(self.pending_schedule_draft),
+                blocks=task_queue_blocks([task], title="Task to schedule"),
+            )
+
+        banked_ping = is_banked_tasks_ping_request(text)
+        if not banked_ping and not is_schedule_capture_request(command):
+            return None
+
+        timezone_name = self.schedule_timezone or server_local_timezone_name()
+        try:
+            draft = parse_schedule_draft(
+                banked_tasks_schedule_capture_text(text) if banked_ping else text,
+                now=self.schedule_clock(),
+                timezone_name=timezone_name,
+            )
+        except ScheduleParseError as exc:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Need a time",
+                speech=str(exc),
+            )
+        if self.scheduled_item_repository is None or self.schedule_user_id is None:
+            return self._schedule_storage_unavailable()
+        project = self.current_project()
+        self.pending_schedule_draft = replace(
+            draft,
+            spec_text=text.strip(),
+            action_text="banked tasks" if banked_ping else draft.action_text,
+            action_type="banked_tasks" if banked_ping else "",
+            project_id=project.id if project is not None else None,
+        )
+        return AssistantResponse(
+            face_state=FaceState.WAITING_FOR_APPROVAL,
+            caption="Confirm schedule",
+            speech="I resolved the clock. Check it before I let the tiny tyrant loose.",
+            content=format_schedule_confirmation(self.pending_schedule_draft),
+        )
+
+    def _schedule_storage_unavailable(self) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Schedule unavailable",
+            speech=(
+                "Schedule storage is not attached, so I can't promise a reminder. "
+                "Nothing was saved."
+            ),
+        )
+
+    def respond_to_queue_intent(self, text: str) -> AssistantResponse | None:
+        parsed = parse_queue_command(text)
+        if parsed is None:
+            return None
+        if self.queued_task_repository is None or self.queued_task_user_id is None:
+            return self._queue_storage_unavailable()
+
+        action, payload = parsed
+        if action == "add":
+            title, detail = split_task_payload(payload)
+            if not title:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Task queue",
+                    speech="Give the queued task a title. I did not save an empty row.",
+                )
+            project = self.current_project()
+            task = self.queued_task_repository.create(
+                user_id=self.queued_task_user_id,
+                project_id=project.id if project is not None else None,
+                title=title,
+                detail=detail,
+            )
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Task queued",
+                speech="Queued. One more useful thing in the pile.",
+                content=format_queued_task(task),
+                blocks=task_queue_blocks([task]),
+                current_project=project.name if project is not None else None,
+            )
+
+        tasks = self.queued_task_repository.list_for_user(self.queued_task_user_id)
+        if action == "list":
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Task queue",
+                speech=(
+                    "The queue is empty. Suspiciously tidy."
+                    if not tasks
+                    else "Here's the queue. I kept the order instead of rummaging."
+                ),
+                content=format_task_queue(tasks),
+                blocks=task_queue_blocks(tasks),
+            )
+
+        matches = queued_task_matches(payload, tasks)
+        if not matches:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Task queue",
+                speech="I couldn't match that to an active queued task. Nothing changed.",
+                content=format_task_queue(tasks),
+                blocks=task_queue_blocks(tasks),
+            )
+        if len(matches) > 1:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Which task?",
+                speech="More than one queued task matches. Use its queue number or full title.",
+                content=format_task_queue(matches),
+                blocks=task_queue_blocks(matches, title="Matching tasks"),
+            )
+
+        task = matches[0]
+        schedule_cancelled = False
+        if task.scheduled_item_id and self.scheduled_item_repository is not None:
+            schedule_cancelled = self.scheduled_item_repository.cancel(
+                user_id=self.queued_task_user_id,
+                item_id=task.scheduled_item_id,
+            ) is not None
+        if action == "complete":
+            changed = self.queued_task_repository.complete(
+                user_id=self.queued_task_user_id,
+                task_id=task.id,
+            )
+            caption = "Task completed"
+            speech = (
+                "Marked done. Its clock is disarmed too."
+                if schedule_cancelled
+                else "Marked done. No future queue work will run from this row."
+            )
+        else:
+            changed = self.queued_task_repository.cancel(
+                user_id=self.queued_task_user_id,
+                task_id=task.id,
+            )
+            caption = "Task cancelled"
+            speech = (
+                "Cancelled, including its clock. The row stays as a receipt."
+                if schedule_cancelled
+                else "Cancelled. The queue row stays as a receipt, but it will not run."
+            )
+        if changed is None:
+            current = self.queued_task_repository.get_for_user(
+                self.queued_task_user_id,
+                task.id,
+            )
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Task changed",
+                speech="That queue row changed before I could update it. I did not claim success.",
+                content=format_queued_task(current) if current is not None else None,
+                blocks=(
+                    task_queue_blocks([current], title="Current task")
+                    if current is not None
+                    else task_queue_blocks([], title="Current task")
+                ),
+            )
+        return AssistantResponse(
+            face_state=FaceState.DONE,
+            caption=caption,
+            speech=speech,
+            content=format_queued_task(changed),
+            blocks=task_queue_blocks([changed], title="Changed task"),
+        )
+
+    def _queue_storage_unavailable(self) -> AssistantResponse:
+        return AssistantResponse(
+            face_state=FaceState.CONCERNED,
+            caption="Task queue unavailable",
+            speech="Task queue storage is not attached, so nothing was saved.",
+        )
+
     def respond_to_idle_nudge(self) -> AssistantResponse:
         self.idle_nudge_count += 1
         intent_lines = [
@@ -462,6 +1056,464 @@ class AssistantRuntime:
         return self.finalize_proactive_response(
             response,
             source=f"proactive-model:{self.reasoning_provider.name}",
+        )
+
+    def respond_to_scheduled_delivery(
+        self,
+        delivery: PendingDeliveryRecord,
+        *,
+        delivered_at: datetime,
+    ) -> AssistantResponse:
+        if delivered_at.tzinfo is None:
+            raise ValueError("Scheduled delivery needs an aware clock.")
+        payload = delivery.payload
+        scheduled_for = datetime.fromisoformat(
+            delivery.scheduled_for.replace("Z", "+00:00")
+        )
+        timezone_name = str(payload.get("timezone") or "UTC")
+        scheduled_label = format_absolute_time(scheduled_for, timezone_name)
+        lateness = scheduled_delivery_lateness(scheduled_for, delivered_at)
+        outcome = str(payload.get("outcome") or "failed")
+        action = payload.get("action")
+        action_type = str(action.get("type") if isinstance(action, dict) else "")
+        reminder_text = str(
+            action.get("text") if isinstance(action, dict) else ""
+        ).strip()
+        if not reminder_text:
+            reminder_text = str(payload.get("spec_text") or "scheduled item").strip()
+
+        if outcome == "missed":
+            response = AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Missed reminder",
+                speech=(
+                    f"I missed this one. It was set for {scheduled_label}; "
+                    f"you're seeing it {lateness}. I did not pretend it fired."
+                ),
+                content=reminder_text,
+            )
+        elif outcome == "failed":
+            error = str(payload.get("error") or delivery.last_error or "unknown failure")
+            response = AssistantResponse(
+                face_state=FaceState.ERROR,
+                caption="Scheduled work failed",
+                speech=(
+                    f"That scheduled thing hit a wall. It was due {scheduled_label}; "
+                    f"this notice is {lateness}. Nothing ran."
+                ),
+                content=f"{reminder_text}\nFailure: {error}",
+            )
+        elif (
+            isinstance(action, dict)
+            and action_type in {"briefing", "task_due", "banked_tasks"}
+            and isinstance(payload.get("prepared_response"), dict)
+        ):
+            if action_type == "task_due":
+                task_id = str(action.get("task_id") or "").strip()
+                released = None
+                if (
+                    task_id
+                    and self.queued_task_repository is not None
+                    and self.queued_task_user_id is not None
+                ):
+                    released = self.queued_task_repository.release_due_schedule(
+                        user_id=self.queued_task_user_id,
+                        task_id=task_id,
+                        scheduled_item_id=delivery.scheduled_item_id,
+                    )
+                self.pending_task_due_id = task_id if released is not None else None
+            elif action_type == "banked_tasks":
+                raw_ids = payload.get("banked_task_ids")
+                self.pending_banked_task_ids = (
+                    tuple(str(task_id) for task_id in raw_ids if str(task_id).strip())
+                    if isinstance(raw_ids, list)
+                    else ()
+                )
+            prepared = payload["prepared_response"]
+            raw_blocks = prepared.get("blocks")
+            blocks = (
+                tuple(dict(block) for block in raw_blocks if isinstance(block, dict))
+                if isinstance(raw_blocks, list)
+                else None
+            )
+            try:
+                face_state = FaceState(str(prepared.get("face_state") or "focused"))
+            except ValueError:
+                face_state = FaceState.FOCUSED
+            base_speech = str(prepared.get("speech") or "Scheduled item prepared.").strip()
+            response = AssistantResponse(
+                face_state=face_state,
+                caption=str(prepared.get("caption") or "Briefing"),
+                speech=f"{base_speech.rstrip('.')} — delivered {lateness}.",
+                content=(
+                    str(prepared["content"])
+                    if prepared.get("content") is not None
+                    else None
+                ),
+                blocks=blocks,
+                current_project=(
+                    str(prepared["current_project"])
+                    if prepared.get("current_project") is not None
+                    else None
+                ),
+            )
+        else:
+            response = AssistantResponse(
+                face_state=FaceState.SPEAKING,
+                caption="Reminder",
+                speech=f"Reminder, {lateness}: {reminder_text}",
+                content=f"Scheduled for {scheduled_label}",
+            )
+        return self.finalize_proactive_response(
+            response,
+            source="server-schedule-delivery",
+            inherit_current_project=False,
+        )
+
+    def respond_to_pending_task_due(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        task_id = self.pending_task_due_id
+        if task_id is None:
+            return None
+        if (
+            self.pending_banked_task_ids
+            and parse_banked_task_run_request(text) is not None
+        ):
+            self.pending_task_due_id = None
+            return None
+        if schedule_capture_interrupted(text):
+            self.pending_task_due_id = None
+            return None
+        if command.strip(".! ") in {"yes", "yep", "yeah", "sure", "start it", "run it", "do it", "please do"}:
+            self.pending_task_due_id = None
+            return self._dispatch_queued_task(task_id)
+        if is_schedule_rejection(command):
+            self.pending_task_due_id = None
+            task = self._queued_task(task_id)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Task left queued",
+                speech="Okay. I left it queued and sent nothing.",
+                content=format_queued_task(task) if task is not None else None,
+                blocks=(
+                    task_queue_blocks([task], title="Still queued")
+                    if task is not None
+                    else None
+                ),
+            )
+        task = self._queued_task(task_id)
+        return AssistantResponse(
+            face_state=FaceState.WAITING_FOR_APPROVAL,
+            caption="Start due task?",
+            speech="Need a yes or no before I hand that due task to Codex.",
+            content=format_queued_task(task) if task is not None else None,
+            blocks=(task_queue_blocks([task], title="Due task") if task is not None else None),
+        )
+
+    def _queued_task(self, task_id: str) -> QueuedTaskRecord | None:
+        if self.queued_task_repository is None or self.queued_task_user_id is None:
+            return None
+        return self.queued_task_repository.get_for_user(
+            self.queued_task_user_id,
+            task_id,
+        )
+
+    def _dispatch_queued_task(self, task_id: str) -> AssistantResponse:
+        task = self._queued_task(task_id)
+        if task is None or task.status not in {"queued", "scheduled"}:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Task unavailable",
+                speech="That queue row changed, so I sent nothing.",
+            )
+        prompt = task.title
+        if task.detail:
+            prompt = f"{prompt}\nDetails: {task.detail}"
+        delegated = f"ask codex to {prompt}"
+        response = self.respond_to_codex_intent(
+            delegated,
+            delegated.lower(),
+            project_id=task.project_id,
+            include_current_task=False,
+        )
+        if response is None:  # pragma: no cover - fixed prefix is a Codex intent
+            return AssistantResponse(
+                face_state=FaceState.ERROR,
+                caption="Task dispatch failed",
+                speech="I could not route that queued task, so nothing ran.",
+            )
+        return response
+
+    def respond_to_briefing_intent(self, text: str) -> AssistantResponse | None:
+        if not is_briefing_request(text):
+            return None
+        return self.build_briefing_response()
+
+    def banked_tasks(self) -> list[QueuedTaskRecord]:
+        if self.queued_task_repository is None or self.queued_task_user_id is None:
+            return []
+        return self.queued_task_repository.list_for_user(self.queued_task_user_id)
+
+    def build_banked_tasks_response(
+        self,
+        *,
+        tasks: list[QueuedTaskRecord] | None = None,
+        scheduled: bool = False,
+        remember: bool = True,
+    ) -> AssistantResponse:
+        rows = self.banked_tasks() if tasks is None else tasks
+        if remember:
+            self.pending_banked_task_ids = tuple(task.id for task in rows)
+        return AssistantResponse(
+            face_state=FaceState.WAITING_FOR_APPROVAL if rows else FaceState.FOCUSED,
+            caption="Banked tasks",
+            speech=(
+                "Tokens should be back. Say yes to run task 1, or run task N "
+                "to pick another."
+                if scheduled and rows
+                else "Here are the banked tasks. Say yes to run task 1, or run "
+                "task N to pick another."
+                if rows
+                else "Nothing is banked right now. The pile is weirdly quiet."
+            ),
+            content=format_task_queue(rows),
+            blocks=task_queue_blocks(rows, title="Banked tasks"),
+        )
+
+    def respond_to_banked_tasks_intent(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if is_banked_tasks_request(text):
+            return self.build_banked_tasks_response()
+        if not self.pending_banked_task_ids:
+            return None
+
+        selected_index = parse_banked_task_run_request(text)
+        stripped = command.strip(".! ")
+        if selected_index is None and stripped in {
+            "yes", "yep", "yeah", "sure", "start it", "run it", "do it", "please do"
+        }:
+            selected_index = 1
+        if selected_index is not None:
+            task_ids = self.pending_banked_task_ids
+            self.pending_banked_task_ids = ()
+            if not 1 <= selected_index <= len(task_ids):
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Banked task missing",
+                    speech="That number was not in the banked list. Nothing ran.",
+                )
+            self.pending_task_due_id = task_ids[selected_index - 1]
+            task_id = self.pending_task_due_id
+            self.pending_task_due_id = None
+            return self._dispatch_queued_task(task_id)
+        if is_schedule_rejection(command):
+            self.pending_banked_task_ids = ()
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Banked tasks left alone",
+                speech="Okay. I left the banked tasks where they were and sent nothing.",
+            )
+        return None
+
+    def build_briefing_response(
+        self,
+        *,
+        project_id: str | None = None,
+        use_current_project: bool = True,
+    ) -> AssistantResponse:
+        project = self.current_project() if use_current_project else None
+        if not use_current_project and project_id is not None:
+            if self.project_repository is None or self.project_user_id is None:
+                raise ValueError("scheduled project target storage is unavailable")
+            project = self.project_repository.get(project_id)
+            if project is None or project.user_id != self.project_user_id:
+                raise ValueError("scheduled project target is unavailable")
+        context_project_id = project.id if project is not None else None
+        effective_connected = self.current_connected_services(context_project_id)
+        if project is None:
+            profile = self.ensure_user_profile_memory()
+            context = profile.content if profile is not None else ""
+            eligible = set(effective_connected)
+            title = "Briefing"
+        else:
+            overview = self.project_overview_note(project)
+            context = overview.body if overview is not None else ""
+            project_sources = set(self.project_connector_names(project.id))
+            eligible = project_sources.intersection(
+                effective_connected.union(ConnectorPolicyGate.internal_services)
+            )
+            title = f"{project.name} briefing"
+
+        inputs = briefing_inputs_from_context(context)
+        if project is None and inputs.location:
+            eligible.add("weather")
+        eligible.intersection_update(BRIEFING_SOURCE_NAMES)
+
+        weather: dict[str, object] | None = None
+        calendar_events: list[dict[str, object]] = []
+        news_items: list[dict[str, object]] = []
+        calendar_was_empty = False
+        rss_was_empty = False
+        attempted = False
+
+        if "weather" in eligible and inputs.location:
+            attempted = True
+            execution = self.execute_connector(
+                ServiceRequest(
+                    service_name="weather",
+                    action_name="current",
+                    parameters={"location": inputs.location},
+                ),
+                project_id=context_project_id,
+            )
+            if execution.result is not None and execution.result.ok:
+                weather = dict(execution.result.data)
+
+        if "calendar" in eligible:
+            attempted = True
+            execution = self.execute_connector(
+                ServiceRequest(
+                    service_name="calendar",
+                    action_name="list_events",
+                    parameters={"max_results": 8},
+                ),
+                project_id=context_project_id,
+            )
+            if execution.result is not None and execution.result.ok:
+                raw_events = execution.result.data.get("events")
+                calendar_events = (
+                    [
+                        dict(event)
+                        for event in raw_events
+                        if isinstance(event, dict)
+                    ]
+                    if isinstance(raw_events, list)
+                    else []
+                )
+                calendar_was_empty = not calendar_events
+
+        if "rss" in eligible and inputs.feed_urls:
+            attempted = True
+            rss_succeeded = False
+            for url in inputs.feed_urls:
+                execution = self.execute_connector(
+                    ServiceRequest(
+                        service_name="rss",
+                        action_name="read_feed",
+                        parameters={"url": url, "limit": 8},
+                    ),
+                    project_id=context_project_id,
+                )
+                if execution.result is None or not execution.result.ok:
+                    continue
+                rss_succeeded = True
+                raw_items = execution.result.data.get("items")
+                if isinstance(raw_items, list):
+                    news_items.extend(
+                        dict(item) for item in raw_items if isinstance(item, dict)
+                    )
+            rss_was_empty = rss_succeeded and not news_items
+
+        has_source_result = bool(
+            weather or calendar_events or calendar_was_empty or news_items or rss_was_empty
+        )
+        if not has_source_result:
+            if attempted:
+                speech = (
+                    "The wired sources returned nothing usable, so I left the page "
+                    "blank instead of making up breakfast facts."
+                )
+            elif (
+                ("weather" in eligible and not inputs.location)
+                or ("rss" in eligible and not inputs.feed_urls)
+            ):
+                speech = (
+                    "A briefing source is connected but still needs its location or "
+                    "feed; give me that detail and I'll wire the pile up."
+                )
+            else:
+                speech = (
+                    "Nothing is wired into this briefing yet; connect a source and "
+                    "I'll sort the pile."
+                )
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED if attempted else FaceState.FOCUSED,
+                caption=title,
+                speech=speech,
+                current_project=project.name if project is not None else None,
+            )
+
+        curation = curate_briefing(
+            self.reasoning_provider,
+            weather=weather,
+            calendar_events=calendar_events,
+            news_items=news_items,
+        )
+        feed = briefing_feed(
+            title=title,
+            weather=weather,
+            calendar_events=calendar_events,
+            news_items=news_items,
+            curation=curation,
+            calendar_was_empty=calendar_was_empty,
+            rss_was_empty=rss_was_empty,
+        )
+        if feed is None:  # defensive: successful source results should make a block
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption=title,
+                speech="The sources came back oddly empty, so I did not invent a pile.",
+                current_project=project.name if project is not None else None,
+            )
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption=title,
+            speech="I sorted the useful bits into one small pile; my nap has been invoiced.",
+            blocks=(feed.as_dict(),),
+            current_project=project.name if project is not None else None,
+        )
+
+    def build_task_due_response(self, task_id: str) -> AssistantResponse:
+        if self.queued_task_repository is None or self.queued_task_user_id is None:
+            return self._queue_storage_unavailable()
+        task = self.queued_task_repository.get_for_user(
+            self.queued_task_user_id,
+            task_id,
+        )
+        if task is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Scheduled task unavailable",
+                speech="That scheduled queue row is gone. Nothing ran.",
+            )
+
+        project_name: str | None = None
+        if task.project_id and self.project_repository is not None:
+            project = self.project_repository.get(task.project_id)
+            if project is not None and project.user_id == task.user_id:
+                project_name = project.name
+        if task.status not in {"queued", "scheduled"}:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Scheduled task changed",
+                speech=f'Task "{task.title}" is already {task.status}. Nothing ran.',
+                content=format_queued_task(task),
+                blocks=task_queue_blocks([task], title="Due task"),
+                current_project=project_name,
+            )
+        return AssistantResponse(
+            face_state=FaceState.WAITING_FOR_APPROVAL,
+            caption="Task due",
+            speech=f'Task "{task.title}" is due — want me to start it?',
+            content=format_queued_task(task),
+            blocks=task_queue_blocks([task], title="Due task"),
+            current_project=project_name,
         )
 
     def identity_context_lines(self) -> list[str]:
@@ -705,7 +1757,11 @@ class AssistantRuntime:
                     fresh_response,
                     current_project=current_project.name,
                 )
-        self.remember_exchange(user_text, fresh_response.speech)
+        self.remember_exchange(
+            user_text,
+            fresh_response.speech,
+            shown_content=fresh_response.content,
+        )
         self.memory_book.capture_from_exchange(user_text, fresh_response.speech)
         self.cache_reply(user_text, command, fresh_response)
         return fresh_response
@@ -715,11 +1771,12 @@ class AssistantRuntime:
         response: AssistantResponse,
         *,
         source: str,
+        inherit_current_project: bool = True,
     ) -> AssistantResponse:
         fresh_response = self.avoid_exact_repeat("", response)
         if fresh_response.response_source != source:
             fresh_response = replace(fresh_response, response_source=source)
-        if fresh_response.current_project is None:
+        if inherit_current_project and fresh_response.current_project is None:
             current_project = self.current_project()
             if current_project is not None:
                 fresh_response = replace(
@@ -729,7 +1786,10 @@ class AssistantRuntime:
         self.history.append(
             ConversationMessage(
                 role=MessageRole.ASSISTANT,
-                content=fresh_response.speech,
+                content=history_message_with_content(
+                    fresh_response.speech,
+                    fresh_response.content,
+                ),
             )
         )
         return fresh_response
@@ -773,12 +1833,17 @@ class AssistantRuntime:
         )
         del cached_replies[:-MAX_CACHED_REPLIES_PER_PROMPT]
 
-    def remember_exchange(self, user_text: str, assistant_speech: str) -> None:
+    def remember_exchange(
+        self,
+        user_text: str,
+        assistant_speech: str,
+        shown_content: str | None = None,
+    ) -> None:
         self.history.append(ConversationMessage(role=MessageRole.USER, content=user_text))
         self.history.append(
             ConversationMessage(
                 role=MessageRole.ASSISTANT,
-                content=assistant_speech,
+                content=history_message_with_content(assistant_speech, shown_content),
             )
         )
 
@@ -795,6 +1860,7 @@ class AssistantRuntime:
             provider_detail = provider_name
 
         return (
+            f"Operating mode: {self.operating_mode}. "
             f"Reasoning provider: {provider_detail}. "
             f"{memory_detail} "
             "Server-owned replies handle wake, sleep, status, auth, connector "
@@ -813,6 +1879,25 @@ class AssistantRuntime:
         text: str,
         command: str,
     ) -> AssistantResponse | None:
+        brain_response = respond_to_brain_command(
+            command,
+            reasoning_provider=self.reasoning_provider,
+            configured_selection=self.brain_provider_selection,
+        )
+        if brain_response is not None:
+            return brain_response
+
+        if self.worker_command_handler is not None:
+            worker_approval = self.worker_command_handler.respond_to_approval(
+                text,
+                command,
+            )
+            if worker_approval is not None:
+                return worker_approval
+            worker_response = self.worker_command_handler.respond(text, command)
+            if worker_response is not None:
+                return worker_response
+
         if is_frustrated_or_hostile(command):
             return AssistantResponse(
                 face_state=FaceState.CONCERNED,
@@ -906,10 +1991,7 @@ class AssistantRuntime:
                 item.kind.value,
                 item.content,
             ):
-                speech = (
-                    f"{speech} No reminder will fire yet; scheduler work is "
-                    "still not built."
-                )
+                speech = f"{speech} This is a note, not a scheduled reminder."
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Memory",
@@ -961,16 +2043,24 @@ class AssistantRuntime:
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Components",
-                speech=format_component_list(self.component_definitions()),
+                speech="Everything on the shelf —",
+                content=format_component_list(self.component_definitions()),
             )
 
-        if command in {"/connectors", "/connector list", "/list connectors"}:
-            return AssistantResponse(
-                face_state=FaceState.FOCUSED,
-                caption="Connectors",
-                speech=format_component_list(
-                    self.component_registry.list(ComponentKind.CONNECTOR)
-                ),
+        if command in {
+            "/connectors",
+            "/connector list",
+            "/list connectors",
+            "connectors",
+            "list connectors",
+            "list my connectors",
+            "show connectors",
+            "show me the connectors",
+            "my connectors",
+            "what connectors do i have",
+        }:
+            return self.respond_with_connector_choices(
+                speech="The hoard, numbered. Pick one by number or name.",
             )
 
         if command in {"/connect", "/connector", "/connect tool"}:
@@ -1006,10 +2096,25 @@ class AssistantRuntime:
             connector_connect_name, raw_credential = connector_connect_result
             if not connector_connect_name:
                 return self.respond_with_connector_connect_help(command)
+            choice = connector_scope_choice(command)
+            project = self.current_project()
+            if choice == "project" and project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Connector scope",
+                    speech="No current project. Enter one first, or connect it globally.",
+                )
+            if project is not None and choice is None:
+                return self.ask_connector_scope(
+                    connector_connect_name,
+                    raw_credential=raw_credential,
+                    connect_immediately=True,
+                )
             return self.respond_to_connector_connection_change(
                 connector_connect_name,
                 status="connected",
                 raw_credential=raw_credential,
+                project_id=project.id if choice == "project" else None,
             )
 
         connector_disconnect_name = parse_connector_connection_command(
@@ -1017,19 +2122,47 @@ class AssistantRuntime:
             prefixes=("/disconnect connector ", "/remove connector "),
         )
         if connector_disconnect_name is not None:
+            choice = connector_scope_choice(command)
+            project = self.current_project()
+            if choice == "project" and project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Connector scope",
+                    speech="No current project. Enter one first, or disconnect it globally.",
+                )
+            if project is not None and choice is None:
+                return self.ask_connector_scope(
+                    connector_disconnect_name,
+                    status="not_connected",
+                    connect_immediately=True,
+                )
             return self.respond_to_connector_connection_change(
                 connector_disconnect_name,
                 status="not_connected",
+                project_id=project.id if choice == "project" else None,
             )
 
-        if command in {
+        scope_stripped_command = remove_connector_scope_phrases(command)
+        if scope_stripped_command in {
             "connect mcp",
             "connect an mcp server",
             "add mcp",
             "add mcp server",
             "add an mcp server",
         }:
-            return self.respond_with_mcp_connect_prompt()
+            choice = connector_scope_choice(command)
+            project = self.current_project()
+            if project is not None and choice is None:
+                return self.ask_connector_scope("mcp")
+            if choice == "project" and project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="MCP scope",
+                    speech="No current project. Enter one first, or add it globally.",
+                )
+            return self.respond_with_mcp_connect_prompt(
+                project_id=project.id if choice == "project" else None,
+            )
 
         mcp_admission_prefixes = (
             "connect mcp ",
@@ -1039,9 +2172,27 @@ class AssistantRuntime:
         )
         for prefix in mcp_admission_prefixes:
             if command.startswith(prefix):
-                raw_candidate = text[len(prefix) :].strip()
+                raw_candidate = remove_connector_scope_phrases(
+                    text[len(prefix) :].strip()
+                )
                 candidate = parse_mcp_candidate(raw_candidate)
-                _, admission_response = self.admit_mcp_candidate(candidate)
+                choice = connector_scope_choice(command)
+                project = self.current_project()
+                if project is not None and choice is None:
+                    return self.ask_connector_scope(
+                        "mcp",
+                        mcp_candidate=candidate,
+                    )
+                if choice == "project" and project is None:
+                    return AssistantResponse(
+                        face_state=FaceState.CONFUSED,
+                        caption="MCP scope",
+                        speech="No current project. Enter one first, or add it globally.",
+                    )
+                _, admission_response = self.admit_mcp_candidate(
+                    candidate,
+                    project_id=project.id if choice == "project" else None,
+                )
                 return admission_response
 
         admission_prefixes = (
@@ -1275,11 +2426,230 @@ class AssistantRuntime:
             speech=task_command_help(),
         )
 
+    def resolve_pending_choice(self, command: str) -> str | None:
+        pending = self.pending_choice
+        if pending is None:
+            return None
+        self.pending_choice = None
+        index = parse_choice_index(command)
+        if index is not None and 1 <= index <= len(pending.options):
+            return pending.options[index - 1].command
+        normalized = " ".join(command.strip().rstrip("?.!").split())
+        for option in pending.options:
+            if normalized == option.label.lower():
+                return option.command
+        return None
+
+    def offer_choice(
+        self,
+        response: AssistantResponse,
+        *,
+        kind: str,
+        options: tuple[ChoiceOption, ...],
+        title: str,
+    ) -> AssistantResponse:
+        """Attach a numbered choice list to a response and arm the pending
+        choice so the next turn can answer with a number or option label."""
+        self.pending_choice = PendingChoice(kind=kind, options=options)
+        numbered = "\n".join(
+            f"{index}. {option.label}"
+            + (f" — {option.detail}" if option.detail else "")
+            for index, option in enumerate(options, start=1)
+        )
+        content = f"{response.content}\n{numbered}" if response.content else numbered
+        block = ChoiceListBlock(
+            title=title,
+            items=tuple(
+                ChoiceItem(
+                    id=str(index),
+                    label=option.label,
+                    detail=option.detail,
+                    status=option.status,
+                )
+                for index, option in enumerate(options, start=1)
+            ),
+        )
+        blocks = (*(response.blocks or ()), block.as_dict())
+        return replace(response, content=content, blocks=blocks)
+
+    def respond_to_pending_project_deletion(
+        self,
+        command: str,
+    ) -> AssistantResponse | None:
+        pending_ids = self.pending_project_deletion_ids
+        if not pending_ids:
+            return None
+        self.pending_project_deletion_ids = ()
+        if is_affirmative(command):
+            return self.delete_projects_response(pending_ids)
+        if is_negative(command):
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Deletion cancelled",
+                speech="Okay. Nothing deleted — the pile stays as it was.",
+            )
+        # Anything else silently cancels the deletion and routes normally.
+        return None
+
+    def delete_projects_response(
+        self,
+        project_ids: tuple[str, ...],
+    ) -> AssistantResponse:
+        if self.project_repository is None or self.project_user_id is None:
+            return _no_project_storage_response()
+        deleted_names: list[str] = []
+        for project_id in project_ids:
+            project = self.project_repository.get(project_id)
+            if project is None or project.status != "active":
+                continue
+            self.project_repository.set_status(project_id, "deleted")
+            deleted_names.append(project.name)
+            if self.current_project_id == project_id:
+                self.current_project_id = None
+                if self.user_repository is not None:
+                    self.user_repository.set_current_project_id(
+                        self.project_user_id,
+                        None,
+                    )
+        if not deleted_names:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Projects",
+                speech="Those projects were already gone. Nothing to delete.",
+            )
+        return AssistantResponse(
+            face_state=FaceState.DONE,
+            caption="Deleted",
+            speech=(
+                f"Done. {len(deleted_names)} project"
+                f"{'s' if len(deleted_names) != 1 else ''} gone from the pile."
+            ),
+            content="Deleted:\n" + "\n".join(f"- {name}" for name in deleted_names),
+        )
+
+    def project_grounding_lines(self) -> list[str]:
+        """Hand the model the real project actions and pile so it neither
+        denies a real ability nor invents a fake one."""
+        if self.project_repository is None or self.project_user_id is None:
+            return []
+        projects = self.project_repository.list_for_user(self.project_user_id)
+        lines = [
+            "Projects are server-owned. Real project actions the server already "
+            "handles when the user asks in plain words: create, enter, exit, "
+            "list, show, rename, and delete (deletion always asks the user to "
+            "confirm first). Never claim a project action is impossible, and "
+            "never invent project abilities beyond these.",
+            "Never claim a project or connector action already happened. The "
+            "server performs those and reports them itself; if no server "
+            "confirmation appears in the conversation, it did not happen — "
+            "say so instead of pretending.",
+        ]
+        if projects:
+            lines.append(
+                "Current project pile: "
+                + ", ".join(project.name for project in projects)
+            )
+        else:
+            lines.append("The project pile is empty right now.")
+        return lines
+
     def respond_to_project_command(
         self,
         action: str,
         payload: str,
     ) -> AssistantResponse | None:
+        if action == "status":
+            project = self.current_project()
+            if project is None:
+                return None
+            plan_body = ""
+            if self.project_note_repository is not None:
+                notes = self.project_note_repository.list_for_project(project.id)
+                plan_note = _find_plan_note(notes)
+                plan_body = plan_note.body.strip() if plan_note is not None else ""
+            queue_available = (
+                self.queued_task_repository is not None
+                and self.queued_task_user_id is not None
+            )
+            queued_tasks = (
+                self.queued_task_repository.list_for_project(
+                    user_id=self.queued_task_user_id,
+                    project_id=project.id,
+                )
+                if queue_available
+                else []
+            )
+            current_task = self.current_task()
+            codex_dispatches = self.codex_dispatch_count()
+            queue_preview = (
+                ", ".join(task.title for task in queued_tasks[:3])
+                if queued_tasks
+                else (
+                    "No active queued tasks"
+                    if queue_available
+                    else "Queue storage unavailable"
+                )
+            )
+            capsule_value = current_task.status if current_task is not None else "none"
+            capsule_trend = (
+                f"User-wide: {current_task.objective}"
+                if current_task is not None
+                else "User-wide capsule; none active"
+            )
+            blocks = FeedBlock(
+                title=f"{project.name} status",
+                children=(
+                    StatBlock(
+                        label="Project status",
+                        value=project.status,
+                        trend=project.description or "No description",
+                    ),
+                    StatBlock(
+                        label="Task queue",
+                        value=str(len(queued_tasks)) if queue_available else "unavailable",
+                        trend=queue_preview,
+                    ),
+                    StatBlock(
+                        label="Current capsule",
+                        value=capsule_value,
+                        trend=capsule_trend,
+                    ),
+                    StatBlock(
+                        label="Codex dispatches",
+                        value=str(codex_dispatches),
+                        trend="Real runs retained in this runtime",
+                    ),
+                ),
+            )
+            content_lines = [
+                f"Project: {project.name}",
+                f"Status: {project.status}",
+                f"Description: {format_task_field(project.description)}",
+                "",
+                "Plan:",
+                plan_body or "No Plan note yet.",
+                "",
+                "Task queue:",
+                (
+                    format_task_queue(queued_tasks)
+                    if queue_available
+                    else "Task queue storage unavailable."
+                ),
+                "",
+                "Current task capsule (user-wide):",
+                self.format_current_task(current_task),
+                "",
+                f"Codex dispatches retained in this runtime: {codex_dispatches}",
+            ]
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption=f"{project.name} status",
+                speech="Project state is sorted. The queue and next work are below.",
+                content="\n".join(content_lines),
+                blocks=(blocks.as_dict(),),
+                current_project=project.name,
+            )
+
         if action == "plan_show":
             project = self.current_project()
             if project is None:
@@ -1305,6 +2675,20 @@ class AssistantRuntime:
 
         if self.project_repository is None or self.project_user_id is None:
             return _no_project_storage_response()
+
+        if action == "exit":
+            self.current_project_id = None
+            self.reflex_state.awaiting_name = False
+            if self.user_repository is not None:
+                self.user_repository.set_current_project_id(
+                    self.project_user_id,
+                    None,
+                )
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Global",
+                speech="Back to global — no current project.",
+            )
 
         if action == "plan":
             if self.project_note_repository is None:
@@ -1372,7 +2756,7 @@ class AssistantRuntime:
                     caption="Project",
                     speech='No current project. Say "create project <name>" or "enter project <name>".',
                 )
-            connectors = self.project_repository.list_connectors(project.id)
+            connectors = self.project_connector_names(project.id)
             notes: list[ProjectNoteRecord] = []
             if self.project_note_repository is not None:
                 self.ensure_project_overview_note(project)
@@ -1436,6 +2820,116 @@ class AssistantRuntime:
                 current_project=project.name,
             )
 
+        if action == "delete":
+            project = self.project_repository.get_by_name(self.project_user_id, payload)
+            if project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Project not found",
+                    speech=f'No project named "{payload}" in the pile.',
+                )
+            self.pending_project_deletion_ids = (project.id,)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Delete project?",
+                speech=(
+                    f'Delete project "{project.name}"? That takes its notes and '
+                    "queue off the pile. Say yes to confirm or no to keep it."
+                ),
+            )
+
+        if action == "delete_current":
+            project = self.current_project()
+            if project is None:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Projects",
+                    speech='No current project. Say "delete project <name>" instead.',
+                )
+            self.pending_project_deletion_ids = (project.id,)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Delete project?",
+                speech=(
+                    f'Delete the current project "{project.name}"? '
+                    "Say yes to confirm or no to keep it."
+                ),
+                current_project=project.name,
+            )
+
+        if action == "delete_all":
+            projects = self.project_repository.list_for_user(self.project_user_id)
+            if not projects:
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Projects",
+                    speech="The project pile is already empty. Nothing to delete.",
+                )
+            self.pending_project_deletion_ids = tuple(
+                project.id for project in projects
+            )
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Delete all projects?",
+                speech=(
+                    f"That wipes all {len(projects)} project"
+                    f"{'s' if len(projects) != 1 else ''} listed below. "
+                    "Say yes to confirm or no to keep them."
+                ),
+                content="Will delete:\n"
+                + "\n".join(f"- {project.name}" for project in projects),
+            )
+
+        if action == "rename":
+            old_name, _, new_name = payload.partition("\n")
+            old_name = old_name.strip()
+            new_name = new_name.strip()
+            if not new_name:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Projects",
+                    speech='Say "rename project <name> to <new name>".',
+                )
+            if old_name:
+                project = self.project_repository.get_by_name(
+                    self.project_user_id, old_name
+                )
+                if project is None:
+                    return AssistantResponse(
+                        face_state=FaceState.CONFUSED,
+                        caption="Project not found",
+                        speech=f'No project named "{old_name}" in the pile.',
+                    )
+            else:
+                project = self.current_project()
+                if project is None:
+                    return AssistantResponse(
+                        face_state=FaceState.CONFUSED,
+                        caption="Projects",
+                        speech='No current project. Say "rename project <name> to <new name>".',
+                    )
+            existing = self.project_repository.get_by_name(
+                self.project_user_id, new_name
+            )
+            if existing is not None and existing.id != project.id:
+                return AssistantResponse(
+                    face_state=FaceState.CONFUSED,
+                    caption="Name taken",
+                    speech=f'There is already a project named "{existing.name}".',
+                )
+            renamed = self.project_repository.rename(project.id, new_name)
+            renamed_name = renamed.name if renamed is not None else new_name
+            return AssistantResponse(
+                face_state=FaceState.DONE,
+                caption="Project renamed",
+                speech=f'Renamed "{project.name}" to "{renamed_name}".',
+                current_project=(
+                    renamed_name
+                    if self.current_project_id == project.id
+                    else None
+                ),
+            )
+
         if action in {"show", "enter"}:
             project = self.project_repository.get_by_name(self.project_user_id, payload)
             if project is None:
@@ -1445,7 +2939,7 @@ class AssistantRuntime:
                     speech=f'No project named "{payload}".',
                 )
             self.enter_project(project)
-            connectors = self.project_repository.list_connectors(project.id)
+            connectors = self.project_connector_names(project.id)
             notes: list[ProjectNoteRecord] = []
             if self.project_note_repository is not None:
                 notes = self.project_note_repository.list_for_project(project.id)
@@ -1741,6 +3235,27 @@ class AssistantRuntime:
                 project.id,
             )
 
+    def project_connector_names(self, project_id: str) -> list[str]:
+        names = {
+            row.connector_name
+            for row in (
+                self.project_repository.list_connectors(project_id)
+                if self.project_repository is not None
+                else []
+            )
+            if row.status == "connected"
+        }
+        if self.connector_repository is not None and self.connector_user_id is not None:
+            names.update(
+                connection.connector_name
+                for connection in self.connector_repository.list_connections_for_user(
+                    self.connector_user_id,
+                    status="connected",
+                    project_id=project_id,
+                )
+            )
+        return sorted(names)
+
     def project_overview_note(
         self,
         project: ProjectRecord,
@@ -1854,7 +3369,12 @@ class AssistantRuntime:
             speech=format_web_search_result(execution.result),
         )
 
-    def respond_with_codex(self, request: ServiceRequest) -> AssistantResponse:
+    def respond_with_codex(
+        self,
+        request: ServiceRequest,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> AssistantResponse:
         prompt = str(
             request.parameters.get("prompt")
             or request.parameters.get("task")
@@ -1867,9 +3387,12 @@ class AssistantRuntime:
                 speech='Tell Codex what to do, e.g. /codex how do I debounce in React.',
             )
 
-        execution = self.execute_connector(request)
+        execution = self.execute_connector(request, project_id=project_id)
         if execution.approval_request is not None:
             self.pending_approvals[execution.approval_request.id] = request
+            self.pending_approval_project_ids[execution.approval_request.id] = (
+                self.project_id_for_context(project_id)
+            )
             return response_for_connector_execution(execution, caption="Codex")
         if execution.result is None:
             return response_for_connector_execution(execution, caption="Codex")
@@ -1905,7 +3428,12 @@ class AssistantRuntime:
             content=format_codex_result(result),
         )
 
-    def respond_with_github(self, request: ServiceRequest) -> AssistantResponse:
+    def respond_with_github(
+        self,
+        request: ServiceRequest,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> AssistantResponse:
         if request.action_name == "open_pr":
             repo = str(request.parameters.get("repo") or "").strip()
             title = str(request.parameters.get("title") or "").strip()
@@ -1940,9 +3468,12 @@ class AssistantRuntime:
                 approved=request.approved,
             )
 
-        execution = self.execute_connector(request)
+        execution = self.execute_connector(request, project_id=project_id)
         if execution.approval_request is not None:
             self.pending_approvals[execution.approval_request.id] = request
+            self.pending_approval_project_ids[execution.approval_request.id] = (
+                self.project_id_for_context(project_id)
+            )
             return response_for_connector_execution(execution, caption="GitHub")
         if execution.result is None:
             return response_for_connector_execution(execution, caption="GitHub")
@@ -1984,10 +3515,18 @@ class AssistantRuntime:
             speech=format_notes_result(result),
         )
 
-    def respond_with_calendar(self, request: ServiceRequest) -> AssistantResponse:
-        execution = self.execute_connector(request)
+    def respond_with_calendar(
+        self,
+        request: ServiceRequest,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> AssistantResponse:
+        execution = self.execute_connector(request, project_id=project_id)
         if execution.approval_request is not None:
             self.pending_approvals[execution.approval_request.id] = request
+            self.pending_approval_project_ids[execution.approval_request.id] = (
+                self.project_id_for_context(project_id)
+            )
             return response_for_connector_execution(execution, caption="Calendar")
 
         if execution.result is None:
@@ -1999,16 +3538,60 @@ class AssistantRuntime:
             speech=format_calendar_result(execution.result),
         )
 
-    def execute_connector(self, request: ServiceRequest) -> ConnectorExecution:
-        request_with_creds = _inject_credentials(request, self.connector_credentials(request.service_name))
+    def execute_connector(
+        self,
+        request: ServiceRequest,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> ConnectorExecution:
+        use_legacy_global_call = (
+            project_id is _CURRENT_PROJECT_CONTEXT
+            or (project_id is None and self.current_project() is None)
+        )
+        credentials = (
+            self.connector_credentials(request.service_name)
+            if use_legacy_global_call
+            else self.connector_credentials(
+                request.service_name,
+                project_id=project_id,
+            )
+        )
+        request_with_creds = _inject_credentials(request, credentials)
         execution = ConnectorExecutor(
             self.service_registry,
-            connected_services=self.current_connected_services(),
+            connected_services=self.current_connected_services(project_id),
         ).execute(request_with_creds)
+        if execution.decision.status == ConnectorExecutionStatus.CONNECTION_REQUIRED:
+            reason = self.connector_scope_refusal(request.service_name, project_id)
+            execution = replace(
+                execution,
+                decision=replace(execution.decision, reason=reason),
+                activity_event=(
+                    replace(execution.activity_event, summary=reason)
+                    if execution.activity_event is not None
+                    else None
+                ),
+            )
         if execution.activity_event is not None:
             self.activity_events.append(execution.activity_event)
             del self.activity_events[:-50]
         return execution
+
+    def codex_dispatch_count(self) -> int:
+        policy_only_statuses = {
+            ConnectorExecutionStatus.ACTION_BLOCKED.value,
+            ConnectorExecutionStatus.APPROVAL_REQUIRED.value,
+            ConnectorExecutionStatus.ACTION_NOT_FOUND.value,
+            ConnectorExecutionStatus.CONNECTOR_NOT_FOUND.value,
+            ConnectorExecutionStatus.CONNECTION_REQUIRED.value,
+        }
+        return sum(
+            1
+            for event in self.activity_events
+            if event.service_name == "codex_cloud"
+            and event.action_name in {"ask_code", "submit_task"}
+            and event.status not in policy_only_statuses
+        )
 
     def respond_to_tool_call(self, tool_call: ToolCall) -> AssistantResponse:
         """Validate and execute one fresh model proposal through the server spine."""
@@ -2020,6 +3603,9 @@ class AssistantRuntime:
         execution = self.execute_connector(request)
         if execution.approval_request is not None:
             self.pending_approvals[execution.approval_request.id] = request
+            self.pending_approval_project_ids[execution.approval_request.id] = (
+                self.project_id_for_context()
+            )
             self.pending_tool_approval_ids.add(execution.approval_request.id)
         if execution.result is None:
             return response_for_tool_execution(
@@ -2108,6 +3694,7 @@ class AssistantRuntime:
 
         request = self.pending_approvals.pop(approval_id, None)
         if request is None:
+            self.pending_approval_project_ids.pop(approval_id, None)
             self.pending_tool_approval_ids.discard(approval_id)
             return AssistantResponse(
                 face_state=FaceState.CONFUSED,
@@ -2115,6 +3702,10 @@ class AssistantRuntime:
                 speech=f'No pending approval matched "{approval_id}".',
             )
 
+        approval_project_id = self.pending_approval_project_ids.pop(
+            approval_id,
+            _CURRENT_PROJECT_CONTEXT,
+        )
         approved_request = ServiceRequest(
             service_name=request.service_name,
             action_name=request.action_name,
@@ -2123,7 +3714,10 @@ class AssistantRuntime:
         )
         if approval_id in self.pending_tool_approval_ids:
             self.pending_tool_approval_ids.discard(approval_id)
-            execution = self.execute_connector(approved_request)
+            execution = self.execute_connector(
+                approved_request,
+                project_id=approval_project_id,
+            )
             if execution.result is None:
                 return response_for_connector_execution(execution, caption="Approval")
             return response_for_tool_result(
@@ -2132,13 +3726,25 @@ class AssistantRuntime:
                 caption=connector_label(approved_request.service_name),
             )
         if request.service_name == "calendar":
-            return self.respond_with_calendar(approved_request)
+            return self.respond_with_calendar(
+                approved_request,
+                project_id=approval_project_id,
+            )
         if request.service_name == "codex_cloud":
-            return self.respond_with_codex(approved_request)
+            return self.respond_with_codex(
+                approved_request,
+                project_id=approval_project_id,
+            )
         if request.service_name == "github":
-            return self.respond_with_github(approved_request)
+            return self.respond_with_github(
+                approved_request,
+                project_id=approval_project_id,
+            )
 
-        execution = self.execute_connector(approved_request)
+        execution = self.execute_connector(
+            approved_request,
+            project_id=approval_project_id,
+        )
         if execution.result is None:
             return response_for_connector_execution(execution, caption="Approval")
 
@@ -2174,21 +3780,144 @@ class AssistantRuntime:
             ),
         )
 
-    def current_connected_services(self) -> set[str]:
-        if self.connector_repository is None or self.connector_user_id is None:
-            return set(self.connected_services)
+    def project_for_context(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> ProjectRecord | None:
+        if project_id is _CURRENT_PROJECT_CONTEXT:
+            return self.current_project()
+        if project_id is None or self.project_repository is None:
+            return None
+        project = self.project_repository.get(str(project_id))
+        expected_user_id = self.project_user_id or self.queued_task_user_id
+        if project is None or project.user_id != expected_user_id:
+            return None
+        return project
 
-        return {
-            connection.connector_name
+    def project_id_for_context(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> str | None:
+        project = self.project_for_context(project_id)
+        return project.id if project is not None else None
+
+    def effective_connector_connections(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> dict[str, ConnectorConnectionRecord]:
+        if self.connector_repository is None or self.connector_user_id is None:
+            return {}
+
+        connections = {
+            connection.connector_name: connection
             for connection in self.connector_repository.list_connections_for_user(
                 self.connector_user_id,
                 status="connected",
             )
             if _connector_connection_is_effectively_connected(connection)
         }
+        resolved_project_id = self.project_id_for_context(project_id)
+        if resolved_project_id is None:
+            return connections
 
-    def connector_statuses(self) -> list[dict[str, object]]:
-        connected_services = self.current_connected_services()
+        for connection in self.connector_repository.list_connections_for_user(
+            self.connector_user_id,
+            status="connected",
+            project_id=resolved_project_id,
+        ):
+            if _connector_connection_is_effectively_connected(connection):
+                connections[connection.connector_name] = connection
+        return connections
+
+    def current_connected_services(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> set[str]:
+        if self.connector_repository is None or self.connector_user_id is None:
+            return set(self.connected_services)
+        return set(self.effective_connector_connections(project_id))
+
+    def connector_scope_label(
+        self,
+        connector_name: str,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> str:
+        if connector_name in ConnectorPolicyGate.internal_services:
+            return "built-in"
+        if self.connector_repository is None or self.connector_user_id is None:
+            return "global" if connector_name in self.connected_services else "none"
+
+        effective = self.effective_connector_connections(project_id).get(connector_name)
+        if effective is not None:
+            if effective.project_id is None:
+                return "global"
+            project = self.project_for_context(effective.project_id)
+            return f"project {project.name}" if project is not None else "project"
+
+        project_names = self.connector_project_scope_names(connector_name)
+        if len(project_names) == 1:
+            return f"project {project_names[0]} only"
+        if project_names:
+            return f"projects {', '.join(project_names)} only"
+        return "none"
+
+    def connector_project_scope_names(self, connector_name: str) -> list[str]:
+        if (
+            self.connector_repository is None
+            or self.connector_user_id is None
+            or self.project_repository is None
+        ):
+            return []
+        names: list[str] = []
+        for connection in self.connector_repository.list_project_connections_for_user(
+            self.connector_user_id,
+            status="connected",
+        ):
+            if (
+                connection.connector_name != connector_name
+                or not _connector_connection_is_effectively_connected(connection)
+                or connection.project_id is None
+            ):
+                continue
+            project = self.project_repository.get(connection.project_id)
+            if project is not None and project.user_id == self.connector_user_id:
+                names.append(project.name)
+        return sorted(set(names), key=str.lower)
+
+    def connector_scope_refusal(
+        self,
+        connector_name: str,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> str:
+        display_name = connector_display_name(connector_name)
+        project = self.project_for_context(project_id)
+        requested_scope = (
+            f"project {project.name}" if project is not None else "global mode"
+        )
+        project_names = self.connector_project_scope_names(connector_name)
+        if len(project_names) == 1:
+            return (
+                f"{display_name} is connected to project {project_names[0]} only, "
+                f"so it is unavailable in {requested_scope}."
+            )
+        if project_names:
+            return (
+                f"{display_name} is connected to projects "
+                f"{', '.join(project_names)} only, so it is unavailable in "
+                f"{requested_scope}."
+            )
+        if project is not None:
+            return (
+                f"{display_name} is not connected yet for project {project.name} "
+                "or globally."
+            )
+        return f"{display_name} is not connected yet in global mode."
+
+    def connector_statuses(
+        self,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> list[dict[str, object]]:
+        connected_services = self.current_connected_services(project_id)
         statuses: list[dict[str, object]] = []
         for connector in self.service_registry.all():
             status = self.connector_status_for(
@@ -2201,6 +3930,7 @@ class AssistantRuntime:
                 "status": status,
                 "auth_type": auth_type_for_runtime_connector(connector.name),
                 "action_count": len(connector.actions),
+                "scope": self.connector_scope_label(connector.name, project_id),
             }
             key_url = connector_key_url(connector.name)
             if key_url is not None:
@@ -2213,13 +3943,14 @@ class AssistantRuntime:
         connector_name: str,
         *,
         connected_services: set[str] | None = None,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
     ) -> str:
         if connector_name in ConnectorPolicyGate.internal_services:
             return "internal"
 
         connected = connected_services
         if connected is None:
-            connected = self.current_connected_services()
+            connected = self.current_connected_services(project_id)
 
         if connector_name in connected:
             return "connected"
@@ -2227,15 +3958,40 @@ class AssistantRuntime:
         if self.connector_repository is None or self.connector_user_id is None:
             return "not_connected"
 
+        return "not_connected"
+
+    def connector_status_for_exact_scope(
+        self,
+        connector_name: str,
+        *,
+        project_id: str | None = None,
+    ) -> str:
+        """Return stored connection status for exactly one editable scope.
+
+        Runtime execution normally wants the effective union of global and
+        current-project connections. Connect and disconnect endpoints instead
+        need to confirm the exact row they just edited so a global fallback
+        cannot mask a failed project-scoped change.
+        """
+        if connector_name in ConnectorPolicyGate.internal_services:
+            return "internal"
+        if self.connector_repository is None or self.connector_user_id is None:
+            return (
+                "connected"
+                if project_id is None and connector_name in self.connected_services
+                else "not_connected"
+            )
         connection = self.connector_repository.get_connection(
             self.connector_user_id,
             connector_name,
+            project_id=project_id,
         )
-        if connection is None:
-            return "not_connected"
-        if not _connector_connection_is_effectively_connected(connection):
-            return "not_connected"
-        return connection.status
+        return (
+            "connected"
+            if connection is not None
+            and _connector_connection_is_effectively_connected(connection)
+            else "not_connected"
+        )
 
     def respond_with_connector_status(self) -> AssistantResponse:
         return AssistantResponse(
@@ -2272,6 +4028,48 @@ class AssistantRuntime:
             content=format_connector_statuses(statuses),
         )
 
+    def respond_with_connector_choices(
+        self,
+        *,
+        speech: str,
+        caption: str = "Connectors",
+    ) -> AssistantResponse:
+        """The connector catalog as a numbered pick-list: data in content and
+        a choice_list block, personality in speech, selection by number."""
+        statuses = self.connector_statuses()
+        options: list[ChoiceOption] = []
+        for status in statuses:
+            name = str(status["name"])
+            state = str(status["status"])
+            scope = str(status.get("scope") or "")
+            if state == "internal":
+                detail = "built in"
+                option_command = f"/connector {name}"
+            elif state == "connected":
+                detail = f"connected ({scope})" if scope else "connected"
+                option_command = f"/connector {name}"
+            else:
+                detail = "not connected"
+                option_command = f"connect {name}"
+            options.append(
+                ChoiceOption(
+                    label=connector_display_name(name),
+                    command=option_command,
+                    detail=detail,
+                    status=state,
+                )
+            )
+        return self.offer_choice(
+            AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption=caption,
+                speech=speech,
+            ),
+            kind="connector",
+            options=tuple(options),
+            title="Connectors",
+        )
+
     def connector_grounding_lines(self) -> list[str]:
         """Hand the model the real connector catalog so it cannot invent or deny one."""
         statuses = self.connector_statuses()
@@ -2282,8 +4080,10 @@ class AssistantRuntime:
             "name, or imply any other service as connectable):",
         ]
         for status in statuses:
+            scope = str(status.get("scope") or "none")
             lines.append(
-                f"- {connector_display_name(str(status['name']))}: {status['status']}"
+                f"- {connector_display_name(str(status['name']))}: "
+                f"{status['status']} ({scope})"
             )
         lines.append(
             "Never deny that a listed connector can be connected, and never invent "
@@ -2352,6 +4152,264 @@ class AssistantRuntime:
             "pull out the right part when it actually helps."
         )
 
+    def ask_connector_scope(
+        self,
+        connector_name: str,
+        *,
+        status: str = "connected",
+        raw_credential: str | None = None,
+        connect_immediately: bool = False,
+        mcp_candidate: ConnectorAdmissionRequest | None = None,
+    ) -> AssistantResponse:
+        project = self.current_project()
+        if project is None:
+            raise ValueError("a current project is required for a scope question")
+        self.pending_connector_scope_name = connector_name
+        self.pending_connector_scope_project_id = project.id
+        self.pending_connector_scope_status = status
+        self.pending_connector_scope_credential = raw_credential
+        self.pending_connector_scope_connect_immediately = connect_immediately
+        self.pending_connector_scope_attempts = 0
+        self.pending_mcp_candidate = mcp_candidate
+        action = "connect" if status == "connected" else "disconnect"
+        display_name = (
+            "this MCP server"
+            if connector_name == "mcp"
+            else connector_display_name(connector_name)
+        )
+        return self.offer_choice(
+            AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector scope",
+                speech=(
+                    f"Should I {action} {display_name} to project {project.name} "
+                    "only, or globally? Pick a number or say which."
+                ),
+                current_project=project.name,
+            ),
+            kind="connector_scope",
+            options=(
+                ChoiceOption(
+                    label=f"Project {project.name} only",
+                    command="this project",
+                ),
+                ChoiceOption(label="Globally", command="globally"),
+            ),
+            title="Connector scope",
+        )
+
+    def clear_pending_connector_scope(self) -> None:
+        self.pending_connector_scope_name = None
+        self.pending_connector_scope_project_id = None
+        self.pending_connector_scope_status = "connected"
+        self.pending_connector_scope_credential = None
+        self.pending_connector_scope_connect_immediately = False
+        self.pending_connector_scope_attempts = 0
+        self.pending_mcp_candidate = None
+
+    def pending_scope_choice(self, command: str) -> str | None:
+        """Scope answer parser that also accepts the pending project's actual
+        name — the question suggests it, so the parser must take it."""
+        choice = connector_scope_choice(command)
+        if choice is not None:
+            return choice
+        normalized = " ".join(command.lower().strip().rstrip("?.!").split())
+        if normalized in {"project", "the project", "this one", "current project"}:
+            return "project"
+        project = self.project_for_context(self.pending_connector_scope_project_id)
+        if project is not None:
+            name = project.name.lower()
+            if normalized in {
+                name,
+                f"{name} only",
+                f"project {name}",
+                f"project {name} only",
+                f"just {name}",
+                f"only {name}",
+                f"for {name}",
+                f"to {name}",
+            }:
+                return "project"
+        return None
+
+    def is_scope_shaped_answer(self, command: str) -> bool:
+        if self.pending_connector_scope_name is None:
+            return False
+        if command.strip(".! ") in {"cancel", "never mind", "nevermind", "stop"}:
+            return True
+        return self.pending_scope_choice(command) is not None
+
+    def respond_to_connector_scope_answer(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        connector_name = self.pending_connector_scope_name
+        if connector_name is None:
+            return None
+        if command.strip(".! ") in {"cancel", "never mind", "nevermind", "stop"}:
+            self.clear_pending_connector_scope()
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector scope cancelled",
+                speech="Okay. I left the connector scopes alone.",
+            )
+
+        scope = self.pending_scope_choice(command)
+        if scope is None:
+            # A question or a fresh request is a topic change, not a bad
+            # answer: drop the scope question and let normal routing carry it
+            # (a repeated "connect X" re-asks the scope fresh).
+            if _scope_answer_changes_topic(command):
+                self.clear_pending_connector_scope()
+                return None
+            project = self.project_for_context(
+                self.pending_connector_scope_project_id
+            )
+            project_name = project.name if project is not None else "that project"
+            self.pending_connector_scope_attempts += 1
+            if self.pending_connector_scope_attempts >= 2:
+                self.clear_pending_connector_scope()
+                return AssistantResponse(
+                    face_state=FaceState.FOCUSED,
+                    caption="Connector scope dropped",
+                    speech=(
+                        "I keep missing the scope, so I left the connector "
+                        "alone. Ask to connect it again whenever."
+                    ),
+                    current_project=project.name if project is not None else None,
+                )
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Connector scope",
+                speech=(
+                    f'One scope, two ways to say it: "{project_name} only" '
+                    'or "globally". A 1 or 2 works too.'
+                ),
+                current_project=project.name if project is not None else None,
+            )
+
+        selected_project_id = (
+            self.pending_connector_scope_project_id if scope == "project" else None
+        )
+        status = self.pending_connector_scope_status
+        raw_credential = self.pending_connector_scope_credential
+        connect_immediately = self.pending_connector_scope_connect_immediately
+        mcp_candidate = self.pending_mcp_candidate
+        self.clear_pending_connector_scope()
+
+        if selected_project_id is not None and self.project_for_context(
+            selected_project_id
+        ) is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Project unavailable",
+                speech="That project is gone, so I did not change any connector scope.",
+            )
+
+        self.prepared_connector_scopes[connector_name] = selected_project_id
+        if connector_name == "mcp":
+            if mcp_candidate is not None:
+                return self.admit_mcp_candidate(
+                    mcp_candidate,
+                    project_id=selected_project_id,
+                )[1]
+            return self.respond_with_mcp_connect_prompt(
+                project_id=selected_project_id,
+            )
+        if status == "not_connected" or connect_immediately:
+            return self.respond_to_connector_connection_change(
+                connector_name,
+                status=status,
+                raw_credential=raw_credential,
+                project_id=selected_project_id,
+            )
+        return self.connector_connect_prompt_response(
+            connector_name,
+            project_id=selected_project_id,
+        )
+
+    def connector_connect_prompt_response(
+        self,
+        connector_name: str,
+        *,
+        project_id: str | None,
+        display_name: str | None = None,
+    ) -> AssistantResponse:
+        display_name = display_name or connector_display_name(connector_name)
+        if self.connector_status_for_exact_scope(
+            connector_name,
+            project_id=project_id,
+        ) == "connected":
+            scope = self.connector_scope_description(project_id)
+            if project_id is None:
+                speech = (
+                    f"{display_name} is already connected for your account "
+                    "(global)."
+                )
+            else:
+                speech = f"{display_name} is already connected {scope}."
+            return AssistantResponse(
+                face_state=FaceState.HAPPY,
+                caption="Connect",
+                speech=speech,
+            )
+
+        step = _connector_connect_prompt(connector_name) or (
+            f"Use the approved connector UI for {display_name}. "
+            "I do not take keys or passwords in chat."
+        )
+        scope = self.connector_scope_description(project_id)
+        return AssistantResponse(
+            face_state=FaceState.FOCUSED,
+            caption="Connect",
+            speech=(
+                f"{display_name} is not connected {scope} yet. "
+                f"This will connect it {scope}. {step}"
+            ),
+            needs_connect=connector_name,
+            current_project=(
+                self.project_for_context(project_id).name
+                if project_id is not None
+                and self.project_for_context(project_id) is not None
+                else None
+            ),
+        )
+
+    def connector_scope_description(self, project_id: str | None) -> str:
+        project = self.project_for_context(project_id)
+        if project is not None:
+            return f"to project {project.name} only"
+        return "globally"
+
+    def prepared_connector_scope_payloads(self) -> dict[str, dict[str, object]]:
+        payloads: dict[str, dict[str, object]] = {}
+        connector_names = set(self.service_registry.names()).union({"mcp"})
+        project = self.current_project()
+        for connector_name in connector_names:
+            if connector_name not in self.prepared_connector_scopes:
+                payloads[connector_name] = (
+                    {"scope": "global"}
+                    if project is None
+                    else {
+                        "scope": "unselected",
+                        "project_name": project.name,
+                    }
+                )
+                continue
+            project_id = self.prepared_connector_scopes[connector_name]
+            if project_id is None:
+                payloads[connector_name] = {"scope": "global"}
+                continue
+            project = self.project_for_context(project_id)
+            if project is not None:
+                payloads[connector_name] = {
+                    "scope": "project",
+                    "project_id": project.id,
+                    "project_name": project.name,
+                }
+        return payloads
+
     def respond_to_connect_intent(
         self, text: str, command: str
     ) -> AssistantResponse | None:
@@ -2382,24 +4440,16 @@ class AssistantRuntime:
         }
 
         if target is None:
-            options = ", ".join(connector_display_name(name) for name in known)
-            return AssistantResponse(
-                face_state=FaceState.FOCUSED,
-                caption="Connect",
+            return self.respond_with_connector_choices(
                 speech=(
-                    f"Connect what? My actual hoard: {options}. "
-                    "Say e.g. 'connect codex' and I'll point you at the right spot."
+                    "Connect what? The hoard is numbered below — "
+                    "pick a number or say the name."
                 ),
+                caption="Connect",
             )
 
         status = status_by_name.get(target, "not_connected")
         display_name = connector_display_name_for_request(target, command)
-        if status == "connected":
-            return AssistantResponse(
-                face_state=FaceState.HAPPY,
-                caption="Connect",
-                speech=self.connected_connector_speech(target, display_name),
-            )
         if status == "internal":
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
@@ -2407,17 +4457,23 @@ class AssistantRuntime:
                 speech=f"{display_name} is built in — nothing to connect. It just works.",
             )
 
-        step = _connector_connect_prompt(target)
-        if step is None:
-            step = (
-                f"You connect {display_name} from the approved connector UI. "
-                "I never take keys or passwords in chat."
+        choice = connector_scope_choice(command)
+        current_project = self.current_project()
+        if choice == "project" and current_project is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Connector scope",
+                speech="No current project. Enter one first, or say connect it globally.",
             )
-        return AssistantResponse(
-            face_state=FaceState.FOCUSED,
-            caption="Connect",
-            speech=f"{display_name} is not connected yet. {step}",
-            needs_connect=target,
+        if current_project is not None and choice is None:
+            return self.ask_connector_scope(target)
+
+        project_id = current_project.id if choice == "project" else None
+        self.prepared_connector_scopes[target] = project_id
+        return self.connector_connect_prompt_response(
+            target,
+            project_id=project_id,
+            display_name=display_name,
         )
 
     def _recent_connector_mention(self, known: list[str]) -> str | None:
@@ -2447,8 +4503,8 @@ class AssistantRuntime:
                 face_state=FaceState.CONCERNED,
                 caption="Codex key",
                 speech=(
-                    f"There is no {display_name} key to check — it is not "
-                    f"connected yet. {step}"
+                    f"There is no {display_name} key available in this scope. "
+                    f"{self.connector_scope_refusal('codex_cloud')} {step}"
                 ),
                 needs_connect="codex_cloud",
             )
@@ -2512,7 +4568,7 @@ class AssistantRuntime:
                     f"Use the connector prompt for {display_name}. "
                     "I do not take keys or passwords in chat."
                 )
-            speech = f"{display_name} is not connected yet. {step}"
+            speech = f"{self.connector_scope_refusal(target)} {step}"
 
         return AssistantResponse(
             face_state=FaceState.FOCUSED,
@@ -2521,35 +4577,65 @@ class AssistantRuntime:
             needs_connect=target if status == "not_connected" else None,
         )
 
+    def respond_to_disconnect_intent(
+        self,
+        text: str,
+        command: str,
+    ) -> AssistantResponse | None:
+        if not _is_disconnect_intent(command):
+            return None
+        known = [str(status["name"]) for status in self.connector_statuses()]
+        target = _match_connector_alias(command, known)
+        if target is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Disconnect",
+                speech="Disconnect which connector? Name one from the connector list.",
+            )
+        if target in ConnectorPolicyGate.internal_services:
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector built in",
+                speech=f"{connector_display_name(target)} is built in, so it has no connection to remove.",
+            )
+
+        choice = connector_scope_choice(command)
+        project = self.current_project()
+        if choice == "project" and project is None:
+            return AssistantResponse(
+                face_state=FaceState.CONFUSED,
+                caption="Connector scope",
+                speech="No current project. Enter one first, or disconnect it globally.",
+            )
+        if project is not None and choice is None:
+            return self.ask_connector_scope(
+                target,
+                status="not_connected",
+                connect_immediately=True,
+            )
+        return self.respond_to_connector_connection_change(
+            target,
+            status="not_connected",
+            project_id=project.id if choice == "project" else None,
+        )
+
     def connected_connector_speech(
         self,
         connector_name: str,
         display_name: str,
     ) -> str:
         project = self.current_project()
-        if connector_name == "codex_cloud":
-            if project is not None:
-                return (
-                    f"{display_name} is connected for your account. Current project: "
-                    f"{project.name}. I can use the existing key here, or we can set "
-                    "up project-specific config and permissions if you want it isolated."
-                )
-            return (
-                f"{display_name} is connected for your account. Tell me which project "
-                "should use it; I can reuse this key or help set up project-specific "
-                "config and permissions."
-            )
-
+        scope = self.connector_scope_label(connector_name)
+        if scope.startswith("project "):
+            return f"{display_name} is connected to {scope}."
         if project is not None:
             return (
-                f"{display_name} is connected for your account. Current project: "
-                f"{project.name}. Tell me whether to use it here or keep it global."
+                f"{display_name} is connected for your account (global). "
+                f"Current project: {project.name}; the global connection is "
+                "available here."
             )
 
-        return (
-            f"{display_name} is connected for your account. Tell me what project or "
-            "action should use it."
-        )
+        return f"{display_name} is connected for your account (global)."
 
     def capture_codex_prompt(self, text: str, command: str) -> AssistantResponse | None:
         """If we asked 'what should I send to Codex?', use this turn as the task."""
@@ -2653,7 +4739,12 @@ class AssistantRuntime:
         )
 
     def respond_to_codex_intent(
-        self, text: str, command: str
+        self,
+        text: str,
+        command: str,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+        include_current_task: bool = True,
     ) -> AssistantResponse | None:
         """Turn a plain-language coding request into a real Codex call.
 
@@ -2673,17 +4764,25 @@ class AssistantRuntime:
         if not wants_codex:
             return None
 
-        if "codex_cloud" not in self.current_connected_services():
+        if "codex_cloud" not in self.current_connected_services(project_id):
             step = _connector_connect_prompt("codex_cloud")
             return AssistantResponse(
                 face_state=FaceState.FOCUSED,
                 caption="Codex",
-                speech=f"I can hand that to Codex, but it's not connected yet. {step}",
+                speech=(
+                    "I can hand that to Codex, but not from this scope. "
+                    f"{self.connector_scope_refusal('codex_cloud', project_id)} {step}"
+                ),
             )
 
         if coding_prompt is not None:
             return self.respond_with_codex(
-                self._codex_request_with_context(coding_prompt)
+                self._codex_request_with_context(
+                    coding_prompt,
+                    project_id=project_id,
+                    include_current_task=include_current_task,
+                ),
+                project_id=project_id,
             )
 
         # "use codex for this task" from a live task capsule: dispatch the
@@ -2708,7 +4807,13 @@ class AssistantRuntime:
             speech="On it. What should I send to Codex? Describe the task or paste the code.",
         )
 
-    def _codex_request_with_context(self, prompt: str) -> ServiceRequest:
+    def _codex_request_with_context(
+        self,
+        prompt: str,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+        include_current_task: bool = True,
+    ) -> ServiceRequest:
         """Scope a Codex dispatch to the current project and task.
 
         The connector only sees what the server chooses to send; this is where
@@ -2720,7 +4825,7 @@ class AssistantRuntime:
         profile = self.ensure_user_profile_memory()
         if profile is not None and user_profile_has_details(profile):
             context_lines.append(f"User profile:\n{profile.content.strip()[:600]}")
-        project = self.current_project()
+        project = self.project_for_context(project_id)
         if project is not None:
             line = f"Project: {project.name}"
             if project.description:
@@ -2738,7 +4843,7 @@ class AssistantRuntime:
                 plan_note = _find_plan_note(notes)
                 if plan_note is not None and plan_note.body.strip():
                     context_lines.append(f"Plan:\n{plan_note.body.strip()[:600]}")
-        task = self.current_task()
+        task = self.current_task() if include_current_task else None
         if task is not None:
             context_lines.append(f"Current task: {task.objective}")
         if not context_lines:
@@ -2948,24 +5053,46 @@ class AssistantRuntime:
             )
 
         if is_autopilot_stop_phrase(text, active=self.autopilot_loop.active):
-            if (
-                self.task_repository is not None
-                and self.task_user_id is not None
-                and self.autopilot_loop.task_id
-            ):
-                self.task_repository.update_current(
-                    user_id=self.task_user_id,
-                    status="paused",
-                    blocker="Autopilot stopped by conversation.",
+            with self._autopilot_loop_lock:
+                self.autopilot_loop.active = False
+                cycle_in_flight = self.autopilot_loop.cycle_in_flight
+                stopped_task = self.autopilot_loop.task
+                if not cycle_in_flight:
+                    if (
+                        self.task_repository is not None
+                        and self.task_user_id is not None
+                        and self.autopilot_loop.task_id
+                    ):
+                        self.task_repository.update_current(
+                            user_id=self.task_user_id,
+                            status="paused",
+                            blocker="Autopilot stopped by conversation.",
+                        )
+                    restored_task = self._restore_preserved_autopilot_task()
+                    self.autopilot_loop = AutopilotLoopState()
+                else:
+                    restored_task = None
+            if cycle_in_flight:
+                return AssistantResponse(
+                    face_state=FaceState.WORKING,
+                    caption="Autopilot stopping",
+                    speech=(
+                        "Stop is set. The in-flight cycle will finish, then I "
+                        "will restore your task capsule and dispatch nothing else."
+                    ),
+                    content=stopped_task or None,
                 )
-            stopped_task = self.autopilot_loop.task
-            self.autopilot_loop = AutopilotLoopState()
             return AssistantResponse(
                 face_state=FaceState.DONE,
                 caption="Autopilot stopped",
                 speech=(
                     "Autopilot is stopped. I put the tools down and kept the "
                     "log instead of freewheeling in the vents."
+                    + (
+                        " Your task capsule is back exactly where I found it."
+                        if restored_task is not None
+                        else ""
+                    )
                 ),
                 content=stopped_task if stopped_task else None,
             )
@@ -3031,17 +5158,66 @@ class AssistantRuntime:
             )
 
         candidate = selection.candidate
+        preserved_task_id, preserved_task_status = (
+            self._autopilot_task_to_preserve()
+        )
         task = self._create_autopilot_task(candidate)
         self.autopilot_loop = AutopilotLoopState(
             active=True,
             task_id=task.id,
             task=candidate.task,
+            preserved_task_id=preserved_task_id,
+            preserved_task_status=preserved_task_status,
         )
 
         # With a delegate attached the loop actually runs the choose → delegate
         # → validate → commit → log cycle; without one it stays honest about
         # only having chosen a task and written the handoff packet.
         if self.autopilot_executor is not None:
+            if self.background_dispatch is not None:
+                try:
+                    run = self.background_dispatch(
+                        f"Autopilot: {candidate.task}",
+                        lambda emit: self.run_autopilot_cycles(
+                            first_candidate=candidate,
+                            first_task=task,
+                            allowed_permissions=allowed_permissions,
+                            skipped=selection.skipped,
+                            emit_progress=emit,
+                        ),
+                        user_id=self.task_user_id,
+                    )
+                except Exception as exc:
+                    self.task_repository.update_current(
+                        user_id=self.task_user_id,
+                        status="blocked",
+                        blocker="Background autopilot dispatch failed.",
+                    )
+                    self._restore_preserved_autopilot_task()
+                    self.autopilot_loop = AutopilotLoopState()
+                    return AssistantResponse(
+                        face_state=FaceState.ERROR,
+                        caption="Autopilot failed",
+                        speech=(
+                            "I could not start the background loop. I restored "
+                            "your task capsule and left the error in content."
+                        ),
+                        content=str(exc),
+                        response_source="server-autopilot-failed",
+                    )
+                run_id = str(getattr(run, "id"))
+                return AssistantResponse(
+                    face_state=FaceState.WORKING,
+                    caption="Autopilot running",
+                    speech=(
+                        "Autopilot is running in the background. Your task "
+                        "capsule is kept safe and comes back when the loop "
+                        "stops. Ask what happened while you were away, or "
+                        "check the work status for live receipts."
+                    ),
+                    content=f"Task: {candidate.task}\nWork run: {run_id}",
+                    response_source="server-autopilot-background-ack",
+                )
             return self.run_autopilot_cycles(
                 first_candidate=candidate,
                 first_task=task,
@@ -3072,9 +5248,35 @@ class AssistantRuntime:
             caption="Autopilot started",
             speech=(
                 "Autopilot is started. I picked one safe backlog task, wrote "
-                "it into the durable log, and made the handoff packet."
+                "it into the durable log, and made the handoff packet. Your "
+                "task capsule is kept safe and comes back when autopilot stops."
             ),
             content=packet,
+        )
+
+    def _autopilot_task_to_preserve(self) -> tuple[str, str]:
+        if self.task_repository is None or self.task_user_id is None:
+            return "", ""
+        current = self.task_repository.get_current(self.task_user_id)
+        if current is None:
+            return "", ""
+        if (
+            current.id == self.autopilot_loop.task_id
+            or current.scope == DEFAULT_LOOP_SCOPE
+        ):
+            return "", ""
+        return current.id, current.status
+
+    def _restore_preserved_autopilot_task(self) -> TaskCapsuleRecord | None:
+        if (
+            self.task_repository is None
+            or not self.autopilot_loop.preserved_task_id
+            or not self.autopilot_loop.preserved_task_status
+        ):
+            return None
+        return self.task_repository.restore_status(
+            task_id=self.autopilot_loop.preserved_task_id,
+            status=self.autopilot_loop.preserved_task_status,
         )
 
     def _create_autopilot_task(self, candidate) -> object:
@@ -3099,6 +5301,31 @@ class AssistantRuntime:
         first_task,
         allowed_permissions: set[str] | None = None,
         skipped: tuple[str, ...] = (),
+        emit_progress: Callable[[str], None] | None = None,
+    ) -> AssistantResponse:
+        try:
+            return self._run_autopilot_cycles(
+                first_candidate=first_candidate,
+                first_task=first_task,
+                allowed_permissions=allowed_permissions,
+                skipped=skipped,
+                emit_progress=emit_progress,
+            )
+        except Exception:
+            with self._autopilot_loop_lock:
+                self.autopilot_loop.cycle_in_flight = False
+                self._restore_preserved_autopilot_task()
+                self.autopilot_loop = AutopilotLoopState()
+            raise
+
+    def _run_autopilot_cycles(
+        self,
+        *,
+        first_candidate,
+        first_task,
+        allowed_permissions: set[str] | None = None,
+        skipped: tuple[str, ...] = (),
+        emit_progress: Callable[[str], None] | None = None,
     ) -> AssistantResponse:
         """Run guarded delegate cycles until stop, failure, or budget.
 
@@ -3125,8 +5352,15 @@ class AssistantRuntime:
         task = first_task
         stop_reason = ""
         cycles_run = 0
+        preserved_task_id = self.autopilot_loop.preserved_task_id
+        preserved_task_status = self.autopilot_loop.preserved_task_status
 
         while True:
+            with self._autopilot_loop_lock:
+                if not self.autopilot_loop.active:
+                    stop_reason = "stopped by request"
+                    break
+                self.autopilot_loop.cycle_in_flight = True
             visited.add(candidate.task)
             next_selection = select_autopilot_candidate(
                 checklist_text=checklist_text,
@@ -3140,6 +5374,8 @@ class AssistantRuntime:
 
             entries = self.task_repository.list_run_entries(task.id)
             packet = format_task_packet(task, entries, agent="codex")
+            if emit_progress is not None:
+                emit_progress(f"cycle started: {candidate.task}")
             result = self.autopilot_executor.run_cycle(
                 task=candidate.task,
                 reason=candidate.reason,
@@ -3150,6 +5386,18 @@ class AssistantRuntime:
             self._record_cycle_activity(candidate, result)
             self._settle_autopilot_task(result)
             results.append((candidate.task, result))
+            with self._autopilot_loop_lock:
+                self.autopilot_loop.cycle_in_flight = False
+            if emit_progress is not None:
+                if result.committed:
+                    emit_progress(
+                        f"cycle committed {result.commit_hash}: {candidate.task}"
+                    )
+                else:
+                    emit_progress(
+                        f"cycle failed: {candidate.task} "
+                        f"({result.status}: {result.detail})"
+                    )
 
             if not result.committed:
                 stop_reason = f"{result.status}: {result.detail}".strip(": ")
@@ -3159,24 +5407,44 @@ class AssistantRuntime:
                 break
             # Honour a stop that arrived while this cycle was running before
             # dispatching anything new.
-            if not self.autopilot_loop.active:
+            with self._autopilot_loop_lock:
+                loop_active = self.autopilot_loop.active
+            if not loop_active:
                 stop_reason = "stopped by request"
                 break
             if next_candidate is None:
                 stop_reason = "backlog exhausted"
                 break
             candidate = next_candidate
-            task = self._create_autopilot_task(candidate)
-            self.autopilot_loop = AutopilotLoopState(
-                active=True,
-                task_id=task.id,
-                task=candidate.task,
-            )
+            with self._autopilot_loop_lock:
+                if not self.autopilot_loop.active:
+                    stop_reason = "stopped by request"
+                    break
+                task = self._create_autopilot_task(candidate)
+                self.autopilot_loop = AutopilotLoopState(
+                    active=True,
+                    task_id=task.id,
+                    task=candidate.task,
+                    preserved_task_id=preserved_task_id,
+                    preserved_task_status=preserved_task_status,
+                )
 
         # The loop is no longer running: leave no active state behind so a later
         # bare "stop" or restart reads a truthful, idle autopilot.
-        self.autopilot_loop = AutopilotLoopState()
-        return self._autopilot_cycle_summary(results, stop_reason, skipped)
+        with self._autopilot_loop_lock:
+            restored_task = self._restore_preserved_autopilot_task()
+            self.autopilot_loop = AutopilotLoopState()
+        response = self._autopilot_cycle_summary(results, stop_reason, skipped)
+        if restored_task is not None:
+            response = replace(
+                response,
+                speech=(
+                    response.speech
+                    + " Your task capsule stayed safe and is back exactly where "
+                    "I found it."
+                ),
+            )
+        return response
 
     def _record_cycle_activity(self, candidate, result: CycleResult):
         assert (
@@ -3186,8 +5454,14 @@ class AssistantRuntime:
         review_result = result.review_result
         if not result.committed:
             # Truthful failure: no rubber-stamp review, say what went wrong and
-            # that the tree was returned to a clean state.
-            review_result = f"{result.status}: {result.detail}"
+            # that the tree was returned to a clean state. Preserve any actual
+            # reviewer reasons instead of replacing them with the cycle status.
+            failure_result = f"{result.status}: {result.detail}"
+            review_result = (
+                f"{review_result}; {failure_result}"
+                if review_result
+                else failure_result
+            )
         return self.autopilot_activity_repository.create(
             user_id=self.autopilot_activity_user_id,
             task=result.task or candidate.task,
@@ -3261,11 +5535,17 @@ class AssistantRuntime:
                 "back the way I found it."
             )
             face_state = FaceState.CONCERNED
+        response_source = (
+            "server-autopilot-summary"
+            if last is not None and last.committed
+            else "server-autopilot-failed"
+        )
         return AssistantResponse(
             face_state=face_state,
             caption="Autopilot ran",
             speech=speech,
             content=content,
+            response_source=response_source,
         )
 
     def respond_to_autopilot_permission_command(
@@ -3519,13 +5799,19 @@ class AssistantRuntime:
         lines.extend(f"- {action}" for action in active)
         return "\n".join(lines)
 
-    def respond_with_mcp_connect_prompt(self) -> AssistantResponse:
+    def respond_with_mcp_connect_prompt(
+        self,
+        *,
+        project_id: str | None = None,
+    ) -> AssistantResponse:
         """Summon the client MCP input card instead of collecting details in chat."""
+        self.prepared_connector_scopes["mcp"] = project_id
+        scope = self.connector_scope_description(project_id)
         return AssistantResponse(
             face_state=FaceState.FOCUSED,
             caption="MCP",
             speech=(
-                "Adding an MCP server — nice, more tools for the pile. "
+                f"Adding an MCP server {scope} — nice, more tools for the pile. "
                 "Fill in the card: a name, plus the stdio command or the "
                 "server URL. I check it before anything runs."
             ),
@@ -3535,6 +5821,8 @@ class AssistantRuntime:
     def admit_mcp_candidate(
         self,
         candidate: ConnectorAdmissionRequest,
+        *,
+        project_id: str | None = None,
     ) -> tuple[ConnectorAdmissionDecision, AssistantResponse]:
         """Evaluate and persist one MCP candidate; shared by text and API paths.
 
@@ -3543,13 +5831,41 @@ class AssistantRuntime:
         """
         decision = evaluate_connector_candidate(candidate)
         proposal = self.persist_connector_admission(candidate, decision)
-        speech = format_connector_admission(decision)
+        content = format_connector_admission(decision)
         if proposal is not None:
-            speech = f"{speech}\n\nSaved connector: {proposal.name} ({proposal.status})"
+            content = f"{content}\n\nSaved connector: {proposal.name} ({proposal.status})"
+        if (
+            decision.is_greenlit
+            and proposal is not None
+            and self.connector_repository is not None
+            and self.connector_user_id is not None
+        ):
+            project = self.project_for_context(project_id)
+            if project_id is not None and project is None:
+                raise ValueError("MCP project scope is unavailable")
+            self.connector_repository.create_connection(
+                user_id=self.connector_user_id,
+                connector_name=proposal.name,
+                project_id=project_id,
+                status="connected",
+            )
+            if project is not None and self.project_repository is not None:
+                self.project_repository.add_connector(project.id, proposal.name)
+            content = (
+                f"{content}\nScope: {self.connector_scope_description(project_id)}"
+            )
+        self.prepared_connector_scopes.pop("mcp", None)
         return decision, AssistantResponse(
             face_state=face_state_for_admission(decision),
             caption=caption_for_admission(decision),
-            speech=speech,
+            speech="Checked it. The admission result and scope are below.",
+            content=content,
+            current_project=(
+                self.project_for_context(project_id).name
+                if project_id is not None
+                and self.project_for_context(project_id) is not None
+                else None
+            ),
         )
 
     def respond_to_mcp_discovery(self, raw_candidate: str) -> AssistantResponse:
@@ -3642,6 +5958,7 @@ class AssistantRuntime:
         *,
         status: str,
         raw_credential: str | None = None,
+        project_id: str | None = None,
     ) -> AssistantResponse:
         connector = self.service_registry.get(connector_name)
         if connector is None:
@@ -3665,6 +5982,32 @@ class AssistantRuntime:
                 speech=(
                     "Connector storage is not attached, so I cannot record "
                     f"{connector_name} as {status}."
+                ),
+            )
+
+        project = self.project_for_context(project_id)
+        if project_id is not None and project is None:
+            return AssistantResponse(
+                face_state=FaceState.CONCERNED,
+                caption="Project unavailable",
+                speech="That project is unavailable for this account, so nothing changed.",
+            )
+
+        existing = self.connector_repository.get_connection(
+            self.connector_user_id,
+            connector_name,
+            project_id=project_id,
+        )
+        if status == "not_connected" and (
+            existing is None or not _connector_connection_is_effectively_connected(existing)
+        ):
+            scope = self.connector_scope_description(project_id)
+            return AssistantResponse(
+                face_state=FaceState.FOCUSED,
+                caption="Connector unchanged",
+                speech=(
+                    f"{connector_display_name(connector_name)} was not connected "
+                    f"{scope}, so nothing changed."
                 ),
             )
 
@@ -3711,23 +6054,54 @@ class AssistantRuntime:
         self.connector_repository.create_connection(
             user_id=self.connector_user_id,
             connector_name=connector_name,
+            project_id=project_id,
             status=status,
             credentials_encrypted=credentials_encrypted,
             credential_salt=credential_salt,
         )
+        if (
+            status == "connected"
+            and project is not None
+            and self.project_repository is not None
+        ):
+            self.project_repository.add_connector(project.id, connector_name)
+        self.prepared_connector_scopes.pop(connector_name, None)
 
         # Codex Cloud is a delegated coding tool, not Blob's brain. Connecting it
         # must not replace the reasoning provider — Blob keeps its own (Ollama)
         # brain and calls Codex as a friend via the `/codex` command. The stored
         # key is only used to authenticate codex_cloud connector actions.
 
-        verb = "connected" if status == "connected" else "disconnected"
+        scope = self.connector_scope_description(project_id)
         suffix = " Your key is stored encrypted." if credentials_encrypted else ""
+        if status == "connected":
+            speech = f"{connector_name} is now connected {scope}.{suffix}"
+        else:
+            remaining = self.connector_remaining_scope_description(connector_name)
+            speech = f"{connector_name} is now disconnected {scope}."
+            if remaining:
+                speech = f"{speech} It remains connected {remaining}."
         return AssistantResponse(
             face_state=FaceState.DONE,
             caption="Connector updated",
-            speech=f"{connector_name} is now {verb}.{suffix}",
+            speech=speech,
         )
+
+    def connector_remaining_scope_description(self, connector_name: str) -> str:
+        scopes: list[str] = []
+        if self.connector_repository is None or self.connector_user_id is None:
+            return ""
+        global_connection = self.connector_repository.get_connection(
+            self.connector_user_id,
+            connector_name,
+        )
+        if global_connection is not None and _connector_connection_is_effectively_connected(
+            global_connection
+        ):
+            scopes.append("globally")
+        project_names = self.connector_project_scope_names(connector_name)
+        scopes.extend(f"to project {name}" for name in project_names)
+        return " and ".join(scopes)
 
     def respond_with_connector_connect_help(self, command: str) -> AssistantResponse:
         return AssistantResponse(
@@ -3736,13 +6110,16 @@ class AssistantRuntime:
             speech=connector_command_help(),
         )
 
-    def connector_credentials(self, connector_name: str) -> dict:
+    def connector_credentials(
+        self,
+        connector_name: str,
+        *,
+        project_id: str | None | object = _CURRENT_PROJECT_CONTEXT,
+    ) -> dict:
         """Return decrypted credentials dict for a connector, or {} if unavailable."""
         if self.connector_repository is None or self.connector_user_id is None:
             return {}
-        connection = self.connector_repository.get_connection(
-            self.connector_user_id, connector_name
-        )
+        connection = self.effective_connector_connections(project_id).get(connector_name)
         if connection is None or not connection.credentials_encrypted:
             return {}
         from server.auth.encryption import safe_decrypt_with_salt
@@ -3931,6 +6308,74 @@ def memory_needs_no_reminder_notice(kind: str, content: str) -> bool:
     return False
 
 
+def schedule_cancel_matches(
+    command: str,
+    items: list[ScheduledItemRecord],
+) -> list[ScheduledItemRecord]:
+    if len(items) <= 1:
+        return items
+    query_words = {
+        word
+        for word in re.findall(r"[a-z0-9:]+", command.lower())
+        if word not in {
+            "cancel",
+            "delete",
+            "remove",
+            "stop",
+            "the",
+            "a",
+            "my",
+            "reminder",
+            "routine",
+            "scheduled",
+            "one",
+        }
+    }
+    if not query_words:
+        return items
+    matches: list[ScheduledItemRecord] = []
+    for item in items:
+        haystack = " ".join(
+            (
+                item.spec_text,
+                str(item.action.get("text") or ""),
+                format_scheduled_item(item),
+            )
+        ).lower()
+        if all(word in haystack for word in query_words):
+            matches.append(item)
+    return matches
+
+
+def scheduled_delivery_lateness(
+    scheduled_for: datetime,
+    delivered_at: datetime,
+) -> str:
+    seconds = max(
+        int(
+            (
+                delivered_at.astimezone(UTC) - scheduled_for.astimezone(UTC)
+            ).total_seconds()
+        ),
+        0,
+    )
+    if seconds < 5:
+        return "right on time"
+    if seconds < 60:
+        return f"{seconds} seconds late"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} minute{'s' if minutes != 1 else ''} late"
+    hours = minutes // 60
+    remaining_minutes = minutes % 60
+    if remaining_minutes:
+        return (
+            f"{hours} hour{'s' if hours != 1 else ''} and "
+            f"{remaining_minutes} minute{'s' if remaining_minutes != 1 else ''} late"
+        )
+    return f"{hours} hour{'s' if hours != 1 else ''} late"
+
+
 def can_repeat_exactly(command: str) -> bool:
     return command.strip(" .!?") in {
         "blob",
@@ -4073,6 +6518,21 @@ def can_use_reply_cache(command: str) -> bool:
     return len(normalize_reply_cache_key(command).split()) >= 4
 
 
+MAX_HISTORY_CONTENT_CHARS = 700
+
+
+def history_message_with_content(speech: str, content: str | None) -> str:
+    """Fold shown `content` into the history message so the model remembers
+    what the user actually saw, not just the voice line. Bounded so a big
+    listing cannot drown a small model's context."""
+    if not content:
+        return speech
+    shown = content.strip()
+    if len(shown) > MAX_HISTORY_CONTENT_CHARS:
+        shown = shown[:MAX_HISTORY_CONTENT_CHARS].rstrip() + "\n… (truncated)"
+    return f"{speech}\n[Shown to user]\n{shown}"
+
+
 def normalize_reply_cache_key(text: str) -> str:
     normalized = text.lower().strip()
     normalized = re.sub(r"[^a-z0-9'\s]+", " ", normalized)
@@ -4200,7 +6660,10 @@ def format_connector_statuses(statuses: list[dict[str, object]]) -> str:
 
     lines = ["Connector status:"]
     lines.extend(
-        f"- {connector_display_name(str(item['name']))}: {item['status']}"
+        (
+            f"- {connector_display_name(str(item['name']))}: {item['status']}"
+            f" ({item.get('scope', 'none')})"
+        )
         for item in statuses
     )
     return "\n".join(lines)
@@ -4561,7 +7024,9 @@ def parse_connector_connection_command(
 ) -> str | None:
     for prefix in prefixes:
         if command.startswith(prefix):
-            return command.removeprefix(prefix).strip()
+            return remove_connector_scope_phrases(
+                command.removeprefix(prefix).strip()
+            )
     return None
 
 
@@ -4577,11 +7042,114 @@ def parse_connector_connect_command(
         raw = text[len(prefix):].strip()
         if " key=" in raw:
             parts = raw.split(" key=", maxsplit=1)
-            return parts[0].strip().lower(), parts[1].strip()
+            return (
+                remove_connector_scope_phrases(parts[0].strip().lower()),
+                parts[1].strip(),
+            )
         if raw.lower().startswith("key="):
             return "", raw[len("key="):].strip()
-        return raw.lower().strip(), None
+        return remove_connector_scope_phrases(raw.lower().strip()), None
     return None
+
+
+_CHOICE_INDEX_RE = re.compile(
+    r"^(?:number\s+|option\s+|pick\s+|choose\s+|take\s+)?(\d{1,2})\s*\.?$"
+)
+_ORPHAN_SCOPE_ANSWER_RE = re.compile(
+    r"^(?:[\w\-]{1,40}(?:\s+[\w\-]{1,40}){0,2}\s+only|globally|global)[.!?]?$",
+    re.IGNORECASE,
+)
+_TOPIC_CHANGE_LEADS = (
+    "what",
+    "why",
+    "how",
+    "who",
+    "when",
+    "where",
+    "wait",
+    "actually",
+    "hold on",
+    "never mind that",
+)
+
+
+def _scope_answer_changes_topic(command: str) -> bool:
+    normalized = " ".join(command.lower().strip().split())
+    if not normalized:
+        return False
+    if normalized.endswith("?"):
+        return True
+    if any(
+        normalized == lead or normalized.startswith(f"{lead} ")
+        for lead in _TOPIC_CHANGE_LEADS
+    ):
+        return True
+    if " connect " in f" {normalized} " or normalized.startswith("connect"):
+        return True
+    return len(normalized.split()) >= 7
+
+
+def parse_choice_index(command: str) -> int | None:
+    match = _CHOICE_INDEX_RE.match(command.strip())
+    return int(match.group(1)) if match else None
+
+
+def connector_scope_choice(command: str) -> str | None:
+    normalized = " ".join(command.lower().strip().rstrip("?.!").split())
+    project_phrases = {
+        "this project",
+        "project only",
+        "just this project",
+        "for this project",
+        "to this project",
+        "from this project",
+        "in this project",
+        "for the current project",
+    }
+    global_phrases = {
+        "global",
+        "globally",
+        "for all projects",
+        "everywhere",
+    }
+    if normalized in project_phrases or any(
+        normalized.endswith(f" {phrase}") for phrase in project_phrases
+    ):
+        return "project"
+    if normalized in global_phrases or any(
+        normalized.endswith(f" {phrase}") for phrase in global_phrases
+    ):
+        return "global"
+    return None
+
+
+def _is_disconnect_intent(command: str) -> bool:
+    normalized = " ".join(command.lower().strip().rstrip("?.!").split())
+    return normalized.startswith("disconnect ") or (
+        normalized.startswith("remove ") and " connector" in normalized
+    )
+
+
+def remove_connector_scope_phrases(value: str) -> str:
+    cleaned = value.strip()
+    lowered = cleaned.lower()
+    suffixes = (
+        " for the current project",
+        " for this project",
+        " from this project",
+        " to this project",
+        " in this project",
+        " just this project",
+        " project only",
+        " for all projects",
+        " globally",
+        " global",
+        " everywhere",
+    )
+    for suffix in suffixes:
+        if lowered.endswith(suffix):
+            return cleaned[: -len(suffix)].strip()
+    return cleaned
 
 
 def auth_type_for_runtime_connector(connector_name: str) -> str:
@@ -5012,8 +7580,6 @@ def response_for_connector_execution(
         )
 
     if decision.status == ConnectorExecutionStatus.CONNECTION_REQUIRED:
-        # The gate reason names the internal connector id; keep that for
-        # audit trails but never let it leak into Blob's voice.
         display_name = connector_display_name(decision.connector_name)
         step = _connector_connect_prompt(decision.connector_name) or (
             f"Use the connector prompt for {display_name}. "
@@ -5022,7 +7588,7 @@ def response_for_connector_execution(
         return AssistantResponse(
             face_state=FaceState.CONCERNED,
             caption="Connect first",
-            speech=f"{display_name} is not connected yet. {step}",
+            speech=f"{decision.reason} {step}",
             needs_connect=decision.connector_name,
         )
 
@@ -5336,6 +7902,14 @@ _BARE_ENTER_PROJECT_RE = re.compile(
     re.IGNORECASE,
 )
 _RESERVED_PROJECT_WORDS = {"codex", "claude", "chatgpt", "github"}
+_RENAME_PROJECT_RE = re.compile(
+    r"^rename\s+(?:the\s+)?project(?:\s+(?P<old>.+?))?\s+to\s+(?P<new>.+)$",
+    re.IGNORECASE,
+)
+_RENAME_CURRENT_PROJECT_RE = re.compile(
+    r"^rename\s+(?:it|this|this\s+project|the\s+current\s+project)\s+to\s+(?P<new>.+)$",
+    re.IGNORECASE,
+)
 
 
 def parse_project_command(
@@ -5345,6 +7919,17 @@ def parse_project_command(
 ) -> tuple[str, str] | None:
     raw_text = text.strip().rstrip("?.!").strip()
     command = command.strip().rstrip("?.!").strip()
+
+    exit_phrases = {
+        "leave project",
+        "exit project",
+        "leave the project",
+        "close project",
+        "go global",
+        "back to global",
+    }
+    if command in exit_phrases:
+        return "exit", ""
 
     current_phrases = {
         "project",
@@ -5383,12 +7968,72 @@ def parse_project_command(
         "what is the plan",
         "show the plan",
         "show me the plan",
+    }
+    if command in plan_show_phrases:
+        return "plan_show", ""
+
+    status_phrases = {
+        "how's it going",
+        "hows it going",
+        "how is it going",
+        "how's the project going",
+        "hows the project going",
+        "how is the project going",
+        "project status",
+        "show project status",
         "what's next",
         "whats next",
         "what is next",
     }
-    if command in plan_show_phrases:
-        return "plan_show", ""
+    if command in status_phrases:
+        return "status", ""
+
+    delete_all_phrases = {
+        "delete all",
+        "delete everything",
+        "delete all projects",
+        "delete all my projects",
+        "delete my projects",
+        "remove all projects",
+        "wipe all projects",
+        "wipe the project pile",
+    }
+    if command in delete_all_phrases:
+        return "delete_all", ""
+
+    delete_current_phrases = {
+        "delete it",
+        "delete this project",
+        "delete the project",
+        "delete current project",
+        "remove this project",
+    }
+    if command in delete_current_phrases:
+        return "delete_current", ""
+
+    delete_prefixes = (
+        "delete project ",
+        "/delete project ",
+        "remove project ",
+        "/remove project ",
+        "delete the project ",
+    )
+    for prefix in delete_prefixes:
+        if command.startswith(prefix):
+            name = raw_text[len(prefix):].strip().strip("\"'").strip()
+            return ("delete", name) if name else None
+
+    rename_current_match = _RENAME_CURRENT_PROJECT_RE.match(raw_text)
+    if rename_current_match:
+        new_name = clean_project_name_payload(rename_current_match.group("new"))
+        if new_name:
+            return "rename", f"\n{new_name}"
+    rename_match = _RENAME_PROJECT_RE.match(raw_text)
+    if rename_match:
+        old_name = (rename_match.group("old") or "").strip().strip("\"'").strip()
+        new_name = clean_project_name_payload(rename_match.group("new"))
+        if new_name:
+            return "rename", f"{old_name}\n{new_name}"
 
     project_prefixes = (
         "create project ",
@@ -5445,6 +8090,13 @@ def parse_project_command(
             raw_lower = raw.lower()
             if raw_lower.startswith("add connector "):
                 return "add_connector", raw[len("add connector "):].strip()
+            connector_marker = " add connector "
+            if connector_marker in raw_lower:
+                marker_index = raw_lower.index(connector_marker)
+                project_name = raw[:marker_index].strip()
+                connector_name = raw[marker_index + len(connector_marker):].strip()
+                if project_name and connector_name:
+                    return "add_connector", f"{connector_name} {project_name}"
             if raw_lower.startswith("note "):
                 return "note_in_project", raw.strip()
             return "show", raw
@@ -5475,7 +8127,17 @@ def parse_project_command(
 def clean_project_name_payload(payload: str) -> str:
     name = payload.strip().strip("\"'").strip()
     lowered = name.lower()
-    for lead in ("called ", "named "):
+    leads = (
+        "that is called ",
+        "that's called ",
+        "thats called ",
+        "it is called ",
+        "it's called ",
+        "its called ",
+        "called ",
+        "named ",
+    )
+    for lead in leads:
         if lowered.startswith(lead):
             return name[len(lead):].strip().strip("\"'").strip()
     if lowered in {"called", "named"}:
@@ -5553,7 +8215,7 @@ def format_project_list(projects: list[ProjectRecord]) -> str:
 
 def format_project_detail(
     project: ProjectRecord,
-    connectors: list,
+    connectors: list[str],
     notes: list[ProjectNoteRecord],
 ) -> str:
     lines = [
@@ -5567,7 +8229,7 @@ def format_project_detail(
         lines.append("Overview:")
         lines.extend(f"  {line}" for line in overview_note.body.strip().splitlines())
     if connectors:
-        conn_names = ", ".join(c.connector_name for c in connectors)
+        conn_names = ", ".join(connectors)
         lines.append(f"Connectors: {conn_names}")
     else:
         lines.append("Connectors: none")
@@ -5609,6 +8271,7 @@ _CONNECTOR_DISPLAY_NAMES: dict[str, str] = {
     "codex_cloud": "Codex",
     "elevenlabs": "Blob voice",
     "local_tts": "local voice",
+    "rss": "RSS news",
     "web_search": "web search",
 }
 
@@ -5619,6 +8282,7 @@ _CONNECTOR_LABELS: dict[str, str] = {
     "elevenlabs": "Voice",
     "github": "GitHub",
     "local_tts": "Local Voice",
+    "rss": "RSS News",
     "web_search": "Web Search",
 }
 
@@ -5689,6 +8353,9 @@ _CONNECTOR_ALIASES: dict[str, str] = {
     "file": "files",
     "notes": "notes",
     "note": "notes",
+    "rss": "rss",
+    "rss news": "rss",
+    "news feed": "rss",
     "web search": "web_search",
     "websearch": "web_search",
     "web_search": "web_search",
@@ -6031,8 +8698,8 @@ def guard_unsupported_tool_claim(speech: str) -> str:
             for domain in ("routine", "scheduled job", "daily brief", "every morning")
         ):
             return (
-                "Correction. I did not create a routine or scheduled job. "
-                "No scheduler result yet."
+                "Correction. That model reply did not create a routine or scheduled job. "
+                "No persisted schedule result exists for it."
             )
 
         return "Correction. I do not have a tool result for that yet. No fake searching."
@@ -6110,6 +8777,9 @@ def is_generic_dead_end_speech(speech: str) -> bool:
 
 
 def mentions_connector_or_work_tool(normalized_text: str) -> bool:
+    # Generous on purpose: this matcher only decides that the user's message
+    # is tool-adjacent, which switches OFF the casual name-drop guard. A false
+    # positive here just lets the model answer normally.
     markers = (
         "connect",
         "connector",
@@ -6126,6 +8796,20 @@ def mentions_connector_or_work_tool(normalized_text: str) -> bool:
         "files",
         "read it",
         "send",
+        "search",
+        "codex",
+        "chatgpt",
+        "openai",
+        "notes",
+        "note",
+        "weather",
+        "news",
+        "rss",
+        "voice",
+        "tool",
+        "tools",
+        "mcp",
+        "service",
     )
     return any(marker in normalized_text for marker in markers)
 
@@ -6176,10 +8860,20 @@ def mentions_known_connector_or_service(
     if any(marker in normalized for marker in generic_markers):
         return True
 
+    proper_names = ("codex", "chatgpt", "openai", "github", "git hub", "elevenlabs")
+    for name in proper_names:
+        if re.search(rf"\b{re.escape(name)}\b", normalized):
+            return True
+
+    # Everyday service words (notes, files, weather, calendar, web search…)
+    # only count as a name-drop next to connect-speak. A normal sentence like
+    # "I kept notes on that" must never be treated as connector promotion.
+    if "connect" not in normalized and "hook up" not in normalized:
+        return False
+
     names = set(service_names)
     names.update(_CONNECTOR_ALIASES)
     names.update(connector_display_name(name).lower() for name in service_names)
-    names.update({"github", "git hub", "codex", "chatgpt", "openai", "calendar"})
     for name in names:
         label = str(name).replace("_", " ").lower().strip()
         if label and re.search(rf"\b{re.escape(label)}\b", normalized):

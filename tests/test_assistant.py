@@ -173,7 +173,7 @@ class AssistantSessionTests(unittest.TestCase):
         response = session.respond(parse_terminal_message("/connectors"))
 
         self.assertEqual(response.face_state, FaceState.FOCUSED)
-        self.assertIn("connector.calendar", response.speech)
+        self.assertIn("calendar", response.content or "")
 
     def test_awake_session_routes_open_discussion_to_runtime(self) -> None:
         session = AssistantSession(runtime=FakeRuntime())

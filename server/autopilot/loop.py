@@ -39,6 +39,9 @@ class AutopilotLoopState:
     task_id: str = ""
     activity_id: str = ""
     task: str = ""
+    preserved_task_id: str = ""
+    preserved_task_status: str = ""
+    cycle_in_flight: bool = False
 
 
 @dataclass(frozen=True)

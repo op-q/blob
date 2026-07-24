@@ -2,13 +2,30 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from server.autopilot.executor import (
     AutopilotExecutor,
     CommandResult,
+    REVIEW_MODE_OFF,
+    REVIEW_MODE_REQUIRED,
     autopilot_commit_message,
     build_delegate_packet,
+    review_mode_from_env,
 )
+from server.autopilot.reviewer import AutopilotReview
+
+
+class RecordingReviewer:
+    def __init__(self, verdict: AutopilotReview | None = None) -> None:
+        self.verdict = verdict or AutopilotReview.approve()
+        self.calls: list[dict[str, str]] = []
+
+    def review(self, *, task: str, packet: str, staged_diff: str) -> AutopilotReview:
+        self.calls.append(
+            {"task": task, "packet": packet, "staged_diff": staged_diff}
+        )
+        return self.verdict
 
 
 class FakeRunner:
@@ -17,6 +34,7 @@ class FakeRunner:
         self.status_responses: list[str] = []
         self.delegate_result = CommandResult(exit_code=0, stdout="done")
         self.check_result = CommandResult(exit_code=0, stdout="OK")
+        self.staged_diff = "diff --git a/docs/product/x.md b/docs/product/x.md\n+fixed\n"
         self.commands: list[tuple[str, ...]] = []
 
     def __call__(self, command, *, cwd, timeout) -> CommandResult:
@@ -29,6 +47,8 @@ class FakeRunner:
         if command[:2] == ("git", "status"):
             stdout = self.status_responses.pop(0) if self.status_responses else ""
             return CommandResult(exit_code=0, stdout=stdout)
+        if command[:3] == ("git", "diff", "--cached"):
+            return CommandResult(exit_code=0, stdout=self.staged_diff)
         if command[0] == "git":
             return CommandResult(exit_code=0)
         if command[0] == "delegate":
@@ -41,12 +61,19 @@ class FakeRunner:
         return any(command[: len(prefix)] == prefix for command in self.commands)
 
 
-def make_executor(runner: FakeRunner) -> AutopilotExecutor:
+def make_executor(
+    runner: FakeRunner,
+    *,
+    reviewer: RecordingReviewer | None = None,
+    review_mode: str = REVIEW_MODE_REQUIRED,
+) -> AutopilotExecutor:
     return AutopilotExecutor(
         "/tmp/fake-repo",
         run_command=runner,
         delegate_command=("delegate",),
         check_command=("check",),
+        reviewer=reviewer or RecordingReviewer(),
+        review_mode=review_mode,
     )
 
 
@@ -145,7 +172,8 @@ class AutopilotExecutorUnitTests(unittest.TestCase):
     def test_clean_cycle_commits_and_reports_all_fields(self) -> None:
         runner = FakeRunner()
         runner.status_responses = ["", " M docs/product/x.md\n?? tests/test_new.py\n"]
-        result = make_executor(runner).run_cycle(
+        reviewer = RecordingReviewer()
+        result = make_executor(runner, reviewer=reviewer).run_cycle(
             task="fix docs",
             reason="top of backlog",
             packet="packet",
@@ -157,10 +185,91 @@ class AutopilotExecutorUnitTests(unittest.TestCase):
             result.files_changed, ["docs/product/x.md", "tests/test_new.py"]
         )
         self.assertEqual(result.checks_run, "check: passed")
+        self.assertEqual(result.review_result, "review approved")
         self.assertEqual(result.commit_hash, "abc1234")
         self.assertEqual(result.next_planned_task, "next item")
+        self.assertEqual(len(reviewer.calls), 1)
+        self.assertIn("+fixed", reviewer.calls[0]["staged_diff"])
         self.assertTrue(runner.ran("git", "add", "-A"))
+        self.assertTrue(runner.ran("git", "diff", "--cached"))
         self.assertTrue(runner.ran("git", "commit"))
+
+    def test_required_without_reviewer_refuses_before_delegate(self) -> None:
+        runner = FakeRunner()
+        executor = AutopilotExecutor(
+            "/tmp/fake-repo",
+            run_command=runner,
+            delegate_command=("delegate",),
+            check_command=("check",),
+            review_mode="required",
+        )
+
+        result = executor.run_cycle(
+            task="fix docs",
+            reason="top of backlog",
+            packet="packet",
+        )
+
+        self.assertEqual(result.status, "blocked")
+        self.assertIn("reviewer is required", result.detail)
+        self.assertIn("no reviewer provider", result.detail)
+        self.assertEqual(runner.commands, [])
+
+    def test_reviewer_reject_reverts_with_reasons_and_never_commits(self) -> None:
+        runner = FakeRunner()
+        runner.status_responses = ["", " M docs/product/x.md\n"]
+        reviewer = RecordingReviewer(
+            AutopilotReview.reject("unsafe boundary", "missing regression test")
+        )
+
+        result = make_executor(runner, reviewer=reviewer).run_cycle(
+            task="fix docs",
+            reason="top of backlog",
+            packet="packet",
+        )
+
+        self.assertEqual(result.status, "failed")
+        self.assertIn(
+            "review rejected: unsafe boundary; missing regression test",
+            result.review_result,
+        )
+        self.assertIn("all changes reverted", result.detail)
+        self.assertTrue(runner.ran("git", "restore"))
+        self.assertFalse(runner.ran("git", "commit"))
+
+    def test_off_mode_commits_with_truthful_disabled_result(self) -> None:
+        runner = FakeRunner()
+        runner.status_responses = ["", " M docs/product/x.md\n"]
+        executor = AutopilotExecutor(
+            "/tmp/fake-repo",
+            run_command=runner,
+            delegate_command=("delegate",),
+            check_command=("check",),
+            review_mode="off",
+        )
+
+        result = executor.run_cycle(
+            task="fix docs",
+            reason="top of backlog",
+            packet="packet",
+        )
+
+        self.assertEqual(result.status, "committed")
+        self.assertEqual(result.review_result, "review disabled by owner setting")
+        self.assertFalse(runner.ran("git", "diff", "--cached"))
+        self.assertTrue(runner.ran("git", "commit"))
+
+    def test_review_mode_defaults_and_unknown_values_are_strict(self) -> None:
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(review_mode_from_env(), REVIEW_MODE_REQUIRED)
+        with patch.dict("os.environ", {"BLOB_AUTOPILOT_REVIEW": "off"}, clear=True):
+            self.assertEqual(review_mode_from_env(), REVIEW_MODE_OFF)
+        with patch.dict(
+            "os.environ",
+            {"BLOB_AUTOPILOT_REVIEW": "surprise"},
+            clear=True,
+        ):
+            self.assertEqual(review_mode_from_env(), REVIEW_MODE_REQUIRED)
 
     def test_commit_message_is_bounded_and_prefixed(self) -> None:
         message = autopilot_commit_message("fix   the\nthing")
@@ -216,6 +325,8 @@ class AutopilotExecutorGitTests(unittest.TestCase):
             self.repo,
             delegate_command=(PY, "-c", delegate_script),
             check_command=(PY, "-c", check),
+            reviewer=RecordingReviewer(),
+            review_mode="required",
         )
 
     def test_real_cycle_commits_the_delegate_change(self) -> None:

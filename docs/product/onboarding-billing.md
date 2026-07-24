@@ -63,12 +63,12 @@ or stored results:
 - Responses carry `response_source=server-access-gate`, which lets thin clients
   render the account-access state without inventing entitlement logic.
 
-The gate only applies to authenticated callers on the hosted path. Local or
-offline callers have no user and are never gated. An authenticated caller fails
-closed when `DATABASE_URL` is missing or the entitlement read fails; hosted
-access must be positively authorized. The `account_access` table is writable
-only by the service role, so a user cannot extend their own trial or
-self-promote to a bypass role.
+The gate applies only to the Supabase-authenticated `hosted` deployment
+profile. `local` and owner-token `self_hosted` deployments bypass billing by
+design. A hosted caller fails closed when `DATABASE_URL` is missing or the
+entitlement read fails; hosted access must be positively authorized. The
+`account_access` table is writable only by the service role, so a user cannot
+extend their own trial or self-promote to a bypass role.
 
 ## Subscription
 

@@ -35,6 +35,8 @@ Last checked: 2026-07-10
 
 - Store the ElevenLabs API key only in the server environment.
 - Never expose the API key to mobile, web, logs, or assistant speech.
+- Do not emit credential- or voice-derived fingerprints in health responses,
+  connector results, or diagnostics.
 - Users do not connect ElevenLabs themselves; it is Blob-owned infrastructure like the reasoning provider.
 - `synthesize_speech` is read/generation work and does not require per-call approval.
 

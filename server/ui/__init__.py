@@ -3,6 +3,8 @@
 from .primitives import (
     ActionStyle,
     Block,
+    ChoiceItem,
+    ChoiceListBlock,
     FeedBlock,
     IconName,
     MeterBlock,
@@ -16,6 +18,8 @@ from .primitives import (
 __all__ = [
     "ActionStyle",
     "Block",
+    "ChoiceItem",
+    "ChoiceListBlock",
     "FeedBlock",
     "IconName",
     "MeterBlock",

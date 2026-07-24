@@ -13,12 +13,20 @@ from server.autopilot.guardrails import (
     is_protected_path,
     normalize_repo_path,
 )
+from server.autopilot.reviewer import (
+    AutopilotReview,
+    AutopilotReviewer,
+    UNREADABLE_REVIEWER_VERDICT,
+)
 
 DEFAULT_ALLOWED_BRANCH = "dev"
 DEFAULT_DELEGATE_COMMAND = ("codex", "exec", "--sandbox", "workspace-write")
 DEFAULT_DELEGATE_TIMEOUT_SECONDS = 1800.0
 DEFAULT_CHECK_TIMEOUT_SECONDS = 1200.0
-REVIEW_RESULT_NO_REVIEWER = "guardrails and checks only; reviewer pass not built yet"
+REVIEW_MODE_OFF = "off"
+REVIEW_MODE_REQUIRED = "required"
+REVIEW_RESULT_DISABLED = "review disabled by owner setting"
+REVIEW_RESULT_APPROVED = "review approved"
 
 
 @dataclass(frozen=True)
@@ -99,6 +107,16 @@ def default_check_command(repo_root: Path) -> tuple[str, ...]:
     return (python, "-m", "unittest", "discover", "-s", "tests")
 
 
+def review_mode_from_env() -> str:
+    return normalize_review_mode(os.environ.get("BLOB_AUTOPILOT_REVIEW", ""))
+
+
+def normalize_review_mode(value: str) -> str:
+    if value.strip().lower() == REVIEW_MODE_OFF:
+        return REVIEW_MODE_OFF
+    return REVIEW_MODE_REQUIRED
+
+
 class AutopilotExecutor:
     def __init__(
         self,
@@ -107,6 +125,8 @@ class AutopilotExecutor:
         run_command: Callable[..., CommandResult] = run_subprocess,
         delegate_command: Sequence[str] | None = None,
         check_command: Sequence[str] | None = None,
+        reviewer: AutopilotReviewer | None = None,
+        review_mode: str | None = None,
         allowed_branch: str = DEFAULT_ALLOWED_BRANCH,
         delegate_timeout: float = DEFAULT_DELEGATE_TIMEOUT_SECONDS,
         check_timeout: float = DEFAULT_CHECK_TIMEOUT_SECONDS,
@@ -115,6 +135,12 @@ class AutopilotExecutor:
         self.run_command = run_command
         self.delegate_command = tuple(delegate_command or delegate_command_from_env())
         self.check_command = tuple(check_command or default_check_command(self.repo_root))
+        self.reviewer = reviewer
+        self.review_mode = (
+            review_mode_from_env()
+            if review_mode is None
+            else normalize_review_mode(review_mode)
+        )
         self.allowed_branch = allowed_branch
         self.delegate_timeout = delegate_timeout
         self.check_timeout = check_timeout
@@ -127,6 +153,17 @@ class AutopilotExecutor:
         packet: str,
         next_planned_task: str = "",
     ) -> CycleResult:
+        if self.review_mode == REVIEW_MODE_REQUIRED and self.reviewer is None:
+            return CycleResult(
+                status="blocked",
+                task=task,
+                reason=reason,
+                detail=(
+                    "refusing to run: reviewer is required but no reviewer "
+                    "provider is configured"
+                ),
+                next_planned_task=next_planned_task,
+            )
         branch = self._current_branch()
         if branch != self.allowed_branch:
             return CycleResult(
@@ -219,10 +256,8 @@ class AutopilotExecutor:
             )
         checks_run = f"{checks_label}: passed"
 
-        commit_message = autopilot_commit_message(task)
         add = self._git("add", "-A")
-        commit = self._git("commit", "-m", commit_message)
-        if not add.ok or not commit.ok:
+        if not add.ok:
             self._revert_working_tree()
             return CycleResult(
                 status="failed",
@@ -230,6 +265,64 @@ class AutopilotExecutor:
                 reason=reason,
                 files_changed=[path for path, _ in changed],
                 checks_run=checks_run,
+                detail="staging failed, all changes reverted: " + add.tail(),
+                next_planned_task=next_planned_task,
+            )
+
+        review_result = REVIEW_RESULT_DISABLED
+        if self.review_mode == REVIEW_MODE_REQUIRED:
+            staged_diff = self._git("diff", "--cached")
+            if not staged_diff.ok:
+                self._revert_working_tree()
+                return CycleResult(
+                    status="failed",
+                    task=task,
+                    reason=reason,
+                    files_changed=[path for path, _ in changed],
+                    checks_run=checks_run,
+                    detail=(
+                        "staged diff capture failed, all changes reverted: "
+                        + staged_diff.tail()
+                    ),
+                    next_planned_task=next_planned_task,
+                )
+            try:
+                review = self.reviewer.review(
+                    task=task,
+                    packet=packet,
+                    staged_diff=staged_diff.stdout,
+                )
+                if not isinstance(review, AutopilotReview):
+                    raise TypeError("reviewer returned an invalid verdict")
+            except Exception:
+                review = AutopilotReview.reject(UNREADABLE_REVIEWER_VERDICT)
+            if not review.approved:
+                reasons = "; ".join(review.reasons)
+                review_result = f"review rejected: {reasons}"
+                self._revert_working_tree()
+                return CycleResult(
+                    status="failed",
+                    task=task,
+                    reason=reason,
+                    files_changed=[path for path, _ in changed],
+                    checks_run=checks_run,
+                    review_result=review_result,
+                    detail="review rejected, all changes reverted",
+                    next_planned_task=next_planned_task,
+                )
+            review_result = REVIEW_RESULT_APPROVED
+
+        commit_message = autopilot_commit_message(task)
+        commit = self._git("commit", "-m", commit_message)
+        if not commit.ok:
+            self._revert_working_tree()
+            return CycleResult(
+                status="failed",
+                task=task,
+                reason=reason,
+                files_changed=[path for path, _ in changed],
+                checks_run=checks_run,
+                review_result=review_result,
                 detail="commit failed, all changes reverted: " + commit.tail(),
                 next_planned_task=next_planned_task,
             )
@@ -241,7 +334,7 @@ class AutopilotExecutor:
             reason=reason,
             files_changed=[path for path, _ in changed],
             checks_run=checks_run,
-            review_result=REVIEW_RESULT_NO_REVIEWER,
+            review_result=review_result,
             commit_hash=commit_hash,
             detail="task completed and committed",
             next_planned_task=next_planned_task,

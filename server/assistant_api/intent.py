@@ -101,17 +101,26 @@ NOTE_CAPTURE_KEYWORDS = (
     "remember this",
 )
 
+# Routine phrasing only — bare nouns like "news", "timer", or "alarm" used to
+# hijack plain statements ("the hard part is background timers") into the
+# routine reflex.
 GLOBAL_ROUTINE_KEYWORDS = (
     "daily",
     "every day",
     "every morning",
     "every weekday",
     "weekly",
-    "news",
     "remind me",
     "reminder",
-    "timer",
-    "alarm",
+    "set a timer",
+    "start a timer",
+    "set an alarm",
+    "news briefing",
+    "track news",
+    "news every",
+    "track of the news",
+    "news updates",
+    "news alerts",
 )
 
 

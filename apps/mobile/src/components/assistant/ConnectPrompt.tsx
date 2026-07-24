@@ -9,7 +9,11 @@ import { Input } from "../ui/Input";
 
 type ConnectPromptProps = {
   onAdmitMcp: (fields: BlobMcpAdmitFields) => Promise<void>;
-  onConnect: (connector: string, key: string) => Promise<void>;
+  onConnect: (
+    connector: string,
+    key: string,
+    projectId?: string | null
+  ) => Promise<void>;
   prompt: BlobPrompt | null;
 };
 
@@ -20,6 +24,19 @@ const EMPTY_MCP_FIELDS: BlobMcpAdmitFields = {
   name: "",
   url: ""
 };
+
+function connectScopeCopy(
+  scope: string | null | undefined,
+  projectName: string | null | undefined
+): string {
+  if (scope === "project" && projectName) {
+    return `This connection is for project ${projectName} only.`;
+  }
+  if (scope === "global") {
+    return "This connection is global and can be used inside projects.";
+  }
+  return "Tell Blob whether this is for the current project or global before submitting.";
+}
 
 // Temporary Blob-summoned prompt surface. Secrets go straight from mobile to
 // the user's Blob server; they never pass through chat. The connector label,
@@ -34,7 +51,11 @@ export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptPr
     setKey("");
     setMcpFields(EMPTY_MCP_FIELDS);
     setStatus(null);
-  }, [prompt?.kind === "connect" ? prompt.connector : prompt?.kind]);
+  }, [
+    prompt?.kind === "connect" ? prompt.connector : prompt?.kind,
+    prompt?.kind === "connect" ? prompt.projectId : null,
+    prompt?.kind === "connect" ? prompt.scope : null
+  ]);
 
   if (!prompt) {
     return null;
@@ -58,6 +79,10 @@ export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptPr
     const setMcpField = (field: keyof BlobMcpAdmitFields) => (value: string) =>
       setMcpFields((current) => ({ ...current, [field]: value }));
     const submitMcp = async () => {
+      if (prompt.scope !== "project" && prompt.scope !== "global") {
+        setStatus("Confirm project-only or global with Blob first.");
+        return;
+      }
       if (!mcpFields.name.trim()) {
         setStatus("Give the MCP server a name first.");
         return;
@@ -70,7 +95,10 @@ export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptPr
       setIsSubmitting(true);
       setStatus(null);
       try {
-        await onAdmitMcp(mcpFields);
+        await onAdmitMcp({
+          ...mcpFields,
+          projectId: prompt.projectId
+        });
       } catch (error) {
         setStatus(error instanceof Error ? error.message : "Could not check it.");
       } finally {
@@ -87,6 +115,9 @@ export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptPr
           <Text style={styles.body}>
             Point Blob at the server. It gets checked and saved to the catalog;
             nothing runs without approval.
+          </Text>
+          <Text style={styles.body}>
+            {connectScopeCopy(prompt.scope, prompt.projectName)}
           </Text>
         </View>
         <Input
@@ -158,6 +189,10 @@ export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptPr
     const authType = prompt.authType ?? "api_key";
     const takesKey = authType === "api_key";
     const submit = async () => {
+      if (prompt.scope !== "project" && prompt.scope !== "global") {
+        setStatus("Confirm project-only or global with Blob first.");
+        return;
+      }
       const trimmed = key.trim();
       if (!trimmed) {
         setStatus("Paste the key first.");
@@ -167,7 +202,7 @@ export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptPr
       setIsSubmitting(true);
       setStatus(null);
       try {
-        await onConnect(prompt.connector, trimmed);
+        await onConnect(prompt.connector, trimmed, prompt.projectId);
         setKey("");
       } catch (error) {
         setStatus(error instanceof Error ? error.message : "Could not connect.");
@@ -187,6 +222,9 @@ export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptPr
               This one doesn&apos;t take a pasted key yet. Blob will walk you
               through it when that path is built.
             </Text>
+            <Text style={styles.body}>
+              {connectScopeCopy(prompt.scope, prompt.projectName)}
+            </Text>
           </View>
         </View>
       );
@@ -200,6 +238,9 @@ export function ConnectPrompt({ onAdmitMcp, onConnect, prompt }: ConnectPromptPr
           </Text>
           <Text style={styles.body}>
             Add the key here. Blob stores it on your server, encrypted.
+          </Text>
+          <Text style={styles.body}>
+            {connectScopeCopy(prompt.scope, prompt.projectName)}
           </Text>
           {prompt.keyUrl ? (
             <Pressable

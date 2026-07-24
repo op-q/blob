@@ -165,6 +165,11 @@ CAPABILITY_MARKERS = (
     "what do you do",
     "what you do",
     "what can you do",
+    "what can you actually do",
+    "what can you even do",
+    "what all can you do",
+    "what are you able to do",
+    "what can u do",
     "how can you help",
     "what are you for",
     "curious what you do",
@@ -493,10 +498,8 @@ def global_routine_response(command: str) -> str:
         )
 
     return (
-        "Straight truth: I can't fire reminders on my own yet — no scheduler "
-        "wired into me so far. I can write it down as a note so it doesn't "
-        "get lost, or we spec the routine now and it starts running the day "
-        "I get my timer."
+        "Yep. I can hold a reminder now. Give me a concrete time and what it "
+        "should say; I repeat the resolved clock before anything is saved."
     )
 
 

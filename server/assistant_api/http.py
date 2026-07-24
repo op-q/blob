@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import os
+import secrets
 import sys
 import time
 import uuid
 from dataclasses import dataclass
-from hashlib import sha256
 from typing import Any
 
 # Imported at module level so FastAPI can resolve the `Request` annotation on
@@ -20,6 +22,12 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only without FastAPI
     Request = Any  # type: ignore[assignment, misc]
 
 from server.connectors.policy import mcp_candidate_from_fields, split_csv_field
+from server.autopilot import is_autopilot_start_phrase
+from server.deployment import (
+    operating_mode_from_environment,
+    self_hosted_token_from_environment,
+    self_hosted_token_is_valid,
+)
 
 from .app import ApiApplication, create_app
 from .background_work import WorkRun, WorkRunEvent
@@ -31,6 +39,7 @@ from .security import (
     websocket_origin_allowed,
 )
 from .session import AssistantResponse, FaceState, TerminalMessage
+from .scheduler import DeliveryEnvelope, run_scheduler_loop
 
 SPEECH_AUDIO_TTL_SECONDS = 10 * 60
 ACCESS_GATE_RESPONSE_SOURCE = "server-access-gate"
@@ -88,7 +97,27 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             runtime_for_user=cached_runtime_provider(build_runtime_from_environment)
         )
 
-    fastapi_app = FastAPI(title="Blob Assistant API")
+    @asynccontextmanager
+    async def lifespan(_fastapi_app: Any):
+        stop_event = asyncio.Event()
+        scheduler_task = None
+        if application.scheduler is not None:
+            scheduler_task = asyncio.create_task(
+                run_scheduler_loop(
+                    application.scheduler,
+                    stop_event,
+                    on_ready=application.delivery_notifier.publish,
+                ),
+                name="blob-scheduler",
+            )
+        try:
+            yield
+        finally:
+            if scheduler_task is not None:
+                stop_event.set()
+                await scheduler_task
+
+    fastapi_app = FastAPI(title="Blob Assistant API", lifespan=lifespan)
     fastapi_app.state.blob_application = application
     security_settings = ApiSecuritySettings.from_environment()
     install_api_security(fastapi_app, security_settings)
@@ -105,8 +134,6 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
                 os.environ.get("ELEVENLABS_API_KEY", "").strip()
                 and os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
             ),
-            "elevenlabs_key_fingerprint": fingerprint_env_value("ELEVENLABS_API_KEY"),
-            "elevenlabs_voice_fingerprint": fingerprint_env_value("ELEVENLABS_VOICE_ID"),
         }
 
     @fastapi_app.post("/v1/sessions")
@@ -138,6 +165,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         runtime = _runtime_for_caller(application, caller)
         return {
             "connectors": runtime.connector_statuses(),
+            "connect_scopes": runtime.prepared_connector_scope_payloads(),
         }
 
     @fastapi_app.get("/v1/components")
@@ -186,12 +214,22 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         except Exception:
             body = {}
         raw_key = str((body or {}).get("key") or "").strip() or None
+        project_id = str((body or {}).get("project_id") or "").strip() or None
+        if project_id is not None and runtime.project_for_context(project_id) is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Project scope not found for this account.",
+            )
         response = runtime.respond_to_connector_connection_change(
             connector_name,
             status="connected",
             raw_credential=raw_key,
+            project_id=project_id,
         )
-        final_status = runtime.connector_status_for(connector_name)
+        final_status = runtime.connector_status_for_exact_scope(
+            connector_name,
+            project_id=project_id,
+        )
         if final_status != "connected":
             # The runtime declined to connect (not approved, unknown connector,
             # or the key could not be stored). Surface the reason as an HTTP error
@@ -201,6 +239,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             raise HTTPException(status_code=code, detail=detail)
         return {
             "connector": connector_name,
+            "project_id": project_id,
             "status": final_status,
             "response": assistant_response_to_dict(response),
         }
@@ -220,6 +259,12 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         except Exception:
             body = {}
         body = body or {}
+        project_id = str(body.get("project_id") or "").strip() or None
+        if project_id is not None and runtime.project_for_context(project_id) is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Project scope not found for this account.",
+            )
         name = str(body.get("name") or "").strip()
         if not name:
             raise HTTPException(status_code=400, detail="Give the MCP server a name.")
@@ -241,28 +286,73 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         )
         # Admission only: this records/evaluates the candidate. Tool execution
         # stays behind the connector policy gate and per-call approvals.
-        decision, response = runtime.admit_mcp_candidate(candidate)
+        decision, response = runtime.admit_mcp_candidate(
+            candidate,
+            project_id=project_id,
+        )
         return {
             "name": name,
+            "project_id": project_id,
             "status": decision.status.value,
             "response": assistant_response_to_dict(response),
         }
 
     @fastapi_app.post("/v1/connectors/{connector_name}/disconnect")
-    def disconnect_connector(connector_name: str, request: Request) -> Any:
+    async def disconnect_connector(connector_name: str, request: Request) -> Any:
+        from fastapi import HTTPException
+
         caller = _caller_from_request_if_configured(request)
         access_response = _access_gate_response(caller)
         if access_response is not None:
             return _access_gate_json_response(access_response)
         runtime = _runtime_for_caller(application, caller)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        project_id = str((body or {}).get("project_id") or "").strip() or None
+        if project_id is not None and runtime.project_for_context(project_id) is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Project scope not found for this account.",
+            )
         response = runtime.respond_to_connector_connection_change(
             connector_name,
             status="not_connected",
+            project_id=project_id,
         )
         return {
             "connector": connector_name,
-            "status": runtime.connector_status_for(connector_name),
+            "project_id": project_id,
+            "status": runtime.connector_status_for_exact_scope(
+                connector_name,
+                project_id=project_id,
+            ),
             "response": assistant_response_to_dict(response),
+        }
+
+    @fastapi_app.get("/v1/deliveries")
+    def get_pending_deliveries(request: Request) -> dict[str, object]:
+        caller = _caller_from_request_if_configured(request)
+        access_response = _access_gate_response(caller)
+        if access_response is not None:
+            return {
+                "deliveries": [],
+                "response": assistant_response_to_dict(access_response),
+            }
+        runtime = _runtime_for_caller(application, caller)
+        envelopes = drain_pending_deliveries(
+            application,
+            caller,
+            runtime,
+            chat_logger,
+        )
+        return {
+            "deliveries": delivery_envelopes_to_dicts(
+                envelopes,
+                runtime,
+                speech_audio_cache,
+            )
         }
 
     @fastapi_app.post("/v1/message")
@@ -294,17 +384,33 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             chat_logger.log_response("http.work.ack", response)
             payload = assistant_response_to_dict(response)
             payload["work_run"] = work_run_to_dict(run)
-            return attach_speech_audio(
+            payload = attach_speech_audio(
                 payload,
                 runtime,
+                speech_audio_cache,
+            )
+            return attach_pending_deliveries(
+                payload,
+                application,
+                caller,
+                runtime,
+                chat_logger,
                 speech_audio_cache,
             )
 
         response = runtime.respond(message)
         chat_logger.log_response("http.message.response", response)
-        return attach_speech_audio(
+        payload = attach_speech_audio(
             assistant_response_to_dict(response),
             runtime,
+            speech_audio_cache,
+        )
+        return attach_pending_deliveries(
+            payload,
+            application,
+            caller,
+            runtime,
+            chat_logger,
             speech_audio_cache,
         )
 
@@ -334,6 +440,21 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             chat_logger.log_response("http.locked.nudge", access_response)
             return assistant_response_to_dict(access_response)
         runtime = _runtime_for_caller(application, caller)
+        envelopes = drain_pending_deliveries(
+            application,
+            caller,
+            runtime,
+            chat_logger,
+        )
+        if envelopes:
+            delivery_payloads = delivery_envelopes_to_dicts(
+                envelopes,
+                runtime,
+                speech_audio_cache,
+            )
+            primary = dict(delivery_payloads[0]["response"])
+            primary["deliveries"] = delivery_payloads
+            return primary
         response = runtime.respond_to_idle_nudge()
         chat_logger.log_response("http.nudge.response", response)
         return attach_speech_audio(
@@ -370,9 +491,9 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         # never a bare 4xx/500 the voice loop can't render or speak.
         try:
             form = await request.form()
-        except Exception as exc:
+        except Exception:
             result = {
-                "error": f"Audio upload parsing failed: {exc}",
+                "error": "Audio upload parsing failed.",
                 "transcript": "",
                 "face_state": "error",
                 "caption": "Upload failed",
@@ -426,9 +547,9 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
                         filename,
                     )
                     transcription_completed = True
-                except Exception as exc:
+                except Exception:
                     result = {
-                        "error": f"Transcription failed: {exc}",
+                        "error": "Transcription failed.",
                         "transcript": "",
                         "face_state": "error",
                         "caption": "Transcription failed",
@@ -462,7 +583,7 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
 
         if openai_error is not None and not transcription_completed:
             result = {
-                "error": f"Transcription failed: {openai_error}",
+                "error": "Transcription failed.",
                 "transcript": "",
                 "face_state": "error",
                 "caption": "Transcription failed",
@@ -502,13 +623,29 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
             result = assistant_response_to_dict(response)
             result["transcript"] = transcript
             result["work_run"] = work_run_to_dict(run)
-            return attach_speech_audio(result, runtime, speech_audio_cache)
+            result = attach_speech_audio(result, runtime, speech_audio_cache)
+            return attach_pending_deliveries(
+                result,
+                application,
+                caller,
+                runtime,
+                chat_logger,
+                speech_audio_cache,
+            )
 
         response = runtime.respond(message)
         chat_logger.log_response("http.audio.response", response)
         result = assistant_response_to_dict(response)
         result["transcript"] = transcript
-        return attach_speech_audio(result, runtime, speech_audio_cache)
+        result = attach_speech_audio(result, runtime, speech_audio_cache)
+        return attach_pending_deliveries(
+            result,
+            application,
+            caller,
+            runtime,
+            chat_logger,
+            speech_audio_cache,
+        )
 
     @fastapi_app.websocket("/v1/sessions/{session_id}/stream")
     async def live_session_stream(websocket: WebSocket, session_id: str) -> None:
@@ -570,36 +707,98 @@ def create_fastapi_app(application: ApiApplication | None = None) -> Any:
         for event in session.status_events():
             await websocket.send_json(event.to_dict())
 
-        while True:
-            try:
-                raw_event = await websocket.receive_json()
-            except WebSocketDisconnect:
-                return
+        runtime = session.assistant_session.runtime or _runtime_for_caller(
+            application,
+            caller,
+        )
+        delivery_user_id = delivery_user_id_for(caller, runtime)
+        delivery_queue = (
+            application.delivery_notifier.subscribe(delivery_user_id)
+            if delivery_user_id is not None and application.deliveries is not None
+            else None
+        )
 
-            access_response = _access_gate_response(caller)
-            if access_response is not None:
-                await websocket.send_json(
-                    _access_gate_live_event(access_response, session_id).to_dict()
+        async def send_waiting_deliveries() -> None:
+            if delivery_user_id is None or application.deliveries is None:
+                return
+            envelopes = drain_pending_deliveries(
+                application,
+                caller,
+                runtime,
+                chat_logger,
+            )
+            for envelope in envelopes:
+                for event in session.proactive_response_events(envelope.response):
+                    await websocket.send_json(event.to_dict())
+
+        try:
+            await send_waiting_deliveries()
+            while True:
+                receive_task = asyncio.create_task(websocket.receive_json())
+                notification_task = (
+                    asyncio.create_task(delivery_queue.get())
+                    if delivery_queue is not None
+                    else None
                 )
-                await websocket.close(code=1008)
-                return
+                waiters = {receive_task}
+                if notification_task is not None:
+                    waiters.add(notification_task)
+                done, pending = await asyncio.wait(
+                    waiters,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for pending_task in pending:
+                    pending_task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
 
-            if not isinstance(raw_event, dict):
-                events = [
-                    LiveServerEvent(
-                        "error",
-                        {
-                            "code": "invalid_event",
-                            "message": "Live stream events must be JSON objects.",
-                            "session_id": session_id,
-                        },
+                if notification_task is not None and notification_task in done:
+                    access_response = _access_gate_response(caller)
+                    if access_response is not None:
+                        await websocket.send_json(
+                            _access_gate_live_event(access_response, session_id).to_dict()
+                        )
+                        await websocket.close(code=1008)
+                        return
+                    await send_waiting_deliveries()
+
+                if receive_task not in done:
+                    continue
+                try:
+                    raw_event = receive_task.result()
+                except WebSocketDisconnect:
+                    return
+
+                access_response = _access_gate_response(caller)
+                if access_response is not None:
+                    await websocket.send_json(
+                        _access_gate_live_event(access_response, session_id).to_dict()
                     )
-                ]
-            else:
-                events = session.handle_client_event(raw_event)
+                    await websocket.close(code=1008)
+                    return
 
-            for event in events:
-                await websocket.send_json(event.to_dict())
+                if not isinstance(raw_event, dict):
+                    events = [
+                        LiveServerEvent(
+                            "error",
+                            {
+                                "code": "invalid_event",
+                                "message": "Live stream events must be JSON objects.",
+                                "session_id": session_id,
+                            },
+                        )
+                    ]
+                else:
+                    events = session.handle_client_event(raw_event)
+
+                for event in events:
+                    await websocket.send_json(event.to_dict())
+        finally:
+            if delivery_queue is not None and delivery_user_id is not None:
+                application.delivery_notifier.unsubscribe(
+                    delivery_user_id,
+                    delivery_queue,
+                )
 
     return fastapi_app
 
@@ -622,6 +821,70 @@ def assistant_response_to_dict(response: Any) -> dict[str, object]:
         "response_source": getattr(response, "response_source", None),
     }
     add_visual_response_fields(payload, response)
+    return payload
+
+
+def delivery_user_id_for(caller: CallerContext, runtime: Any) -> str | None:
+    return caller.user_id or getattr(runtime, "schedule_user_id", None)
+
+
+def drain_pending_deliveries(
+    application: ApiApplication,
+    caller: CallerContext,
+    runtime: Any,
+    chat_logger: ChatSessionLogger,
+) -> list[DeliveryEnvelope]:
+    user_id = delivery_user_id_for(caller, runtime)
+    if user_id is None or application.deliveries is None:
+        return []
+    envelopes = application.deliveries.drain(user_id)
+    for envelope in envelopes:
+        chat_logger.log_response("http.schedule.delivery", envelope.response)
+    return envelopes
+
+
+def delivery_envelopes_to_dicts(
+    envelopes: list[DeliveryEnvelope],
+    runtime: Any,
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry],
+) -> list[dict[str, object]]:
+    payloads = []
+    for envelope in envelopes:
+        response_payload = attach_speech_audio(
+            assistant_response_to_dict(envelope.response),
+            runtime,
+            speech_audio_cache,
+        )
+        payloads.append(
+            {
+                "id": envelope.delivery.id,
+                "scheduled_for": envelope.delivery.scheduled_for,
+                "response": response_payload,
+            }
+        )
+    return payloads
+
+
+def attach_pending_deliveries(
+    payload: dict[str, object],
+    application: ApiApplication,
+    caller: CallerContext,
+    runtime: Any,
+    chat_logger: ChatSessionLogger,
+    speech_audio_cache: dict[str, SpeechAudioCacheEntry],
+) -> dict[str, object]:
+    envelopes = drain_pending_deliveries(
+        application,
+        caller,
+        runtime,
+        chat_logger,
+    )
+    if envelopes:
+        payload["deliveries"] = delivery_envelopes_to_dicts(
+            envelopes,
+            runtime,
+            speech_audio_cache,
+        )
     return payload
 
 
@@ -676,12 +939,13 @@ def background_ack_response(run: WorkRun) -> Any:
 
 
 def should_start_background_work(text: str, body: dict[str, Any]) -> bool:
-    if bool(body.get("background")):
-        return True
-
     command = text.strip().lower()
     if not command or is_connect_setup_text(command):
         return False
+    if is_autopilot_start_phrase(command):
+        return False
+    if bool(body.get("background")):
+        return True
 
     return any(marker in command for marker in BACKGROUND_WORK_MARKERS)
 
@@ -801,8 +1065,6 @@ def synthesize_speech_audio(
         audio_id = cache_speech_audio(speech_audio_cache, audio_bytes, mime_type)
         print(
             f"{provider} speech audio ready: "
-            f"key={result.data.get('api_key_fingerprint', '')} "
-            f"voice={result.data.get('voice_fingerprint', '')} "
             f"model={result.data.get('model_id', '')} "
             f"bytes={len(audio_bytes)}",
             file=sys.stderr,
@@ -816,14 +1078,9 @@ def synthesize_speech_audio(
             "model_id": str(result.data.get("model_id") or ""),
         }
 
-    detail = str(result.data.get("detail") or "").strip()
-    detail_suffix = f" detail={detail}" if detail else ""
     print(
         f"{provider} speech audio unavailable: {result.status.value} "
-        f"({result.summary}) "
-        f"key={result.data.get('api_key_fingerprint', '')} "
-        f"voice={result.data.get('voice_fingerprint', '')}"
-        f"{detail_suffix}",
+        f"({result.summary})",
         file=sys.stderr,
     )
     return {
@@ -867,13 +1124,6 @@ def reasoning_provider_status() -> str:
     if os.environ.get("OPENAI_API_KEY", "").strip():
         return "openai"
     return "offline_or_stored"
-
-
-def fingerprint_env_value(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
-        return ""
-    return sha256(value.encode("utf-8")).hexdigest()[:10]
 
 
 def component_to_dict(component: Any) -> dict[str, object]:
@@ -925,16 +1175,55 @@ def _runtime_for_caller(application: ApiApplication, caller: CallerContext) -> A
 
 
 def _caller_from_request_if_configured(request: Any) -> CallerContext:
-    """Return the verified Supabase caller, or a local anonymous caller when auth is off."""
+    """Resolve one caller through the selected deployment's identity boundary."""
+    mode = operating_mode_from_environment()
+    if mode == "local":
+        return CallerContext(user_id=None)
+
+    from fastapi import HTTPException
+
+    if mode == "self_hosted":
+        if not self_hosted_token_is_valid():
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Self-hosted Blob requires BLOB_SELF_HOSTED_TOKEN with at "
+                    "least 32 characters."
+                ),
+            )
+        auth_header = request.headers.get("authorization", "")
+        scheme, separator, token = auth_header.partition(" ")
+        token = token.strip()
+        if scheme.lower() != "bearer" or not separator or not token:
+            raise HTTPException(
+                status_code=401,
+                detail="Self-hosted owner token required.",
+            )
+        expected_token = self_hosted_token_from_environment()
+        if not secrets.compare_digest(token, expected_token):
+            raise HTTPException(
+                status_code=401,
+                detail="Self-hosted owner token rejected.",
+            )
+        user_id = (
+            os.environ.get("ASSISTANT_LOCAL_USER_ID", "local-terminal").strip()
+            or "local-terminal"
+        )
+        return CallerContext(user_id=user_id)
+
     supabase_url = os.environ.get("SUPABASE_URL", "").strip()
     supabase_key = (
         os.environ.get("SUPABASE_PUBLISHABLE_KEY")
         or os.environ.get("SUPABASE_ANON_KEY", "")
     ).strip()
     if not supabase_url or not supabase_key:
-        return CallerContext(user_id=None)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Hosted Blob requires SUPABASE_URL and a Supabase publishable key."
+            ),
+        )
 
-    from fastapi import HTTPException
     from server.auth.supabase import SupabaseAuthClient
     from server.auth.services import AuthProviderError
 
@@ -952,14 +1241,16 @@ def _caller_from_request_if_configured(request: Any) -> CallerContext:
 def _caller_is_entitled(caller: CallerContext) -> bool:
     """Whether an authenticated caller may use Blob right now.
 
-    The gate only bites for authenticated callers on the hosted path (Supabase
-    + Postgres configured). Local/offline callers have no ``user_id`` and are
-    always entitled, so nothing here runs in the terminal/dev path. An
-    authenticated hosted caller must be positively authorized by the database;
-    missing configuration or an infrastructure error fails closed.
+    The gate only bites for authenticated callers in ``hosted`` mode.
+    ``local`` and owner-token ``self_hosted`` are single-owner profiles and
+    always bypass billing. An authenticated hosted caller must be positively
+    authorized by the database; missing configuration or an infrastructure
+    error fails closed.
     """
-    if caller.user_id is None:
+    if operating_mode_from_environment() != "hosted":
         return True
+    if caller.user_id is None:
+        return False
 
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if not database_url:

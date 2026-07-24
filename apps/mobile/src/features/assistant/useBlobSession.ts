@@ -42,7 +42,11 @@ export type BlobSessionState = {
   pressBlob: () => Promise<void>;
   sendTextMessage: (text: string) => Promise<void>;
   sleepBlob: () => Promise<void>;
-  triggerConnect: (connector: string, key: string) => Promise<void>;
+  triggerConnect: (
+    connector: string,
+    key: string,
+    projectId?: string | null
+  ) => Promise<void>;
   triggerMcpAdmit: (fields: BlobMcpAdmitFields) => Promise<void>;
   wakeBlob: () => Promise<void>;
 };
@@ -368,20 +372,11 @@ export function useBlobSession({
 
     if (result.needsConnect) {
       const connector = result.needsConnect;
-      // "mcp" is a server sentinel for the MCP input card, not a catalog row.
-      if (connector === "mcp") {
-        setPrompt({
-          authType: "mcp",
-          connector,
-          kind: "connect",
-          label: "MCP server"
-        });
-        return;
-      }
       setPrompt({
+        authType: connector === "mcp" ? "mcp" : undefined,
         connector,
         kind: "connect",
-        label: connector.replace(/_/g, " ")
+        label: connector === "mcp" ? "MCP server" : connector.replace(/_/g, " ")
       });
       if (!apiUrl) {
         return;
@@ -399,7 +394,10 @@ export function useBlobSession({
                 connector,
                 keyUrl: info.keyUrl,
                 kind: "connect",
-                label: info.label ?? current.label
+                label: info.label ?? current.label,
+                projectId: info.connectProjectId,
+                projectName: info.connectProjectName,
+                scope: info.connectScope
               }
             : current
         );
@@ -865,7 +863,11 @@ export function useBlobSession({
     sleep
   ]);
 
-  const triggerConnect = useCallback(async (connector: string, key: string) => {
+  const triggerConnect = useCallback(async (
+    connector: string,
+    key: string,
+    projectId?: string | null
+  ) => {
     if (!isSignedIn || !apiUrl) {
       setPrompt({ kind: "offline", label: "set EXPO_PUBLIC_BLOB_API_URL" });
       return;
@@ -874,7 +876,13 @@ export function useBlobSession({
     clearIdleTimer();
     applyFaceState("thinking");
 
-    const result = await connectConnector(apiUrl, accessToken, connector, key);
+    const result = await connectConnector(
+      apiUrl,
+      accessToken,
+      connector,
+      key,
+      projectId
+    );
     if (!result.accessRequired) {
       setPrompt(null);
     }

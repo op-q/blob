@@ -28,6 +28,11 @@ type CreateLiveSessionResponse = {
 
 const SOCKET_OPEN = 1;
 const SOCKET_CLOSING = 2;
+type NativeWebSocketConstructor = new (
+  url: string,
+  protocols: string | string[] | null,
+  options: { headers: Record<string, string> } | null
+) => WebSocket;
 
 export function useBlobLiveSession({
   accessToken,
@@ -102,7 +107,16 @@ export function useBlobLiveSession({
           onEventRef.current(event);
         }
 
-        const socket = new WebSocket(toWebSocketUrl(apiUrl, nextSessionId));
+        // React Native supports request headers in its third constructor
+        // argument, although the shared DOM TypeScript declaration omits it.
+        const NativeWebSocket = WebSocket as unknown as NativeWebSocketConstructor;
+        const socket = new NativeWebSocket(
+          toWebSocketUrl(apiUrl, nextSessionId),
+          null,
+          accessToken
+            ? { headers: { Authorization: `Bearer ${accessToken}` } }
+            : null
+        );
         socketRef.current = socket;
 
         socket.onopen = () => {

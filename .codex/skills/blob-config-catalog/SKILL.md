@@ -14,7 +14,7 @@ description: >
 
 Every configuration axis: name → default → where read → class. SKILL.md holds
 the most-touched vars and the checklists; the FULL table is in `reference.md`
-(open it for anything not listed here). Verified 2026-07-03 by grepping the
+(open it for anything not listed here). Verified 2026-07-20 by grepping the
 live tree — regenerate with the Provenance commands when in doubt.
 
 **Never write secret values anywhere.** `.env*` is gitignored; production
@@ -30,13 +30,25 @@ secrets go through `fly secrets set` (owner-only).
 
 | Var | Default | Read at | Notes |
 |---|---|---|---|
+| `BLOB_MODE` | `local` | `server/deployment.py`, `server/assistant_api/http.py`, `server/assistant_api/bootstrap.py` | `local` = keyless SQLite; `hosted` = Supabase/Postgres entitlement; `self_hosted` = SQLite + owner bearer |
+| `BLOB_SELF_HOSTED_TOKEN` | "" (invalid) | `server/deployment.py`, `server/assistant_api/http.py` | Required in `self_hosted`; at least 32 characters; protects HTTP and WebSocket callers |
+| `BLOB_BRAIN_PROVIDER` | "" (compatibility chain) | `server/assistant_api/bootstrap.py` | Explicit `offline`, `ollama`, `openai`, or `anthropic`; selected paid providers fail closed when unconfigured |
 | `OLLAMA_MODEL` | "" (Ollama off) | `server/reasoning/ollama_provider.py` | Preferred local brain selector |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | same | `https://ollama.com` = direct cloud (needs `OLLAMA_API_KEY`; num_predict floor 512 kicks in) |
 | `OLLAMA_NUM_PREDICT` | 120 (cloud min 512 ENFORCED) | `:193` | See incident #3, `blob-debugging-playbook` |
 | `OPENAI_API_KEY` | "" | openai_provider, http.py (Whisper) | Hosted reasoning + audio transcription fallback |
 | `ASSISTANT_MODEL` | `gpt-5.4-mini` | `openai_provider.py` | OpenAI model override |
+| `ANTHROPIC_API_KEY` | "" | `server/reasoning/anthropic_provider.py` | Anthropic Messages API brain credential |
+| `ANTHROPIC_MODEL` | `claude-sonnet-5` | same | Anthropic brain model override |
+| `BLOB_ALLOWED_ROOTS` | "" (workers disabled) | `server/workers/config.py` | Comma/newline-separated absolute roots; broad and sensitive roots are rejected |
+| `BLOB_DEFAULT_WORKER` / `BLOB_DEFAULT_WORKER_MODE` | `codex` / `inspect` | same | Explicit local-worker defaults; command syntax still names worker and access mode |
+| `BLOB_REQUIRE_APPROVAL_FOR_WRITES` / `BLOB_REQUIRE_APPROVAL_FOR_EXECUTION` | true / true | same | Independent edit and execute approval gates |
+| `BLOB_WORKER_TIMEOUT_SECONDS` / `BLOB_WORKER_OUTPUT_LIMIT` | 1800 / 50000 | same | Subprocess timeout and persisted-output bound |
 | `ASSISTANT_API_HOST` / `ASSISTANT_API_PORT` | `127.0.0.1` / 8000 (`PORT` fallback) | `http.py:711-717` | LAN phone: host `0.0.0.0`; Fly: 0.0.0.0:8080 |
 | `ASSISTANT_DB_PATH` | `data/assistant.sqlite3` | `server/storage/database.py` | `/data/assistant.sqlite3` in the container |
+| `BLOB_SCHEDULER_TICK_SECONDS` | 30 | `server/assistant_api/scheduler.py` | API scheduler poll interval; invalid/non-positive values fall back |
+| `BLOB_SCHEDULER_CATCHUP_MAX` | 6h | same | Maximum catch-up lateness; accepts seconds or s/m/h suffixes |
+| `BLOB_AUTOPILOT_REVIEW` | `required` | `server/autopilot/executor.py` | `off` skips review explicitly; unknown values stay strict and require an online reviewer |
 | `BLOB_ENCRYPTION_KEY` | "" — required for credential storage | `server/auth/encryption.py` | Fernet master key; missing → loud failure on connect (by design) |
 | `BLOB_DEV` | "" | `runtime.py` | `1` = show `[brain unavailable — …]` in-reply; UNDOCUMENTED in .env.example |
 | `ASSISTANT_ALLOWED_ORIGINS` | `*` | `server/assistant_api/security.py` | CORS + WS origin list; prod locked in fly.toml |
@@ -52,7 +64,7 @@ secrets go through `fly secrets set` (owner-only).
 - **experimental** — temporary or feature-flag-ish; expect replacement.
 - **ops-only** — consumed by CLI/doctor/scripts, not the server process.
 
-## Undocumented-but-live knobs (as of 2026-07-03)
+## Undocumented-but-live knobs (as of 2026-07-20)
 
 Missing from `.env.example` but read by code — the drift list:
 `CODEX_MODEL` (default `gpt-4o-mini`, `server/connectors/codex_cloud.py:16`),

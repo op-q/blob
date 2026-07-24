@@ -12,6 +12,7 @@ from .execution import (
     ConnectorPolicyGate,
 )
 from .notes import InMemoryNotesStore, NoteRecord, NotesConnector, NotesStore
+from .rss import RssConnector, RssItem
 from .services import (
     ActionParameter,
     ServiceAction,
@@ -40,6 +41,8 @@ __all__ = [
     "NoteRecord",
     "NotesConnector",
     "NotesStore",
+    "RssConnector",
+    "RssItem",
     "ServiceAction",
     "ServiceActivityEvent",
     "ServiceConnector",

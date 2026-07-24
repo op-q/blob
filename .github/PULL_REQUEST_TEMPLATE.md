@@ -16,9 +16,9 @@
 
 ## Documentation And Risk
 
-- [ ] The pull request targets `dev` (unless this is an owner-approved release PR)
+- [ ] The pull request targets `dev` (unless this is a maintainer-approved release PR)
 - [ ] User-facing or architectural behavior is documented in the same change
 - [ ] No secrets, generated caches, or unrelated cleanup are included
-- [ ] Owner-gated files/actions and rollout steps are called out below
+- [ ] Security-sensitive files/actions and rollout steps are called out below
 
-<!-- Note owner approvals, migrations, deployment needs, compatibility risk, or none. -->
+<!-- Note migrations, permissions, deployment needs, compatibility risk, or none. -->

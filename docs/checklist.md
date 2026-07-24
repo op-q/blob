@@ -23,6 +23,35 @@ Use it like this:
 - Full AI-created plans live in `docs/plans/`; keep this checklist as the
   tactical mirror, not the only copy of a detailed plan.
 
+## Open-Source Release
+
+- [x] Replace the proprietary repository license and package metadata with
+  MIT.
+- [x] Add third-party font notices, a trademark policy, public contribution
+  guidance, issue forms, and an open-source security policy.
+- [x] Remove the tracked runtime database, ignore nested runtime databases,
+  and remove internal dashboard/account identifiers from the public README.
+- [x] Add a public privacy route and align stale trial, price, contact, and
+  production-origin copy.
+- [x] Patch known npm/pnpm production advisories and add Dependabot plus
+  CodeQL configuration.
+- [ ] Have the hosted terms and privacy notice reviewed by qualified counsel
+  before treating them as legal compliance advice **(owner)**.
+- [x] Decide whether the Gmail author/committer address embedded in 109 of the
+  repository's original 110 commits may become public: the owner chose to
+  replace it with GitHub noreply before publication.
+- [x] Prepare, execute, and independently verify the one-time history rewrite
+  that replaces the private email and bookmark identifiers and removes the
+  historical runtime database.
+- [x] Publish the sanitized repository and verify its public refs, Git object
+  database, GitHub secret-scanning alerts, and community profile.
+- [x] Remove exception details and credential-derived ElevenLabs fingerprints
+  from public responses and diagnostics, with regression coverage.
+- [x] Protect `main` against deletion and force pushes, require release pull
+  requests and passing checks, and make it the default branch.
+- [ ] Tag the first public release after CI and CodeQL pass on GitHub
+  **(owner)**.
+
 ## Current Sprint: Next-Week MVP Demo (target ~2026-07-09)
 
 Goal: a showable Blob — real Android build talking to a hosted API, one
@@ -85,6 +114,9 @@ account, key, or approval and cannot be finished by an agent alone.
    - [x] "Keep improving yourself while I'm away" starts a supervised loop
      demo; never-touch list at minimum strongly documented, enforced where
      feasible.
+   - [x] Executor-backed API loops dispatch as background work runs with
+     per-cycle progress, truthful failed status, and conversation-reachable
+     stop between cycles; direct runtimes without the seam remain inline.
 10. [ ] Mobile polish pass: face presence (Rive if ready, blank reserve if
     not), content rendering, one-screen feel.
     - [x] Server-informed connector card: `/v1/connectors` rows carry
@@ -155,17 +187,28 @@ account, key, or approval and cannot be finished by an agent alone.
      parsing is unavailable or malformed (form-parse failures and missing
      audio fields return error/face/speech payloads, not bare 4xx/500).
    - [x] Let capability/status/tool questions interrupt the pending-name flow.
-   - [ ] Keep autopilot from silently replacing the user's active task.
+   - [x] Keep autopilot from silently replacing the user's active task
+     (preserve id/status before the autopilot capsule, restore the exact prior
+     active/paused/blocked state on every loop end).
    - [x] Move memory/notes/task result rows out of `speech` and into
      `content` (also fixed repeat-dedup dropping contract fields).
    - [x] Add an AI manual-test logging checklist so future validation records
      response source, state fields, persisted state, and exact evidence.
    - [x] Scripted terminal regression runner + probe lanes
      (`scripts/terminal_shakeout.py`, `docs/validation/probes/`).
+   - [x] Conversation core upgrade from the 2026-07-17 live-log failures:
+     history now carries shown `content` to the model (no more "delete all"
+     amnesia), real project delete/rename with server-owned yes/no
+     confirmation and model grounding, `choice_list` numbered pick-lists for
+     connectors and scope questions (terminal numbers + mobile scrollable
+     rows), scope answers accept the project's actual name / "1"/"2" / bare
+     "project", and `/connectors`+`/components` data moved out of `speech`
+     into `content` (plan:
+     `docs/plans/conversation-core-upgrade-plan-2026-07-17.md`).
 12. Docs organization:
    - [x] Create `docs/plans/` for full AI-created plans and move the recovered
      mobile-first MVP plan there.
-   - [x] Create `docs/users/maintainer/memory.md` for durable owner/developer
+   - [x] Create `docs/users/maintainer/memory.md` for durable maintainer
      workflow memory.
    - [x] Rename the oversized save/version-history file to
      `docs/saves/current-handoff.md` and move older message-log rows into
@@ -190,20 +233,47 @@ flows share a spine: one scheduler + one card vocabulary.
      string-`content` backward-compat and tests.
    - [x] Mobile renders the block channel as cards (first real client).
 2. Phase 2 — Flow 1 demoable (Jul 15–21):
-   - [ ] Minimal user/project-set trigger, no hardcoded default time (shared
+   - [x] Minimal user/project-set trigger, no hardcoded default time (shared
      scheduler seam; also powers Flow 2).
-   - [ ] News source connector + service doc + model curation builder.
-   - [ ] Weather + calendar blocks in the briefing; conversation-set briefing
-     spec with global vs project-scoped resolution.
+     - [x] User-owned scheduler spine: confirmed capture, durable records,
+       API tick, claim-once jobs, and honest pending delivery.
+     - [x] Read-only scheduled briefing action uses the same prepare/delivery
+       seam, with no default time.
+     - [x] Associate schedules with a project target during briefing/task
+       integration.
+   - [x] Keyless, connect-gated RSS news connector + service doc + model
+     rank/dedup/summarize curation builder.
+   - [x] Weather + calendar blocks in the briefing; source set derived from
+     connected services globally or the live project's services + Overview.
+     Persistent conversation-set specs remain deferred.
+   - [x] Deterministic on-demand briefing turn proven through the terminal
+     session harness; data stays in `blocks`, never `speech`.
 3. Phase 3 — Flow 2 front half (Jul 22–28):
-   - [ ] Real multi-item task queue (add/list) rendered as cards.
-   - [ ] Schedule tasks for later on the shared scheduler.
-   - [ ] Project status ("how's it going + next") as cards; Codex-usage meter.
+   - [x] Real multi-item task queue (add/list/complete/cancel) rendered as cards.
+   - [x] Schedule tasks for later on the shared scheduler; fires deliver a due
+     prompt and never execute work.
+   - [x] Project status ("how's it going + next") as cards; truthful retained-
+     runtime Codex dispatch stat (no quota-backed meter exists).
 4. Phase 4 — Headline + polish (Jul 29–31):
-   - [ ] Token-reset ping (push-to-phone; honest prompt fallback).
-   - [ ] Bank scheduled tasks → GitHub branch (reuse GitHub connector +
-     autopilot loop).
+   - [x] User-set token-back ping with confirm-before-persist and an honest
+     banked-task prompt fallback; on-demand "what's banked" works without a
+     schedule. OS push and real budget-signal detection remain out of scope.
+   - [x] Task-due consent dispatches stored task/project context through the
+     existing Codex gates; Codex proposed files flow into the approval-gated
+     GitHub branch/PR request with zero connector activity before consent.
    - [ ] Both flows rehearsed end-to-end on a real mobile build.
+5. Work order F — project-scoped keys/MCP
+   (`docs/plans/project-scoped-connectors-plan-2026-07-14.md`):
+   - [x] Phase 0 bug slice: exit-to-global phrases (intercepted before name
+     capture), `project <name> add connector <x>` parse matches its help
+     text, honest connect speech (no unbuilt isolation promise).
+   - [x] Scope column on `user_connector_connections` (SQLite + Supabase
+     0021, NULL = global; existing rows unchanged).
+   - [x] Effective-scope execution gate: global ∪ active-project
+     connections; project keys invisible elsewhere with truthful refusals;
+     scheduled/queued fires use the captured project; grounding shows scope.
+   - [x] Connect flows ask the scope question (never a silent default);
+     MCP admit accepts an optional validated project scope.
 
 ## Milestone 1: Baseline Stabilization
 
@@ -462,15 +532,22 @@ permission.
   Windows PowerShell.
 - [ ] Add signed release artifacts and checksum verification behind the hosted
   desktop installer.
-- [ ] Add a first local worker/agent handoff adapter around the `/task packet`
-  format.
+- [x] Add the first local worker boundary: typed Codex CLI, Claude CLI, and
+  optional Ollama adapters behind path admission, subprocess timeouts,
+  redacted evidence, explicit inspect/edit/execute modes, and persisted runs.
+  Inspect is immediate, edit needs approval, and execute fails closed until a
+  named bounded workflow allowlist exists.
+- [x] Define and enforce all three owner deployment profiles: keyless local
+  computer, Supabase/Postgres mobile cloud with the owner `admin` billing
+  bypass, and token-protected SQLite self-hosted server. Cross-deployment state
+  and project-file continuity remain a separate follow-up.
 - [ ] Add durable task/routine records with owner, objective, scope, status,
   schedule, approval policy, and recent run log.
-- [ ] Add a scheduler worker for narrow local routines.
+- [x] Add a scheduler worker for narrow local routines.
 - [ ] Add budget and rate limits per routine and connector.
 - [ ] Add user-visible "what are you doing / waiting on" activity summaries.
 - [ ] Add stop/pause controls for any autonomous routine.
-- [ ] Make background/scheduled jobs claim-once and retryable with persisted
+- [x] Make background/scheduled jobs claim-once and retryable with persisted
   `status`, `attempts`, `run_after`, and `last_error`.
 - [ ] Add audit retention rules for connector reads, writes, approvals, and
   routine runs.
@@ -498,7 +575,7 @@ CI -> staging -> manual prod, with Blob keeping its own local brain.
 - [ ] Roll the speech/content split through notes, calendar, and memory results.
 - [ ] Render server-owned `content` in mobile, desktop, and web, not just
   terminal (mobile done 2026-07-07; desktop and web still open).
-- [ ] Add project-scoped vs global connectors with `[global]` / `[project:X]`
+- [x] Add project-scoped vs global connectors with `[global]` / `[project:X]`
   context selection.
 - [x] Add a GitHub connector that turns a Blob/Codex diff into a branch and PR
   (`read_repo` + approval-gated `open_pr`; files extracted from the latest
@@ -572,7 +649,7 @@ Safety rails (required before wide execution):
 
 Scope:
 
-- [ ] Add project-scoped vs global connectors with `[global]` /
+- [x] Add project-scoped vs global connectors with `[global]` /
   `[project:X]` context selection.
 - [ ] Add per-project connector autonomy levels (safe by default, tunable by
   talking to Blob).
@@ -617,8 +694,14 @@ Multi-step work:
 
 - [ ] Compose multi-step plans across connectors: read -> draft -> approve ->
   write, with each step visible.
-- [ ] Grow the background work lane into durable queued task records that
-  survive restarts and resume from stored state.
+- [x] Add durable conversational queued task records that survive restarts,
+  support project scope, and link to confirmed schedules.
+- [x] Let a drained task-due prompt resume stored queue work only after an
+  explicit yes, through the existing Codex connection and approval gates; the
+  fire itself never executes and a decline leaves the row queued.
+- [ ] Grow the background work lane so execution can resume autonomously from
+  stored queue state; current due follow-through is conversational and
+  consent-gated.
 - [ ] Add scheduled routines that run from records with owner, schedule,
   approval policy, and run log.
 - [ ] Add proactive follow-ups when watched work changes state ("your PR went
@@ -630,8 +713,11 @@ Multi-step work:
 - [ ] Add the reset-aware dispatcher: banked work orders × available service
   budget → existing delegation paths, one activity row per dispatch, no
   speculative token spending.
-- [ ] Add delegation adapters for owner-machine coding workers (`codex exec`,
-  Claude CLI) behind the same executor guardrails as connectors.
+- [x] Add delegation adapters for owner-machine coding workers (`codex exec`,
+  Claude CLI, optional Ollama wrapper) behind a dedicated local-worker policy
+  boundary with explicit selection, allowlisted roots, approval gates, and
+  durable run evidence. This is intentionally separate from connector
+  credentials and remote connector execution.
 - [ ] Prove the loop: bank two coding tasks in the evening, Blob spends the
   overnight Codex reset, truthful morning summary from the activity log.
 
@@ -724,9 +810,10 @@ The loop:
 - [x] Validation gate: unittest, typecheck, build, and repo checks must pass
   before commit; failures loop back or block with a truthful report. (Executor
   runs the check command and reverts on red; the loop stops without thrash.)
-- [ ] Reviewer pass: automated code review with risk-tiered findings;
-  low-risk findings fixed automatically, higher-risk ones queued for the
-  owner. (Plan Phase D.)
+- [x] Reviewer pass: one strict review-only reasoning call sees the full staged
+  diff after checks and before commit; malformed/partial/reject verdicts fail
+  closed, revert, and keep reasons in the activity row. The protected-path
+  guard runs first. V1 has no automatic fix/retry loop (Phase D, 2026-07-14).
 - [x] Commit step: clear messages, `dev`-only guard, never force/rewrite.
   (Executor branch guard + git denylist; local `dev` commit only.)
 - [x] Activity log records per task: task, reason, files changed, checks
@@ -734,9 +821,10 @@ The loop:
   persisted, not in-memory.
 - [x] "What happened while I was away" conversation summary generated from
   the activity log.
-- [x] Start/stop by conversation: "keep improving yourself" begins the loop,
-  "stop"/"pause" halts it immediately; blocked states report what they are
-  waiting on.
+- [x] Start/stop by conversation: "keep improving yourself" immediately
+  acknowledges an executor-backed background work run; "stop"/"pause" lets an
+  in-flight cycle finish but prevents the next dispatch, and blocked/failed
+  states report truthfully through the work run.
 
 Done when: a full away-session produces N completed tasks on `dev` with
 passing checks, an honest activity log, zero never-touch violations, and a

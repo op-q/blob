@@ -35,11 +35,14 @@ from .loop import (
     requested_permission_for_autopilot,
     select_autopilot_candidate,
 )
+from .reviewer import AutopilotReview, AutopilotReviewer
 
 __all__ = [
     "BacklogCandidate",
     "AutopilotExecutor",
     "AutopilotLoopState",
+    "AutopilotReview",
+    "AutopilotReviewer",
     "CommandResult",
     "CycleResult",
     "DEFAULT_LOOP_NEXT_ACTION",

@@ -42,7 +42,7 @@ docs/
   services/
   users/
     README.md
-    l-lifbom/
+    maintainer/
       memory.md
     templates/
       memory.md

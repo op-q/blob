@@ -19,6 +19,16 @@ New to the project, read these first, in order:
 4. `product/roadmap.md` — phase order and the V1 definition of done.
 5. `checklist.md` — the tactical, living checkpoint list.
 
+## Project Policies
+
+- [`../LICENSE`](../LICENSE) — MIT license for Blob's original work.
+- [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) — bundled
+  dependency and asset notices.
+- [`../.github/CONTRIBUTING.md`](../.github/CONTRIBUTING.md) — contribution
+  workflow and validation expectations.
+- [`../.github/SECURITY.md`](../.github/SECURITY.md) — private vulnerability
+  reporting and testing rules.
+
 ## Layout
 
 ```text
@@ -41,6 +51,11 @@ docs/
 
 - `server-first.md` — the server is the assistant operator; the model is a
   replaceable reasoning adapter behind server policy.
+- `deployment-profiles.md` — the local computer, mobile-cloud hosted, and
+  owner self-hosted profiles, including identity, billing, storage, and
+  no-sync boundaries.
+- `local-operator.md` — private local mode, brain/worker/connector/runtime
+  boundaries, approved roots, and worker evidence.
 - `minimal-db.md` — current minimal DB schema and local setup, kept aligned with
   the Supabase migrations.
 - `dynamic-connectors.md` — dynamic connector runtime so Blob does not grow one
@@ -103,6 +118,8 @@ External service and connector reference docs. New real connectors must follow
 
 - `codex.md` — Codex web/cloud, local CLI/app boundaries, GitHub PR path, and
   Blob connector status.
+- `cli-workers.md` — local Codex, Claude Code, and optional Ollama worker
+  configuration, permissions, failure modes, and validation.
 - `elevenlabs.md` — ElevenLabs text-to-speech configuration, boundaries, and failure modes.
 - `github.md` — GitHub scopes, read/write actions, and approval rules for the doer loop.
 - `google-calendar.md` — Calendar scopes, actions, approvals, failure modes.
@@ -175,7 +192,7 @@ Lightweight cross-agent handoff files:
 
 Durable user/developer workflow memory. Keep this folder free of secrets.
 
-- `users/l-lifbom/memory.md` — owner/developer collaboration, planning, and
+- `users/maintainer/memory.md` — maintainer collaboration, planning, and
   validation preferences.
 - `users/templates/memory.md` — template for future dev-user memory files.
 

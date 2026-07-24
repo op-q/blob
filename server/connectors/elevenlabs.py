@@ -6,7 +6,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from hashlib import sha256
 
 from .audio_effects import apply_robot_voice_filter, robot_filter_enabled
 from .services import (
@@ -155,9 +154,6 @@ class ElevenLabsConnector:
                 "provider": "elevenlabs",
                 "audio_bytes": audio_bytes,
                 "mime_type": "audio/mpeg",
-                "voice_id": voice_id,
-                "voice_fingerprint": fingerprint(voice_id),
-                "api_key_fingerprint": fingerprint(api_key),
                 "model_id": model_id,
                 "output_format": output_format,
                 "text_length": len(text),
@@ -205,8 +201,6 @@ class ElevenLabsConnector:
             return tts_error_result(
                 summary=f"elevenlabs failed with HTTP {error.code}.",
                 error="http_error",
-                api_key=api_key,
-                voice_id=voice_id,
                 status=error.code,
                 detail=read_error_body(error),
             )
@@ -214,24 +208,18 @@ class ElevenLabsConnector:
             return tts_error_result(
                 summary="elevenlabs could not be reached.",
                 error="network_error",
-                api_key=api_key,
-                voice_id=voice_id,
                 detail=str(error.reason),
             )
         except TimeoutError:
             return tts_error_result(
                 summary="elevenlabs timed out.",
                 error="timeout",
-                api_key=api_key,
-                voice_id=voice_id,
             )
 
         if status >= 400:
             return tts_error_result(
                 summary=f"elevenlabs failed with HTTP {status}.",
                 error="http_error",
-                api_key=api_key,
-                voice_id=voice_id,
                 status=status,
             )
 
@@ -239,8 +227,6 @@ class ElevenLabsConnector:
             return tts_error_result(
                 summary="elevenlabs returned empty audio.",
                 error="empty_audio",
-                api_key=api_key,
-                voice_id=voice_id,
             )
 
         return audio_bytes
@@ -255,8 +241,6 @@ def tts_error_result(
     *,
     summary: str,
     error: str,
-    api_key: str = "",
-    voice_id: str = "",
     status: int | None = None,
     detail: str = "",
 ) -> ServiceResult:
@@ -268,10 +252,6 @@ def tts_error_result(
         data["status"] = status
     if detail:
         data["detail"] = detail
-    if api_key:
-        data["api_key_fingerprint"] = fingerprint(api_key)
-    if voice_id:
-        data["voice_fingerprint"] = fingerprint(voice_id)
     return ServiceResult(summary=summary, data=data, status=ServiceResultStatus.FAILED)
 
 
@@ -280,7 +260,3 @@ def read_error_body(error: urllib.error.HTTPError) -> str:
         return error.read().decode("utf-8", errors="replace")[:500]
     except Exception:
         return ""
-
-
-def fingerprint(value: str) -> str:
-    return sha256(value.encode("utf-8")).hexdigest()[:10]

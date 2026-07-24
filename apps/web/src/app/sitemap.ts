@@ -8,6 +8,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   return [
     { url: toUrl("/"), priority: 1 },
+    { url: toUrl("/privacy"), priority: 0.3 },
     { url: toUrl("/terms"), priority: 0.3 }
   ];
 }

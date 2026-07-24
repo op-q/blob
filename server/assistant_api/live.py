@@ -56,6 +56,15 @@ class LiveConversationSession:
             )
         ]
 
+    def proactive_response_events(
+        self,
+        response: AssistantResponse,
+    ) -> list[LiveServerEvent]:
+        return [
+            self._face_event(response),
+            self._response_event(response),
+        ]
+
     def handle_client_event(
         self,
         raw_event: dict[str, object],
@@ -520,8 +529,13 @@ def assistant_response_payload(
         "face_state": response.face_state.value,
         "caption": response.caption,
         "speech": response.speech,
+        "content": response.content,
+        "blocks": response.blocks,
         "user_id": response.user_id,
         "session_id": response.session_id or fallback_session_id,
+        "needs_connect": response.needs_connect,
+        "current_project": response.current_project,
+        "response_source": response.response_source,
     }
     add_visual_response_fields(payload, response)
     return payload

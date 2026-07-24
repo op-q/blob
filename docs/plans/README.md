@@ -57,23 +57,44 @@ review. The proposal fields and evaluation rules live in
 `docs/dev/autonomous-agent-workflow.md`.
 
 ## Active
-
+- [`project-scoped-connectors-plan-2026-07-14.md`](./project-scoped-connectors-plan-2026-07-14.md)
+  — work order F (next Codex work order): per-project key/MCP isolation —
+  nullable connection scope (migration 0021), effective-scope execution
+  gate, connect flows that ask the scope question, plus the Phase 0 bug
+  slice (exit-to-global phrase, add-connector parse, honest connect speech).
 - [`mobile-first-mvp-plan-2026-07-07.md`](./mobile-first-mvp-plan-2026-07-07.md)
   — the current handoff path. All code phases done (web connect-panel
   removed 2026-07-08). Remaining: phone LAN rehearsal (owner), test `.riv`
   on a dev build (owner/designer).
 - [`autopilot-completion-plan-2026-07-07.md`](./autopilot-completion-plan-2026-07-07.md)
-  — activated 2026-07-08; Phases A (Fable-patch reconcile + retire) and C
-  (sprint-first ranking) done. Next: Phase B loop→executor wiring. Also
-  holds the duplicate-`0011_` migration-numbering owner decision.
+  — activated 2026-07-08; Phases A, C, D, and E are done, while Phase B is
+  partial. Next agent-buildable slice: move cycle execution into the
+  background lane; output-only delegation remains deprioritized. Phase F is
+  the owner-watched away demo. Also holds the duplicate-`0011_`
+  migration-numbering owner decision.
+- [`scheduler-and-routines-plan-2026-07-07.md`](./scheduler-and-routines-plan-2026-07-07.md)
+  — work order A of the morning-briefing sprint: Phases 1–4 are complete
+  locally as of 2026-07-13; Phases 5–6 remain deferred. Pinned defaults live
+  in the morning-briefing plan's Fable architecture decision section.
 - [`docs-organization-plan-2026-07-07.md`](./docs-organization-plan-2026-07-07.md)
   — checklist/docs split.
 - [`local-model-dev-lane-plan-2026-07-10.md`](./local-model-dev-lane-plan-2026-07-10.md)
   — optional self-hosted (Ollama) coding-model lane: Track A adds a risk-limited
-  local-model tier to the agent workflow; Track B is the local-coding-worker
-  Blob feature reusing the delegate/validation indirection.
+  local-model tier to the agent workflow; Track B's first inspect-only worker
+  slice now lives in the generic local-worker boundary, while a live low-risk
+  model run and safe patch/application mechanism remain open.
 
 ## Done
+
+- [`three-deployment-profiles-plan-2026-07-20.md`](./three-deployment-profiles-plan-2026-07-20.md)
+  — completed 2026-07-20: local computer, Supabase/Postgres mobile cloud, and
+  owner-token self-hosted server profiles, with future subscription code kept
+  intact and cross-deployment continuity named as follow-up.
+
+- [`local-private-operator-plan-2026-07-20.md`](./local-private-operator-plan-2026-07-20.md)
+  — completed 2026-07-20: generic Codex/Claude/Ollama CLI workers, Anthropic
+  brain, explicit brain/local-mode selection, filesystem and approval
+  boundaries, durable run evidence, and the local-private operating guide.
 
 - [`ai-agent-workflow-plan-2026-07-10.md`](./ai-agent-workflow-plan-2026-07-10.md)
   — completed 2026-07-10: Codex Sol / Claude Fable division of work, the
@@ -98,9 +119,6 @@ decisions, and a kickoff prompt for a fresh agent.
   becomes usable in conversation. Closes checklist M9. The most direct path to
   "use anything, help with anything."
 
-- [`scheduler-and-routines-plan-2026-07-07.md`](./scheduler-and-routines-plan-2026-07-07.md)
-  — reminders/routines that actually fire: durable schedule storage, tick
-  engine, honest late delivery, approval-aware scheduled actions.
 - [`companion-concurrency-plan-2026-07-07.md`](./companion-concurrency-plan-2026-07-07.md)
   — talking while working: unlock read-only work parallelism, named
   threads, proactive follow-ups, the blind-log-review evidence run.

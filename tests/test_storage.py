@@ -2,6 +2,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 from server.connectors.builtin import default_connectors
@@ -15,6 +16,10 @@ from server.storage import (
     ConnectorDefinitionRecord,
     ConnectorRepository,
     MemoryRepository,
+    ProjectRepository,
+    QueuedTaskRecord,
+    QueuedTaskRepository,
+    ScheduledItemRepository,
     TaskCapsuleRecord,
     TaskRepository,
     UserRecord,
@@ -96,6 +101,7 @@ class StorageTests(unittest.TestCase):
                 "github",
                 "local_tts",
                 "notes",
+                "rss",
                 "weather",
                 "web_search",
             ],
@@ -112,6 +118,10 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(
             [action.name for action in repository.actions_for("notes")],
             ["append", "create", "list", "search", "update"],
+        )
+        self.assertEqual(
+            [action.name for action in repository.actions_for("rss")],
+            ["read_feed"],
         )
         self.assertEqual(
             [action.name for action in repository.actions_for("web_search")],
@@ -163,6 +173,227 @@ class StorageTests(unittest.TestCase):
 
         self.assertEqual(updated_connection_id, connection_id)
         self.assertEqual(repository.connected_service_names("user-1"), set())
+
+    def test_connector_connections_support_global_and_project_scopes(self) -> None:
+        UserRepository(self.connection).upsert(
+            UserRecord(id="user-1", display_name="O")
+        )
+        registry = ServiceRegistry()
+        for connector in default_connectors():
+            registry.register(connector)
+        repository = ConnectorRepository(self.connection)
+        repository.seed_from_registry(registry)
+        projects = ProjectRepository(self.connection)
+        alpha = projects.create(user_id="user-1", name="alpha")
+        beta = projects.create(user_id="user-1", name="beta")
+
+        global_id = repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            status="connected",
+            external_account_label="global",
+        )
+        alpha_id = repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            project_id=alpha.id,
+            status="connected",
+            external_account_label="alpha",
+        )
+        repository.create_connection(
+            user_id="user-1",
+            connector_name="calendar",
+            project_id=alpha.id,
+            status="connected",
+        )
+        updated_alpha_id = repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            project_id=alpha.id,
+            status="connected",
+            external_account_label="alpha-updated",
+        )
+
+        self.assertNotEqual(global_id, alpha_id)
+        self.assertEqual(updated_alpha_id, alpha_id)
+        self.assertEqual(
+            repository.get_connection("user-1", "github").external_account_label,
+            "global",
+        )
+        self.assertEqual(
+            repository.get_connection(
+                "user-1",
+                "github",
+                project_id=alpha.id,
+            ).external_account_label,
+            "alpha-updated",
+        )
+        self.assertEqual(
+            repository.global_connected_service_names("user-1"),
+            {"github"},
+        )
+        self.assertEqual(
+            repository.project_connected_service_names("user-1", alpha.id),
+            {"calendar", "github"},
+        )
+        self.assertEqual(
+            repository.effective_connected_service_names("user-1", alpha.id),
+            {"calendar", "github"},
+        )
+        self.assertEqual(
+            repository.effective_connected_service_names("user-1", beta.id),
+            {"github"},
+        )
+        self.assertEqual(
+            [row.project_id for row in repository.list_connections_for_user("user-1")],
+            [None],
+        )
+
+    def test_project_scoped_connection_cascades_without_touching_global(self) -> None:
+        UserRepository(self.connection).upsert(
+            UserRecord(id="user-1", display_name="O")
+        )
+        registry = ServiceRegistry()
+        for connector in default_connectors():
+            registry.register(connector)
+        repository = ConnectorRepository(self.connection)
+        repository.seed_from_registry(registry)
+        project = ProjectRepository(self.connection).create(
+            user_id="user-1",
+            name="alpha",
+        )
+        repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            status="connected",
+        )
+        repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            project_id=project.id,
+            status="connected",
+        )
+
+        with self.connection:
+            self.connection.execute("DELETE FROM projects WHERE id = ?", (project.id,))
+
+        self.assertIsNotNone(repository.get_connection("user-1", "github"))
+        self.assertIsNone(
+            repository.get_connection(
+                "user-1",
+                "github",
+                project_id=project.id,
+            )
+        )
+
+    def test_existing_global_connector_rows_upgrade_without_behavior_change(self) -> None:
+        UserRepository(self.connection).upsert(
+            UserRecord(id="user-1", display_name="O")
+        )
+        registry = ServiceRegistry()
+        for connector in default_connectors():
+            registry.register(connector)
+        repository = ConnectorRepository(self.connection)
+        repository.seed_from_registry(registry)
+        original_id = repository.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            status="connected",
+            external_account_label="legacy-global",
+        )
+
+        with self.connection:
+            self.connection.execute(
+                "ALTER TABLE user_connector_connections RENAME TO scoped_source"
+            )
+            self.connection.execute(
+                """
+                CREATE TABLE user_connector_connections (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    connector_name TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'not_connected',
+                    external_account_label TEXT,
+                    credentials_encrypted TEXT,
+                    credential_salt TEXT,
+                    connect_url TEXT,
+                    connected_account_label TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE (user_id, connector_name),
+                    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+                    FOREIGN KEY (connector_name)
+                        REFERENCES connector_definitions (name) ON DELETE CASCADE
+                )
+                """
+            )
+            self.connection.execute(
+                """
+                INSERT INTO user_connector_connections
+                    (
+                        id, user_id, connector_name, status,
+                        external_account_label, credentials_encrypted,
+                        credential_salt, connect_url, connected_account_label,
+                        created_at, updated_at
+                    )
+                SELECT
+                    id, user_id, connector_name, status,
+                    external_account_label, credentials_encrypted,
+                    credential_salt, connect_url, connected_account_label,
+                    created_at, updated_at
+                FROM scoped_source
+                """
+            )
+            self.connection.execute("DROP TABLE scoped_source")
+
+        initialize_database(self.connection)
+        upgraded = ConnectorRepository(self.connection)
+        row = upgraded.get_connection("user-1", "github")
+        project = ProjectRepository(self.connection).create(
+            user_id="user-1",
+            name="alpha",
+        )
+        project_id = upgraded.create_connection(
+            user_id="user-1",
+            connector_name="github",
+            project_id=project.id,
+            status="connected",
+        )
+
+        self.assertEqual(row.id, original_id)
+        self.assertIsNone(row.project_id)
+        self.assertEqual(row.external_account_label, "legacy-global")
+        self.assertNotEqual(project_id, original_id)
+        self.assertEqual(upgraded.connected_service_names("user-1"), {"github"})
+
+    def test_connector_scope_schema_has_cascade_and_coalesce_uniqueness(self) -> None:
+        columns = {
+            row["name"]
+            for row in self.connection.execute(
+                "PRAGMA table_info(user_connector_connections)"
+            )
+        }
+        foreign_keys = self.connection.execute(
+            "PRAGMA foreign_key_list(user_connector_connections)"
+        ).fetchall()
+        index_sql = self.connection.execute(
+            """
+            SELECT sql FROM sqlite_master
+            WHERE type = 'index' AND name = ?
+            """,
+            ("user_connector_connections_scope_idx",),
+        ).fetchone()["sql"]
+
+        self.assertIn("project_id", columns)
+        self.assertTrue(
+            any(
+                row["from"] == "project_id"
+                and row["table"] == "projects"
+                and row["on_delete"] == "CASCADE"
+                for row in foreign_keys
+            )
+        )
+        self.assertIn("COALESCE(project_id, '')", index_sql)
 
     def test_assistant_session_repository_creates_session_for_user(self) -> None:
         UserRepository(self.connection).upsert(
@@ -274,6 +505,236 @@ class StorageTests(unittest.TestCase):
 
         self.assertEqual(repository.get_current("user-1"), second)
         self.assertEqual(repository.get(first.id).status, "stopped")
+
+    def test_task_repository_restores_stopped_capsule_as_only_current(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = TaskRepository(self.connection)
+        preserved = repository.create_current(
+            user_id="user-1",
+            objective="Keep the user's place.",
+        )
+        autopilot = repository.create_current(
+            user_id="user-1",
+            objective="Run autopilot.",
+        )
+
+        restored = repository.restore_status(
+            task_id=preserved.id,
+            status="paused",
+        )
+
+        self.assertEqual(restored.status, "paused")
+        self.assertEqual(repository.get_current("user-1"), restored)
+        self.assertEqual(repository.get(autopilot.id).status, "stopped")
+
+    def test_scheduled_item_repository_round_trips_due_and_advance(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = ScheduledItemRepository(self.connection)
+        scheduled_for = datetime(2026, 7, 13, 16, 0, tzinfo=UTC)
+
+        item = repository.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Remind me to call mom at 6pm.",
+            schedule={"kind": "at", "at": "2026-07-13T18:00:00+02:00"},
+            timezone="Europe/Stockholm",
+            next_fire_at=scheduled_for,
+            action={"type": "speak", "text": "Call mom."},
+        )
+
+        self.assertEqual(repository.list_for_user("user-1"), [item])
+        self.assertEqual(repository.due(datetime(2026, 7, 13, 15, 59, tzinfo=UTC)), [])
+        self.assertEqual(repository.due(scheduled_for), [item])
+
+        advanced = repository.mark_fired(
+            item_id=item.id,
+            fired_at=scheduled_for,
+            next_fire_at=datetime(2026, 7, 14, 16, 0, tzinfo=UTC),
+            last_result="Queued delivery.",
+        )
+
+        self.assertEqual(advanced.status, "active")
+        self.assertEqual(advanced.last_result, "Queued delivery.")
+        self.assertEqual(repository.due(scheduled_for), [])
+
+    def test_queued_task_repository_round_trips_orders_and_updates_status(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        project = ProjectRepository(self.connection).create(
+            user_id="user-1",
+            name="Blob",
+        )
+        repository = QueuedTaskRepository(self.connection)
+
+        first = repository.create(
+            user_id="user-1",
+            project_id=project.id,
+            title="Fix the wake flow",
+            detail="Keep the mic honest.",
+        )
+        second = repository.create(
+            user_id="user-1",
+            title="Write the release note",
+        )
+
+        self.assertEqual(repository.get(first.id), first)
+        self.assertEqual(repository.list_for_user("user-1"), [first, second])
+        self.assertEqual(
+            repository.list_for_project(user_id="user-1", project_id=project.id),
+            [first],
+        )
+
+        scheduled = repository.mark_scheduled(
+            user_id="user-1",
+            task_id=first.id,
+            scheduled_item_id=ScheduledItemRepository(self.connection).create(
+                user_id="user-1",
+                project_id=project.id,
+                kind="scheduled_task",
+                spec_text="Schedule task 1 for tomorrow at 9am.",
+                schedule={"kind": "at", "at": "2026-07-14T09:00:00+02:00"},
+                timezone="Europe/Stockholm",
+                next_fire_at=datetime(2026, 7, 14, 7, 0, tzinfo=UTC),
+                action={"type": "task_due", "task_id": first.id},
+            ).id,
+        )
+        released = repository.release_due_schedule(
+            user_id="user-1",
+            task_id=first.id,
+            scheduled_item_id=scheduled.scheduled_item_id,
+        )
+        rescheduled = repository.mark_scheduled(
+            user_id="user-1",
+            task_id=first.id,
+            scheduled_item_id=scheduled.scheduled_item_id,
+        )
+        completed = repository.complete(user_id="user-1", task_id=first.id)
+        cancelled = repository.cancel(user_id="user-1", task_id=second.id)
+
+        self.assertEqual(scheduled.status, "scheduled")
+        self.assertEqual(released.status, "queued")
+        self.assertIsNone(released.scheduled_item_id)
+        self.assertEqual(rescheduled.status, "scheduled")
+        self.assertEqual(completed.status, "done")
+        self.assertEqual(cancelled.status, "cancelled")
+        self.assertEqual(repository.list_for_user("user-1"), [])
+        self.assertEqual(
+            repository.list_for_user(
+                "user-1",
+                statuses=("queued", "scheduled", "done", "cancelled"),
+            ),
+            [completed, cancelled],
+        )
+
+    def test_queued_task_repository_is_user_scoped(self) -> None:
+        users = UserRepository(self.connection)
+        users.upsert(UserRecord(id="user-1", display_name="O"))
+        users.upsert(UserRecord(id="user-2", display_name="P"))
+        repository = QueuedTaskRepository(self.connection)
+        task = repository.create(user_id="user-1", title="Private task")
+
+        self.assertIsNone(repository.get_for_user("user-2", task.id))
+        self.assertIsNone(repository.cancel(user_id="user-2", task_id=task.id))
+        self.assertEqual(repository.get(task.id).status, "queued")
+
+    def test_scheduled_item_repository_pause_cancel_and_one_shot_completion(self) -> None:
+        UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))
+        repository = ScheduledItemRepository(self.connection)
+        scheduled_for = datetime(2026, 7, 13, 16, 0, tzinfo=UTC)
+        item = repository.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Call mom.",
+            schedule={"kind": "at", "at": "2026-07-13T18:00:00+02:00"},
+            timezone="Europe/Stockholm",
+            next_fire_at=scheduled_for,
+            action={"type": "speak", "text": "Call mom."},
+        )
+
+        self.assertEqual(repository.pause(user_id="user-1", item_id=item.id).status, "paused")
+        self.assertEqual(repository.cancel(user_id="user-1", item_id=item.id).status, "cancelled")
+
+        second = repository.create(
+            user_id="user-1",
+            kind="reminder",
+            spec_text="Stretch.",
+            schedule={"kind": "at", "at": "2026-07-13T18:00:00+02:00"},
+            timezone="Europe/Stockholm",
+            next_fire_at=scheduled_for,
+            action={"type": "speak", "text": "Stretch."},
+        )
+        completed = repository.mark_fired(
+            item_id=second.id,
+            fired_at=scheduled_for,
+            next_fire_at=None,
+            last_result="Queued delivery.",
+        )
+        self.assertEqual(completed.status, "done")
+
+    def test_scheduled_item_survives_database_reopen(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "assistant.sqlite3"
+            connection = connect(path)
+            initialize_database(connection)
+            UserRepository(connection).upsert(UserRecord(id="user-1", display_name="O"))
+            item = ScheduledItemRepository(connection).create(
+                user_id="user-1",
+                kind="routine",
+                spec_text="Every weekday at 8:30, give me a brief.",
+                schedule={"kind": "weekdays", "time": "08:30"},
+                timezone="Europe/Stockholm",
+                next_fire_at=datetime(2026, 7, 14, 6, 30, tzinfo=UTC),
+                action={"type": "speak", "text": "Your brief is due."},
+            )
+            connection.close()
+
+            reopened = connect(path)
+            self.addCleanup(reopened.close)
+            initialize_database(reopened)
+
+            self.assertEqual(ScheduledItemRepository(reopened).get(item.id), item)
+
+    def test_schedule_tables_are_initialized(self) -> None:
+        tables = {
+            row["name"]
+            for row in self.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+
+        self.assertIn("scheduled_items", tables)
+        self.assertIn("queued_tasks", tables)
+
+    def test_existing_scheduled_items_table_gets_project_target_column(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            """
+            CREATE TABLE scheduled_items (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                spec_text TEXT NOT NULL,
+                schedule TEXT NOT NULL,
+                timezone TEXT NOT NULL,
+                next_fire_at TEXT,
+                action TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                last_fired_at TEXT,
+                last_result TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        self.addCleanup(connection.close)
+
+        initialize_database(connection)
+
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(scheduled_items)")
+        }
+        self.assertIn("project_id", columns)
 
     def test_autopilot_activity_repository_round_trips_records(self) -> None:
         UserRepository(self.connection).upsert(UserRecord(id="user-1", display_name="O"))

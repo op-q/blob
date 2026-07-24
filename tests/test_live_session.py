@@ -31,6 +31,26 @@ class LiveSessionTests(unittest.TestCase):
             "Mn. Morning already? I was three naps deep.",
         )
 
+    def test_proactive_response_uses_normal_face_and_response_events(self) -> None:
+        manager = LiveSessionManager(runtime_factory=FakeRuntime)
+        session = manager.create(session_id="live-1")
+        session.handle_client_event({"type": "session.wake"})
+        response = AssistantResponse(
+            face_state=FaceState.SPEAKING,
+            caption="Reminder",
+            speech="Reminder, right on time: stretch.",
+        )
+
+        events = session.proactive_response_events(response)
+
+        self.assertEqual(event_types(events), ["face_state.changed", "assistant.response"])
+        self.assertEqual(
+            event_payload(events, "assistant.response")["speech"],
+            "Reminder, right on time: stretch.",
+        )
+        self.assertIn("response_source", event_payload(events, "assistant.response"))
+        self.assertTrue(event_payload(events, "assistant.response")["mic_open"])
+
     def test_final_transcript_routes_to_runtime_while_mic_stays_open(self) -> None:
         runtime = FakeRuntime()
         manager = LiveSessionManager(runtime_factory=lambda: runtime)
