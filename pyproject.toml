@@ -7,7 +7,8 @@ name = "assistant-server"
 version = "0.1.0"
 description = "Server-first prototype for a face-state driven assistant operator."
 readme = "README.md"
-license = "MIT"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "LICENSES/OFL-1.1.txt"]
 authors = [
     { name = "op-q", email = "hello@lifbom.com" },
 ]

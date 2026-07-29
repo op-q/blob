@@ -66,6 +66,6 @@ Explain:
 
 Prefer small thematic commits with plain-sentence messages. By contributing,
 you agree that your contribution is licensed under the repository's
-[MIT License](../LICENSE).
+[Apache License, Version 2.0](../LICENSE).
 
 All contributors must follow the [Code of Conduct](CODE_OF_CONDUCT.md).
