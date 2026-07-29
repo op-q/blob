@@ -96,8 +96,8 @@ export default function PrivacyPage() {
         <h2>Open-source repository</h2>
         <p>
           Blob&apos;s public source repository contains software and documentation, not hosted
-          users&apos; private data. The MIT software license does not change how personal data is
-          protected or grant access to the hosted service.
+          users&apos; private data. The Apache-2.0 software license does not change how personal
+          data is protected or grant access to the hosted service.
         </p>
       </section>
 

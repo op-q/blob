@@ -25,8 +25,8 @@ Use it like this:
 
 ## Open-Source Release
 
-- [x] Replace the proprietary repository license and package metadata with
-  MIT.
+- [x] Replace the proprietary repository license and package metadata with an
+  open-source license; Blob now uses Apache-2.0.
 - [x] Add third-party font notices, a trademark policy, public contribution
   guidance, issue forms, and an open-source security policy.
 - [x] Remove the tracked runtime database, ignore nested runtime databases,

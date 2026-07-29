@@ -21,7 +21,8 @@ New to the project, read these first, in order:
 
 ## Project Policies
 
-- [`../LICENSE`](../LICENSE) — MIT license for Blob's original work.
+- [`../LICENSE`](../LICENSE) — Apache License 2.0 for Blob's original work.
+- [`../NOTICE`](../NOTICE) — project and bundled-asset attribution notices.
 - [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) — bundled
   dependency and asset notices.
 - [`../.github/CONTRIBUTING.md`](../.github/CONTRIBUTING.md) — contribution
