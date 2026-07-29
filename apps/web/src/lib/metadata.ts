@@ -5,7 +5,7 @@ export const SITE_DESCRIPTION =
 export const DEFAULT_OG_IMAGE = "/og-image.png";
 
 export function resolveMetadataBase(): URL {
-  const fallback = "https://blob.ponchii.com";
+  const fallback = "https://blob.lifbom.com";
 
   try {
     return new URL(process.env.NEXT_PUBLIC_SITE_URL || fallback);

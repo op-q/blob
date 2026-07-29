@@ -1,17 +1,16 @@
 # Email Templates
 
-Source of truth for every email Blob sends (idea borrowed from Ponchii's
-`docs/dev/email-templates/`, organized here so nothing lives only in a
-dashboard). One dedicated folder per template, named after the template,
-containing `body.html` and `body.txt`. Author and review here, then copy into
-the right dashboard by hand.
+Source of truth for every email Blob sends. Keep templates here so nothing lives
+only in a provider dashboard. Use one dedicated folder per template, named after
+the template, containing `body.html` and `body.txt`. Author and review here,
+then copy into the right dashboard by hand.
 
 ## Two destinations — don't mix them up
 
 | Kind | Pasted into | Variable syntax | Delivery |
 | --- | --- | --- | --- |
 | App emails (dormancy warning) | Postmark dashboard → Templates, alias = folder name | Postmark mustache: `{{delete_date}}` | Web cron route → Postmark API |
-| Auth emails (signup confirm, sign-in code) | Supabase dashboard → Authentication → Email Templates | Go templates: `{{ .Token }}` | Supabase Auth → its SMTP (point it at the shared Ponchii Postmark server) |
+| Auth emails (signup confirm, sign-in code) | Supabase dashboard → Authentication → Email Templates | Go templates: `{{ .Token }}` | Supabase Auth → its SMTP (using the verified Blob Postmark sender) |
 
 Both kinds ride the same Postmark server in the end, but auth emails are
 rendered and sent by Supabase — Postmark only carries them over SMTP, so

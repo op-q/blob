@@ -283,7 +283,7 @@ Definition of done:
 
 The current sprint is the **next-week showable MVP**
 (`docs/product/mvp-demo.md`, target ~2026-07-09): hosted API on Fly.io at
-api.ponchii.com, a real Android build, Supabase auth in the real app,
+api.blob.lifbom.com, a real Android build, Supabase auth in the real app,
 reliable text/voice turns, projects surfaced in conversation, the
 GitHub/Codex/Claude demo path, and the autopilot foundation (activity log,
 task chooser, delegation packet, never-touch rules).

@@ -180,7 +180,7 @@ box either checked or truthfully blocked-on-owner.
 
 - [ ] Cutover order: hosted API boots Postgres mode → owner migrates their
   own data with the Phase 4 tool → physical-phone rehearsal against the
-  hosted URL (`EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com`) → local
+  hosted URL (`EXPO_PUBLIC_BLOB_API_URL=https://api.blob.lifbom.com`) → local
   SQLite remains the dev default indefinitely.
 - [ ] Rollback story: hosted trouble → point mobile back at LAN SQLite
   server; nothing in the cutover may make local mode second-class.

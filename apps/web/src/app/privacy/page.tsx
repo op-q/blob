@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/privacy"
   },
-  description: "How Ponchii OÜ collects, uses, shares, and deletes data for the hosted Blob service.",
+  description: "How op-q collects, uses, shares, and deletes data for the hosted Blob service.",
   title: "Privacy notice"
 };
 
@@ -19,9 +19,9 @@ export default function PrivacyPage() {
       <section>
         <h2>Who is responsible</h2>
         <p>
-          Ponchii OÜ, Estonia, is the controller for personal data processed by the hosted Blob
-          service at blob.ponchii.com and api.ponchii.com. Privacy questions and rights requests
-          can be sent to hello@ponchii.com.
+          The hosted Blob service is operated under the op-q identity from Sweden. op-q is the
+          controller for personal data processed at blob.lifbom.com and api.blob.lifbom.com.
+          Privacy questions and rights requests can be sent to hello@lifbom.com.
         </p>
       </section>
 
@@ -45,7 +45,7 @@ export default function PrivacyPage() {
           meet legal obligations.
         </p>
         <p>
-          The legal bases are performance of the service contract, Ponchii OÜ&apos;s legitimate
+          The legal bases are performance of the service contract, op-q&apos;s legitimate
           interests in operating and securing the service, your authorization for optional
           connectors and device permissions, and compliance with legal obligations.
         </p>
@@ -61,7 +61,7 @@ export default function PrivacyPage() {
         </p>
         <p>
           Some providers may process data outside the European Economic Area. Where required,
-          Ponchii OÜ relies on the provider&apos;s applicable transfer safeguards and contractual
+          op-q relies on the provider&apos;s applicable transfer safeguards and contractual
           terms.
         </p>
       </section>
@@ -87,8 +87,8 @@ export default function PrivacyPage() {
           rights can be limited where law requires or permits continued retention.
         </p>
         <p>
-          Send requests to hello@ponchii.com. You may also complain to the Estonian Data Protection
-          Inspectorate or the data-protection authority where you live.
+          Send requests to hello@lifbom.com. You may also complain to the Swedish
+          Authority for Privacy Protection (IMY) or the data-protection authority where you live.
         </p>
       </section>
 
@@ -96,8 +96,8 @@ export default function PrivacyPage() {
         <h2>Open-source repository</h2>
         <p>
           Blob&apos;s public source repository contains software and documentation, not hosted
-          users&apos; private data. The MIT software license does not change how personal data is
-          protected or grant access to the hosted service.
+          users&apos; private data. The Apache-2.0 software license does not change how personal
+          data is protected or grant access to the hosted service.
         </p>
       </section>
 
@@ -105,7 +105,7 @@ export default function PrivacyPage() {
         <h2>Changes</h2>
         <p>
           This notice will be updated when data practices materially change. If a change
-          significantly affects existing users, Ponchii OÜ will provide notice before it applies
+          significantly affects existing users, op-q will provide notice before it applies
           where required.
         </p>
       </section>

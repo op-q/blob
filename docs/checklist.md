@@ -25,8 +25,8 @@ Use it like this:
 
 ## Open-Source Release
 
-- [x] Replace the proprietary repository license and package metadata with
-  MIT.
+- [x] Replace the proprietary repository license and package metadata with an
+  open-source license; Blob now uses Apache-2.0.
 - [x] Add third-party font notices, a trademark policy, public contribution
   guidance, issue forms, and an open-source security policy.
 - [x] Remove the tracked runtime database, ignore nested runtime databases,
@@ -49,6 +49,8 @@ Use it like this:
   from public responses and diagnostics, with regression coverage.
 - [x] Protect `main` against deletion and force pushes, require release pull
   requests and passing checks, and make it the default branch.
+- [x] Separate Blob from the maintainer's company and adopt `op-q`, `hello@lifbom.com`,
+  `blob.lifbom.com`, and `api.blob.lifbom.com` across active project surfaces.
 - [ ] Tag the first public release after CI and CodeQL pass on GitHub
   **(owner)**.
 
@@ -63,10 +65,10 @@ account, key, or approval and cannot be finished by an agent alone.
    - [x] Fly.io deploy scaffolding: Dockerfile, fly.toml, PORT/host
      handling, prod CORS (boot-verified `/health` under container env).
    - [ ] Deploy to Fly.io **(owner: `fly auth` + app create + secrets)**.
-   - [ ] Route `https://api.ponchii.com` **(owner: DNS + cert)**.
+   - [ ] Route `https://api.blob.lifbom.com` **(owner: DNS + cert)**.
 2. Real Android build:
    - [x] EAS `preview` (sideloadable APK) and `production` (Play AAB)
-     profiles pinned to `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com`.
+     profiles pinned to `EXPO_PUBLIC_BLOB_API_URL=https://api.blob.lifbom.com`.
    - [ ] Run the builds **(owner: EAS account/build)**.
    - [ ] Fix all build blockers.
 3. [ ] Supabase auth/session working in the real app against the hosted API.
@@ -302,7 +304,7 @@ which brain is active.
 - [x] Add a small web delete-account flow with email-code verification and a
   server-only Supabase Admin route.
 - [x] Add Framer Motion transitions for email, code, and signed-in account shifts.
-- [x] Add Ponchii-style service-doc rules and first service docs.
+- [x] Add shared service-doc rules and first service docs.
 - [x] Add Blob V1 goals and a lightweight Codex-to-Claude handoff save file for
   continuity.
 - [x] Fall back to offline reasoning when hosted/local model output is unusable.

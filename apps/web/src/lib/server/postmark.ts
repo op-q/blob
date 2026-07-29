@@ -1,7 +1,6 @@
-// Minimal Postmark template sender (same raw-API pattern as Ponchii's ops
-// digest worker — no SDK dependency for one endpoint). Templates live in the
-// Postmark dashboard and are addressed by alias; see docs/services/postmark.md
-// for the dormancy-warning template content and setup.
+// Minimal server-only Postmark sender with no SDK dependency for one endpoint.
+// Templates live in the Postmark dashboard and are addressed by alias; see
+// docs/services/postmark.md for the dormancy-warning template content and setup.
 
 const POSTMARK_API_URL = "https://api.postmarkapp.com/email/withTemplate";
 
@@ -18,9 +17,8 @@ export async function sendPostmarkTemplateEmail(email: PostmarkTemplateEmail): P
     throw new Error("Set POSTMARK_SERVER_TOKEN.");
   }
 
-  // Blob shares Ponchii's Postmark server and verified sender signature, so
-  // the same fallback as the Ponchii repo applies (owner decision 2026-07-10).
-  const from = process.env.POSTMARK_FROM_EMAIL || "hello@ponchii.com";
+  // The lifbom.com sender must be verified in Postmark before hosted sending.
+  const from = process.env.POSTMARK_FROM_EMAIL || "hello@lifbom.com";
 
   const response = await fetch(POSTMARK_API_URL, {
     method: "POST",

@@ -52,7 +52,7 @@ owner's `public.account_access.role` to `admin`; `admin` and `comped` roles
 bypass subscription checks. Do not remove the trial/subscription branches:
 they are the future commercial path.
 
-The production mobile profiles already point at `https://api.ponchii.com`, and
+The production mobile profiles already point at `https://api.blob.lifbom.com`, and
 `fly.toml` explicitly selects `BLOB_MODE=hosted`. Deployment, secret changes,
 Supabase administration, and DNS remain owner-only operations.
 

@@ -81,15 +81,15 @@ lost on server restart (`server/assistant_api/background_work.py`).
 ## Deploy and hosted ops — summary (detail: `deploy.md`)
 
 - **Fly.io:** app `blob-api`, region `arn`, volume `blob_data`→`/data`,
-  health `GET /health`, CORS locked to `https://blob.lifbom.com` +
-  `https://api.ponchii.com`, and `BLOB_MODE=hosted` (fly.toml).
+  health `GET /health`, CORS locked to `https://blob.lifbom.com`, and
+  `BLOB_MODE=hosted` (fly.toml).
   **`fly deploy`/secrets/DNS are
   OWNER-ONLY** (never-touch list). Agent-safe dry run:
   `docker build -t blob-api . && docker run -p 8080:8080 blob-api` then
   `curl -s localhost:8080/health`. Live deploy state as of 2026-07-03:
   first deploy pending (owner) — `unknown` beyond that.
 - **EAS Android:** `preview` (sideload APK) and `production` (Play AAB)
-  profiles bake `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com`
+  profiles bake `EXPO_PUBLIC_BLOB_API_URL=https://api.blob.lifbom.com`
   (`apps/mobile/eas.json`; commit `4682abf` — note: on dev, NOT pushed to
   origin as of 2026-07-03). Builds are owner-run (EAS account).
 - **Supabase migrations:** dry-run then push:

@@ -19,7 +19,8 @@ export default function TermsPage() {
       <section>
         <h2>The service</h2>
         <p>
-          Blob is a personal AI companion, offered as a monthly subscription at blob.ponchii.com.
+          Blob is a personal AI companion operated by op-q from Sweden and offered as a monthly
+          subscription at blob.lifbom.com.
           New accounts start with a free trial; after that, using Blob requires an active
           subscription.
         </p>
@@ -69,7 +70,7 @@ export default function TermsPage() {
         <h2>Changes and contact</h2>
         <p>
           If these terms change in a way that matters, you will be told before the change applies
-          to you. Questions go to hello@ponchii.com.
+          to you. Questions go to hello@lifbom.com.
         </p>
       </section>
 

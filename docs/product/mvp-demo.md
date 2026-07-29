@@ -75,11 +75,11 @@ user directly.
 ## Hosting / Build Goals
 
 - Host the Blob API on Fly.io.
-- Route the API through `https://api.ponchii.com`.
+- Route the API through `https://api.blob.lifbom.com`.
 - Real Android build for Google Play/internal testing — no Metro, no Expo
   dev server, no local terminal server.
 - Production mobile builds use
-  `EXPO_PUBLIC_BLOB_API_URL=https://api.ponchii.com`.
+  `EXPO_PUBLIC_BLOB_API_URL=https://api.blob.lifbom.com`.
 
 ## Mobile / Product Goals
 
@@ -97,7 +97,7 @@ As nice as reasonably possible by next week:
 
 ## Technical Priorities (in order)
 
-1. Hosted API on Fly.io at api.ponchii.com.
+1. Hosted API on Fly.io at api.blob.lifbom.com.
 2. Production Android build pointed at the hosted API.
 3. Fix all build blockers.
 4. Supabase auth/session path working in the real app.

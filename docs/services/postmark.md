@@ -22,14 +22,15 @@ it (their templates live in the Supabase dashboard; sources in
 ## Env Vars
 
 Use a dedicated Postmark server token for Blob so another application cannot
-expand its credential blast radius. The sender signature may still use the
-verified Ponchii domain.
+expand its credential blast radius. The sender must use a Postmark-verified
+`lifbom.com` domain or sender signature.
 
 Server-only (apps/web, never exposed to the client):
 
 - `POSTMARK_SERVER_TOKEN`: Blob's server API token.
-- `POSTMARK_FROM_EMAIL`: sender signature; defaults to `hello@ponchii.com`,
-  the signature already verified for Ponchii.
+- `POSTMARK_FROM_EMAIL`: sender signature; defaults to `hello@lifbom.com`.
+  Cloudflare email forwarding handles inbound mail only; Postmark must
+  separately verify the sender or domain before it can send from this address.
 - `POSTMARK_DORMANCY_TEMPLATE_ALIAS`: template alias, defaults to
   `account-dormancy-warning`.
 - `CLEANUP_CRON_SECRET`: bearer secret protecting `/api/cron/purge-dormant`
@@ -85,7 +86,7 @@ select cron.schedule(
   '0 4 * * *',
   $$
   select net.http_post(
-    url := 'https://blob.ponchii.com/api/cron/purge-dormant',
+    url := 'https://blob.lifbom.com/api/cron/purge-dormant',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'Authorization', 'Bearer YOUR_CLEANUP_CRON_SECRET'
@@ -100,7 +101,7 @@ select cron.schedule(
 
 - Unit rule coverage: `pnpm --dir apps/web test` (dormancy.test.ts).
 - Manual run:
-  `curl -X POST https://blob.ponchii.com/api/cron/purge-dormant -H 'Authorization: Bearer YOUR_CLEANUP_CRON_SECRET'`
+  `curl -X POST https://blob.lifbom.com/api/cron/purge-dormant -H 'Authorization: Bearer YOUR_CLEANUP_CRON_SECRET'`
   → `{"ok":true,"checked":N,"warned":N,"purged":N,"errors":[]}`.
 - Rehearsal: set a test user's `account_access.trial_ends_at` back 336 days,
   run the curl, confirm the email arrives and `dormancy_warned_at` is set;

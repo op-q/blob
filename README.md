@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/op-q/blob/actions/workflows/ci.yml/badge.svg)](https://github.com/op-q/blob/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/op-q/blob/actions/workflows/codeql.yml/badge.svg)](https://github.com/op-q/blob/actions/workflows/codeql.yml)
-[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Apache-2.0 License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg)](pyproject.toml)
 
 </div>
@@ -160,10 +160,10 @@ privately through [`SECURITY.md`](.github/SECURITY.md).
 
 ## Hosted Project
 
-- Website: [blob.ponchii.com](https://blob.ponchii.com)
-- API health: [api.ponchii.com/health](https://api.ponchii.com/health)
-- [Terms](https://blob.ponchii.com/terms) ·
-  [Privacy](https://blob.ponchii.com/privacy)
+- Website: [blob.lifbom.com](https://blob.lifbom.com)
+- API health: [api.blob.lifbom.com/health](https://api.blob.lifbom.com/health)
+- [Terms](https://blob.lifbom.com/terms) ·
+  [Privacy](https://blob.lifbom.com/privacy)
 
 The hosted service has its own terms and privacy notice. The open-source
 license does not grant access to hosted infrastructure, accounts, or user data.
@@ -171,8 +171,10 @@ license does not grant access to hosted infrastructure, accounts, or user data.
 ## License
 
 Blob's original source code, documentation, and artwork are available under the
-[MIT License](LICENSE). Third-party components retain their own licenses; see
+[Apache License, Version 2.0](LICENSE). The license permits commercial use,
+modification, and distribution subject to its terms. Third-party components
+retain their own licenses; see [`NOTICE`](NOTICE) and
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-The license does not grant permission to imply endorsement by Ponchii OÜ. See
+The license does not grant permission to imply endorsement by op-q. See
 [`TRADEMARKS.md`](TRADEMARKS.md).

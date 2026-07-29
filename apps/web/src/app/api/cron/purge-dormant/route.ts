@@ -119,7 +119,7 @@ async function warnUser(
     templateAlias: dormancyTemplateAlias(),
     templateModel: {
       delete_date: deleteDate,
-      action_url: "https://blob.ponchii.com"
+      action_url: "https://blob.lifbom.com"
     }
   });
 

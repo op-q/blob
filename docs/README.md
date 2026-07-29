@@ -21,7 +21,8 @@ New to the project, read these first, in order:
 
 ## Project Policies
 
-- [`../LICENSE`](../LICENSE) — MIT license for Blob's original work.
+- [`../LICENSE`](../LICENSE) — Apache License 2.0 for Blob's original work.
+- [`../NOTICE`](../NOTICE) — project and bundled-asset attribution notices.
 - [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) — bundled
   dependency and asset notices.
 - [`../.github/CONTRIBUTING.md`](../.github/CONTRIBUTING.md) — contribution
@@ -167,7 +168,7 @@ Local setup notes for specific tools.
   architecture escalation, selective review, durable handoffs, reusable
   prompts, and controlled workflow evolution.
 - `deploy-fly.md` — Fly.io deploy steps for the hosted API at
-  api.ponchii.com, with owner-only moments marked.
+  api.blob.lifbom.com, with owner-only moments marked.
 - `email-templates/` — source of truth for every email Blob sends: one folder
   per template (`body.html` + `body.txt`), subjects/variables and the
   Postmark-vs-Supabase destination split in its README

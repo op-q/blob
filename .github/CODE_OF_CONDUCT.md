@@ -25,7 +25,7 @@ other official project spaces.
 ## Enforcement
 
 Report conduct concerns privately to
-[hello@ponchii.com](mailto:hello@ponchii.com). Reports will be reviewed
+[hello@lifbom.com](mailto:hello@lifbom.com). Reports will be reviewed
 promptly and handled as confidentially as practical. Maintainers may edit or
 remove contributions, comments, issues, or other participation and may
 temporarily or permanently restrict access when necessary.

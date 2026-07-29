@@ -43,7 +43,7 @@ secrets go through `fly secrets set` (owner-only).
 | `BLOB_DEV` | "" | `runtime.py` | `1` = show `[brain unavailable — …]` in-reply; UNDOCUMENTED in .env.example |
 | `ASSISTANT_ALLOWED_ORIGINS` | `*` | `server/assistant_api/security.py` | CORS + WS origin list; prod locked in fly.toml |
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | "" | `server/connectors/elevenlabs.py`, http.py | Server-owned TTS; users never connect this |
-| `EXPO_PUBLIC_BLOB_API_URL` | `http://127.0.0.1:8000` (mobile .env.example) | `apps/mobile/src/features/live/useBlobLiveSession.ts` | BAKED to `https://api.ponchii.com` in eas.json preview/production |
+| `EXPO_PUBLIC_BLOB_API_URL` | `http://127.0.0.1:8000` (mobile .env.example) | `apps/mobile/src/features/live/useBlobLiveSession.ts` | BAKED to `https://api.blob.lifbom.com` in eas.json preview/production |
 | `DATABASE_URL` | none | `server/storage/postgres.py`, bootstrap | Server-only Postgres DSN (Supabase) |
 | `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` (`SUPABASE_ANON_KEY` legacy) | none | bootstrap, http.py | Enables auth gate on connector connect |
 
