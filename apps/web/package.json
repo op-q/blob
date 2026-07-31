@@ -18,7 +18,7 @@
     "@stripe/stripe-js": "^9.9.0",
     "@supabase/supabase-js": "^2.45.0",
     "framer-motion": "^12.40.0",
-    "next": "16.2.11",
+    "next": "16.2.12",
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "stripe": "^22.3.0"
